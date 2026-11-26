@@ -6,16 +6,19 @@
  *   window.designer = { ready: Promise, state(): object }
  *
  * ready resolves once the file is opened or its message is shown, with state(); state answers
- * { name, dirty, selection, zoom, saveTime, status, diagnostics, root, controls } as Task 12
- * fixes it - the controls and the root are for Task 13. A file that is not 2xx, and an app with
- * no uifigure in createComponents, puts a message on the diagnostics line and draws nothing; the
- * palette only says that this version cannot place a control.
+ * { name, dirty, selection, zoom, saveTime, status, diagnostics, root, controls } - the root
+ * and the controls are the session's placement of the file (Task 13), and diagnostics holds
+ * the layout's messages first and the file's own after them. A file that is not 2xx, and an
+ * app with no uifigure in createComponents, puts a message on the diagnostics line and draws
+ * nothing; the palette only says that this version cannot place a control. The canvas of
+ * renderCanvas draws the controls, and it redraws whenever the session changes.
  *
  * Nothing is written anywhere; the file is only read.
  */
 import { createClient } from './client.mjs';
 import { createSession } from './session.mjs';
 import { createStatusBar } from './statusbar.mjs';
+import { renderCanvas } from './canvas.mjs';
 
 const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App Designer 导出风格的 app';
 const PALETTE_ONLY = '此版本还不能放置控件';
@@ -26,13 +29,14 @@ const fileId = new URLSearchParams(location.hash.replace(/^#/, '')).get('file');
 const client = createClient({ token });
 const session = createSession();
 const bar = createStatusBar(document);
+renderCanvas(document.getElementById('canvas'), session);
 
 const diagnosticsElement = document.getElementById('diag');
 const docName = document.getElementById('docName');
 const docDot = document.querySelector('.doctab .dot');
 const paletteCount = document.getElementById('palCount');
 
-let diagnostics = [];
+let fileDiagnostics = [];
 let status = '';
 const zoom = 1;
 
@@ -47,9 +51,9 @@ function state() {
         zoom: view.zoom,
         saveTime: view.saveTime,
         status,
-        diagnostics: diagnostics.slice(),
-        root: [],
-        controls: [],
+        diagnostics: view.diagnostics.concat(fileDiagnostics),
+        root: view.root,
+        controls: view.controls,
     };
 }
 
@@ -61,16 +65,16 @@ function render() {
     docName.textContent = name ?? '';
     if (docDot !== null) docDot.hidden = true;
     bar.update({ name, dirty: false, selection: [], zoom, status });
-    renderDiagnostics();
+    renderDiagnostics(session.state().diagnostics.concat(fileDiagnostics));
 }
 
-function renderDiagnostics() {
+function renderDiagnostics(messages) {
     diagnosticsElement.replaceChildren();
-    if (diagnostics.length === 0) return;
+    if (messages.length === 0) return;
     const caption = document.createElement('b');
-    caption.textContent = `▸ 诊断 (${diagnostics.length})`;
+    caption.textContent = `▸ 诊断 (${messages.length})`;
     diagnosticsElement.append(caption);
-    for (const message of diagnostics) {
+    for (const message of messages) {
         const line = document.createElement('span');
         line.textContent = message;
         diagnosticsElement.append(line);
@@ -99,10 +103,10 @@ async function boot() {
             session.open(file);
             const controls = session.opened.model.controls;
             if (!controls.some((control) => control.type === 'uifigure')) {
-                diagnostics = [NO_APP];
+                fileDiagnostics = [NO_APP];
             }
         } catch (err) {
-            diagnostics = [describe(err)];
+            fileDiagnostics = [describe(err)];
         }
     }
     render();
@@ -127,7 +131,7 @@ render();
 
 // The handle is in place before the file is read, so a test can wait on it.
 const ready = boot().catch((err) => {
-    diagnostics = [describe(err)];
+    fileDiagnostics = [describe(err)];
     render();
     return state();
 });

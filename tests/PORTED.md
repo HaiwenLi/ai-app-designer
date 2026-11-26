@@ -117,3 +117,9 @@ test, and the reason when the status is not `ported`.
 | saveAppFile_test.m > testTemporaryFileIsGoneOnSuccessAndOnFailure | ported | temporary file is gone on success and on failure | |
 | saveAppFile_test.m > testRefusesWhenTheFileOnDiskIsNotUtf8 | ported | refuses when the file on disk is not utf8 | |
 | saveAppFile_test.m > testAnExistingBackupNameIsNotOverwritten | ported | an existing backup name is not overwritten | |
+| controlRects_test.m > testTheRootRowIsUnchanged | ported | the root row is unchanged | |
+| controlRects_test.m > testEveryChildOriginCarriesItsParentsOffset | ported | every child origin carries its parents offset | |
+| controlRects_test.m > testTheSizesAndTheFlagAreCarriedThrough | ported | the sizes and the flag are carried through | |
+| controlRects_test.m > testARowMayStandBeforeItsParent | ported | a row may stand before its parent | |
+| controlRects_test.m > testAShiftedRootRowShiftsTheChildrenOfTheRoot | ported | a shifted root row shifts the children of the root | |
+| controlRects_test.m > testAnUnknownParentAddsNoOffset | ported | an unknown parent adds no offset | |
