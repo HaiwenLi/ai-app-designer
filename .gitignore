@@ -1,0 +1,26 @@
+# Documents stay local until the owner decides otherwise (owner's standing preference of 2026-11-19)
+docs/
+HANDOFF-*.md
+
+# The local values of the corpus variables (section 10 of the design): paths of this machine, never
+# committed, and never read by the guard test, which looks only at what git would take
+local.env
+
+# CodeGraph index: a local database, never committed
+.codegraph/
+
+# Outputs of test runs (there are no packages and no build step)
+node_modules/
+test-output/
+*.log
+
+# Backups and temporary files of the tool and of the editors
+*.bak
+*.tmp
+*.tmp-*
+*.asv
+*.m~
+
+# Operating system
+Thumbs.db
+Desktop.ini

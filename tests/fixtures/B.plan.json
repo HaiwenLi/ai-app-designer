@@ -1,0 +1,3381 @@
+{
+ "mock": "B",
+ "class": "BApp",
+ "root": {
+  "w": 1238,
+  "h": 898
+ },
+ "metrics": {
+  "PANEL_BORDER": 1,
+  "TAB_INSET": [
+   0,
+   0
+  ]
+ },
+ "controls": [
+  {
+   "name": "UIFigure",
+   "type": "uifigure",
+   "variant": "",
+   "parent": "",
+   "rect": null,
+   "position": null,
+   "state": "",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "TabGroup",
+   "type": "uitabgroup",
+   "variant": "",
+   "parent": "",
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "w": 1238,
+    "h": 898
+   },
+   "position": [
+    0,
+    0,
+    1238,
+    898
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "MainTab",
+   "type": "uitab",
+   "variant": "",
+   "parent": "TabGroup",
+   "rect": {
+    "x": 0,
+    "y": 24,
+    "w": 1238,
+    "h": 874
+   },
+   "position": null,
+   "state": "main",
+   "text": "重建 · 显示",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "DataDirLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "MainTab",
+   "rect": {
+    "x": 12,
+    "y": 36.5,
+    "w": 53.328,
+    "h": 17
+   },
+   "position": [
+    12,
+    844,
+    53,
+    17
+   ],
+   "state": "main",
+   "text": "数据路径",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "DataDirEditField",
+   "type": "uieditfield",
+   "variant": "text",
+   "parent": "MainTab",
+   "rect": {
+    "x": 75.328,
+    "y": 34,
+    "w": 298,
+    "h": 22
+   },
+   "position": [
+    75,
+    842,
+    298,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "BrowseButton",
+   "type": "uibutton",
+   "variant": "push",
+   "parent": "MainTab",
+   "rect": {
+    "x": 383.328,
+    "y": 34,
+    "w": 52.672,
+    "h": 22
+   },
+   "position": [
+    383,
+    842,
+    53,
+    22
+   ],
+   "state": "main",
+   "text": "浏览",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "GroupLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "MainTab",
+   "rect": {
+    "x": 446,
+    "y": 36.5,
+    "w": 26.672,
+    "h": 17
+   },
+   "position": [
+    446,
+    844,
+    27,
+    17
+   ],
+   "state": "main",
+   "text": "组号",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "GroupEditField",
+   "type": "uieditfield",
+   "variant": "text",
+   "parent": "MainTab",
+   "rect": {
+    "x": 482.672,
+    "y": 34,
+    "w": 92,
+    "h": 22
+   },
+   "position": [
+    483,
+    842,
+    92,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "MethodLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "MainTab",
+   "rect": {
+    "x": 584.672,
+    "y": 36.5,
+    "w": 53.328,
+    "h": 17
+   },
+   "position": [
+    585,
+    844,
+    53,
+    17
+   ],
+   "state": "main",
+   "text": "重建方式",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "MethodGroup",
+   "type": "uibuttongroup",
+   "variant": "",
+   "parent": "MainTab",
+   "rect": {
+    "x": 648,
+    "y": 34,
+    "w": 189.734,
+    "h": 22
+   },
+   "position": [
+    648,
+    842,
+    190,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "none",
+   "scroll": ""
+  },
+  {
+   "name": "IdtRadioButton",
+   "type": "uiradiobutton",
+   "variant": "",
+   "parent": "MethodGroup",
+   "rect": {
+    "x": 648,
+    "y": 34,
+    "w": 51.891,
+    "h": 22
+   },
+   "position": [
+    0,
+    0,
+    52,
+    22
+   ],
+   "state": "main",
+   "text": "aIDT",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FpdtRadioButton",
+   "type": "uiradiobutton",
+   "variant": "",
+   "parent": "MethodGroup",
+   "rect": {
+    "x": 709.891,
+    "y": 34,
+    "w": 65.219,
+    "h": 22
+   },
+   "position": [
+    62,
+    0,
+    65,
+    22
+   ],
+   "state": "main",
+   "text": "aFPDT",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "TidtRadioButton",
+   "type": "uiradiobutton",
+   "variant": "",
+   "parent": "MethodGroup",
+   "rect": {
+    "x": 785.109,
+    "y": 34,
+    "w": 52.625,
+    "h": 22
+   },
+   "position": [
+    137,
+    0,
+    53,
+    22
+   ],
+   "state": "main",
+   "text": "TIDT",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ParamScrollPanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "MainTab",
+   "rect": {
+    "x": 12,
+    "y": 66,
+    "w": 452,
+    "h": 628
+   },
+   "position": [
+    12,
+    204,
+    452,
+    628
+   ],
+   "state": "main",
+   "text": "",
+   "border": "none",
+   "scroll": "on"
+  },
+  {
+   "name": "PhysPanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "ParamScrollPanel",
+   "rect": {
+    "x": 12,
+    "y": 76,
+    "w": 450,
+    "h": 435
+   },
+   "position": [
+    0,
+    183,
+    450,
+    435
+   ],
+   "state": "main",
+   "text": "采集 / 物理参数",
+   "border": "line",
+   "scroll": ""
+  },
+  {
+   "name": "GenCap",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 105,
+    "w": 26.672,
+    "h": 15
+   },
+   "position": [
+    10,
+    390,
+    27,
+    15
+   ],
+   "state": "main",
+   "text": "通用",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "GenRule",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 125,
+    "w": 428,
+    "h": 1
+   },
+   "position": [
+    10,
+    384,
+    428,
+    1
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ObjLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 134.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    10,
+    358,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "物镜信息",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ObjMagEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 115,
+    "y": 132,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    102,
+    356,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ObjNAEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 183,
+    "y": 132,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    170,
+    356,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "MagNaLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 251,
+    "y": 135.5,
+    "w": 48.156,
+    "h": 15
+   },
+   "position": [
+    238,
+    359,
+    48,
+    15
+   ],
+   "state": "main",
+   "text": "Mag/NA",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "PixelLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 161.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    10,
+    331,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "像元尺寸",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "PixelSizeEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 115,
+    "y": 159,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    102,
+    329,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "UmLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 183,
+    "y": 162.5,
+    "w": 18.797,
+    "h": 15
+   },
+   "position": [
+    170,
+    332,
+    19,
+    15
+   ],
+   "state": "main",
+   "text": "μm",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "NMedLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 209.797,
+    "y": 161.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    197,
+    331,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "介质折射率",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "NMedEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 301.797,
+    "y": 159,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    289,
+    329,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "OutCap",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 192,
+    "w": 106.641,
+    "h": 15
+   },
+   "position": [
+    10,
+    303,
+    107,
+    15
+   ],
+   "state": "main",
+   "text": "输出（居中裁切）",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "OutRule",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 212,
+    "w": 428,
+    "h": 1
+   },
+   "position": [
+    10,
+    297,
+    428,
+    1
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "OutSizeLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 221.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    10,
+    271,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "输出尺寸",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "OutSizeEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 115,
+    "y": 219,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    102,
+    269,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "PxLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 183,
+    "y": 222.5,
+    "w": 14.094,
+    "h": 15
+   },
+   "position": [
+    170,
+    272,
+    14,
+    15
+   ],
+   "state": "main",
+   "text": "px",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "NzLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 205.094,
+    "y": 221.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    192,
+    271,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "层数 Nz",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "NzEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 297.094,
+    "y": 219,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    284,
+    269,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ZStepLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 248.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    10,
+    244,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "z 步长",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ZStepEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 115,
+    "y": 246,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    102,
+    242,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "HalfNoteLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 183,
+    "y": 248.5,
+    "w": 227.063,
+    "h": 17
+   },
+   "position": [
+    170,
+    244,
+    227,
+    17
+   ],
+   "state": "main",
+   "text": "半宽 400 · 网格 801×801（自动反算）",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RingCap",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 279,
+    "w": 135.297,
+    "h": 15
+   },
+   "position": [
+    10,
+    216,
+    135,
+    15
+   ],
+   "state": "main",
+   "text": "环式（aIDT / aFPDT）",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RingRule",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 299,
+    "w": 428,
+    "h": 1
+   },
+   "position": [
+    10,
+    210,
+    428,
+    1
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "LambdaLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 308.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    10,
+    184,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "波长 λ",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "LambdaEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 115,
+    "y": 306,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    102,
+    182,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "LedNumLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 183,
+    "y": 308.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    170,
+    184,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "LED 数",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "LedNumEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 275,
+    "y": 306,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    262,
+    182,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RawLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 335.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    10,
+    157,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "raw 网格",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RawXTag",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 115,
+    "y": 336.5,
+    "w": 8.906,
+    "h": 15
+   },
+   "position": [
+    102,
+    158,
+    9,
+    15
+   ],
+   "state": "main",
+   "text": "X",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RawXEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 131.906,
+    "y": 333,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    119,
+    155,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RawYTag",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 199.906,
+    "y": 336.5,
+    "w": 8.906,
+    "h": 15
+   },
+   "position": [
+    187,
+    158,
+    9,
+    15
+   ],
+   "state": "main",
+   "text": "Y",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RawYEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 216.813,
+    "y": 333,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    204,
+    155,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RawZTag",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 284.813,
+    "y": 336.5,
+    "w": 8.156,
+    "h": 15
+   },
+   "position": [
+    272,
+    158,
+    8,
+    15
+   ],
+   "state": "main",
+   "text": "Z",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RawZEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 300.969,
+    "y": 333,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    288,
+    155,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "EdgeLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 362.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    10,
+    130,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "边缘过渡带",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "EdgeEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 115,
+    "y": 360,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    102,
+    128,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "EdgePxTag",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 183,
+    "y": 363.5,
+    "w": 14.094,
+    "h": 15
+   },
+   "position": [
+    170,
+    131,
+    14,
+    15
+   ],
+   "state": "main",
+   "text": "px",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "TidtCap",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 393,
+    "w": 56.281,
+    "h": 15
+   },
+   "position": [
+    10,
+    102,
+    56,
+    15
+   ],
+   "state": "main",
+   "text": "TIDT参数",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "TidtRule",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 413,
+    "w": 428,
+    "h": 1
+   },
+   "position": [
+    10,
+    96,
+    428,
+    1
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "NaIllLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 422.5,
+    "w": 84,
+    "h": 17
+   },
+   "position": [
+    10,
+    70,
+    84,
+    17
+   ],
+   "state": "main",
+   "text": "照明 NA",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "NaIllEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 115,
+    "y": 420,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    102,
+    68,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "NDefocusLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 183,
+    "y": 423.5,
+    "w": 84,
+    "h": 15
+   },
+   "position": [
+    170,
+    71,
+    84,
+    15
+   ],
+   "state": "main",
+   "text": "n_defocus",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "NDefocusEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 275,
+    "y": 420,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    262,
+    68,
+    60,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "PreCap",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 453,
+    "w": 40,
+    "h": 15
+   },
+   "position": [
+    10,
+    42,
+    40,
+    15
+   ],
+   "state": "main",
+   "text": "预处理",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "PreRule",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 473,
+    "w": 428,
+    "h": 1
+   },
+   "position": [
+    10,
+    36,
+    428,
+    1
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "SharpenCheckBox",
+   "type": "uicheckbox",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 23,
+    "y": 480,
+    "w": 76.328,
+    "h": 22
+   },
+   "position": [
+    10,
+    8,
+    76,
+    22
+   ],
+   "state": "main",
+   "text": "切片锐化",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "BgLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 109.328,
+    "y": 482.5,
+    "w": 53.328,
+    "h": 17
+   },
+   "position": [
+    96,
+    10,
+    54,
+    17
+   ],
+   "state": "main",
+   "text": "背景来源",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "BgModeDropDown",
+   "type": "uidropdown",
+   "variant": "",
+   "parent": "PhysPanel",
+   "rect": {
+    "x": 172.656,
+    "y": 480,
+    "w": 112,
+    "h": 22
+   },
+   "position": [
+    160,
+    8,
+    112,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "AdvPanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "ParamScrollPanel",
+   "rect": {
+    "x": 12,
+    "y": 523,
+    "w": 450,
+    "h": 40
+   },
+   "position": [
+    0,
+    131,
+    450,
+    40
+   ],
+   "state": "main",
+   "text": "",
+   "border": "line",
+   "scroll": ""
+  },
+  {
+   "name": "AdvToggleButton",
+   "type": "uibutton",
+   "variant": "state",
+   "parent": "AdvPanel",
+   "rect": {
+    "x": 23,
+    "y": 532,
+    "w": 120.688,
+    "h": 22
+   },
+   "position": [
+    10,
+    8,
+    121,
+    22
+   ],
+   "state": "main",
+   "text": "▸ 高阶重建参数",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "AdvHintLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "AdvPanel",
+   "rect": {
+    "x": 153.688,
+    "y": 534.5,
+    "w": 133.891,
+    "h": 17
+   },
+   "position": [
+    141,
+    10,
+    134,
+    17
+   ],
+   "state": "main",
+   "text": "α · β · 迭代 · RI Range",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalibInfoPanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "ParamScrollPanel",
+   "rect": {
+    "x": 12,
+    "y": 575,
+    "w": 450,
+    "h": 97
+   },
+   "position": [
+    0,
+    22,
+    450,
+    97
+   ],
+   "state": "main",
+   "text": "标定信息",
+   "border": "line",
+   "scroll": ""
+  },
+  {
+   "name": "IllNaNameLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 23,
+    "y": 604.5,
+    "w": 70,
+    "h": 17
+   },
+   "position": [
+    10,
+    49,
+    70,
+    17
+   ],
+   "state": "main",
+   "text": "照明 NA",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "IllNaValueLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 103,
+    "y": 605.5,
+    "w": 55.609,
+    "h": 15
+   },
+   "position": [
+    90,
+    50,
+    56,
+    15
+   ],
+   "state": "main",
+   "text": "0.726995",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FirstAngleNameLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 229.547,
+    "y": 604.5,
+    "w": 70,
+    "h": 17
+   },
+   "position": [
+    217,
+    49,
+    70,
+    17
+   ],
+   "state": "main",
+   "text": "首角度",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FirstAngleValueLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 309.547,
+    "y": 605.5,
+    "w": 46.484,
+    "h": 15
+   },
+   "position": [
+    297,
+    50,
+    46,
+    15
+   ],
+   "state": "main",
+   "text": "−6.194°",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FxNameLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 23,
+    "y": 627.5,
+    "w": 70,
+    "h": 15
+   },
+   "position": [
+    10,
+    28,
+    70,
+    15
+   ],
+   "state": "main",
+   "text": "FxOffset",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FxValueLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 103,
+    "y": 627.5,
+    "w": 55.609,
+    "h": 15
+   },
+   "position": [
+    90,
+    28,
+    56,
+    15
+   ],
+   "state": "main",
+   "text": "0.012741",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FxUnitLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 168.609,
+    "y": 624.5,
+    "w": 28.859,
+    "h": 21
+   },
+   "position": [
+    156,
+    25,
+    28,
+    21
+   ],
+   "state": "main",
+   "text": "μm⁻¹",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FyNameLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 229.547,
+    "y": 627.5,
+    "w": 70,
+    "h": 15
+   },
+   "position": [
+    217,
+    28,
+    70,
+    15
+   ],
+   "state": "main",
+   "text": "FyOffset",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FyValueLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 309.547,
+    "y": 627.5,
+    "w": 55.609,
+    "h": 15
+   },
+   "position": [
+    297,
+    28,
+    55,
+    15
+   ],
+   "state": "main",
+   "text": "0.007977",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FyUnitLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 375.156,
+    "y": 624.5,
+    "w": 28.859,
+    "h": 21
+   },
+   "position": [
+    362,
+    25,
+    29,
+    21
+   ],
+   "state": "main",
+   "text": "μm⁻¹",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalibSourceLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibInfoPanel",
+   "rect": {
+    "x": 23,
+    "y": 646,
+    "w": 428,
+    "h": 17
+   },
+   "position": [
+    10,
+    8,
+    428,
+    17
+   ],
+   "state": "main",
+   "text": "来源：LED_Calibration.csv（IX83 行）",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "OutDirLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "MainTab",
+   "rect": {
+    "x": 12,
+    "y": 706.5,
+    "w": 60,
+    "h": 17
+   },
+   "position": [
+    12,
+    174,
+    60,
+    17
+   ],
+   "state": "main",
+   "text": "输出目录",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "OutDirEditField",
+   "type": "uieditfield",
+   "variant": "text",
+   "parent": "MainTab",
+   "rect": {
+    "x": 82,
+    "y": 704,
+    "w": 382,
+    "h": 22
+   },
+   "position": [
+    82,
+    172,
+    382,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "StartButton",
+   "type": "uibutton",
+   "variant": "push",
+   "parent": "MainTab",
+   "rect": {
+    "x": 12,
+    "y": 736,
+    "w": 150,
+    "h": 22
+   },
+   "position": [
+    12,
+    140,
+    150,
+    22
+   ],
+   "state": "main",
+   "text": "开始重建",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ProgressLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "MainTab",
+   "rect": {
+    "x": 172,
+    "y": 738.5,
+    "w": 26.672,
+    "h": 17
+   },
+   "position": [
+    172,
+    142,
+    27,
+    17
+   ],
+   "state": "main",
+   "text": "就绪",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ImagePanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "MainTab",
+   "rect": {
+    "x": 478,
+    "y": 66,
+    "w": 748,
+    "h": 692
+   },
+   "position": [
+    478,
+    140,
+    748,
+    692
+   ],
+   "state": "main",
+   "text": "重建图像",
+   "border": "line",
+   "scroll": ""
+  },
+  {
+   "name": "ImageGroupLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "ImagePanel",
+   "rect": {
+    "x": 489,
+    "y": 95.5,
+    "w": 13.344,
+    "h": 17
+   },
+   "position": [
+    10,
+    644,
+    13,
+    17
+   ],
+   "state": "main",
+   "text": "组",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ImageGroupDropDown",
+   "type": "uidropdown",
+   "variant": "",
+   "parent": "ImagePanel",
+   "rect": {
+    "x": 512.344,
+    "y": 93,
+    "w": 106,
+    "h": 22
+   },
+   "position": [
+    33,
+    642,
+    106,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ZLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "ImagePanel",
+   "rect": {
+    "x": 628.344,
+    "y": 96.5,
+    "w": 6.672,
+    "h": 15
+   },
+   "position": [
+    149,
+    645,
+    7,
+    15
+   ],
+   "state": "main",
+   "text": "z",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ZSlider",
+   "type": "uislider",
+   "variant": "",
+   "parent": "ImagePanel",
+   "rect": {
+    "x": 645.016,
+    "y": 93,
+    "w": 230,
+    "h": 22
+   },
+   "position": [
+    166,
+    642,
+    230,
+    22
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ZValueLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "ImagePanel",
+   "rect": {
+    "x": 885.016,
+    "y": 96.5,
+    "w": 29.281,
+    "h": 15
+   },
+   "position": [
+    406,
+    645,
+    29,
+    15
+   ],
+   "state": "main",
+   "text": "z=51",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "RiLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "ImagePanel",
+   "rect": {
+    "x": 924.297,
+    "y": 96.5,
+    "w": 183.797,
+    "h": 15
+   },
+   "position": [
+    445,
+    645,
+    184,
+    15
+   ],
+   "state": "main",
+   "text": "RI 1.210025 – 1.443960 · aIDT",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ImageAxes",
+   "type": "uiaxes",
+   "variant": "",
+   "parent": "ImagePanel",
+   "rect": {
+    "x": 489,
+    "y": 120,
+    "w": 726,
+    "h": 629
+   },
+   "position": [
+    10,
+    8,
+    726,
+    629
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FileNameLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "ImagePanel",
+   "rect": {
+    "x": 499,
+    "y": 130,
+    "w": 52.313,
+    "h": 20
+   },
+   "position": [
+    20,
+    607,
+    52,
+    20
+   ],
+   "state": "main",
+   "text": "001.tif",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ImageInfoLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "ImagePanel",
+   "rect": {
+    "x": 499,
+    "y": 719,
+    "w": 225.344,
+    "h": 20
+   },
+   "position": [
+    20,
+    18,
+    225,
+    20
+   ],
+   "state": "main",
+   "text": "801×801×101 · z=51 · 16-bit · aIDT",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "LogPanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "MainTab",
+   "rect": {
+    "x": 12,
+    "y": 768,
+    "w": 1214,
+    "h": 118
+   },
+   "position": [
+    12,
+    12,
+    1214,
+    118
+   ],
+   "state": "main",
+   "text": "运行日志",
+   "border": "line",
+   "scroll": ""
+  },
+  {
+   "name": "LogTextArea",
+   "type": "uitextarea",
+   "variant": "",
+   "parent": "LogPanel",
+   "rect": {
+    "x": 23,
+    "y": 795,
+    "w": 1192,
+    "h": 74
+   },
+   "position": [
+    10,
+    16,
+    1192,
+    74
+   ],
+   "state": "main",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalibTab",
+   "type": "uitab",
+   "variant": "",
+   "parent": "TabGroup",
+   "rect": {
+    "x": 0,
+    "y": 24,
+    "w": 1238,
+    "h": 874
+   },
+   "position": null,
+   "state": "cal",
+   "text": "标定",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalDataLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 12,
+    "y": 36.5,
+    "w": 53.328,
+    "h": 17
+   },
+   "position": [
+    12,
+    844,
+    53,
+    17
+   ],
+   "state": "cal",
+   "text": "数据路径",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalDataEditField",
+   "type": "uieditfield",
+   "variant": "text",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 75.328,
+    "y": 34,
+    "w": 217,
+    "h": 22
+   },
+   "position": [
+    75,
+    842,
+    217,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalBrowseButton",
+   "type": "uibutton",
+   "variant": "push",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 302.328,
+    "y": 34,
+    "w": 52.672,
+    "h": 22
+   },
+   "position": [
+    302,
+    842,
+    53,
+    22
+   ],
+   "state": "cal",
+   "text": "浏览",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalGroupLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 365,
+    "y": 36.5,
+    "w": 26.672,
+    "h": 17
+   },
+   "position": [
+    365,
+    844,
+    27,
+    17
+   ],
+   "state": "cal",
+   "text": "组号",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalGroupDropDown",
+   "type": "uidropdown",
+   "variant": "",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 401.672,
+    "y": 34,
+    "w": 56.328,
+    "h": 22
+   },
+   "position": [
+    402,
+    842,
+    56,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalibParamPanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 12,
+    "y": 66,
+    "w": 446,
+    "h": 288
+   },
+   "position": [
+    12,
+    544,
+    446,
+    288
+   ],
+   "state": "cal",
+   "text": "标定参数",
+   "border": "line",
+   "scroll": ""
+  },
+  {
+   "name": "SrcCap",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 95,
+    "w": 26.672,
+    "h": 15
+   },
+   "position": [
+    10,
+    243,
+    27,
+    15
+   ],
+   "state": "cal",
+   "text": "光源",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "SrcRule",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 115,
+    "w": 424,
+    "h": 1
+   },
+   "position": [
+    10,
+    237,
+    424,
+    1
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ExpectNALabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 124.5,
+    "w": 96,
+    "h": 17
+   },
+   "position": [
+    10,
+    211,
+    96,
+    17
+   ],
+   "state": "cal",
+   "text": "期望照明 NA",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ExpectNAEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 129,
+    "y": 122,
+    "w": 64,
+    "h": 22
+   },
+   "position": [
+    116,
+    209,
+    64,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalLambdaLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 203,
+    "y": 124.5,
+    "w": 82,
+    "h": 17
+   },
+   "position": [
+    190,
+    211,
+    82,
+    17
+   ],
+   "state": "cal",
+   "text": "波长 λ (μm)",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalLambdaEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 295,
+    "y": 122,
+    "w": 64,
+    "h": 22
+   },
+   "position": [
+    282,
+    209,
+    64,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalLedNumLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 151.5,
+    "w": 96,
+    "h": 17
+   },
+   "position": [
+    10,
+    184,
+    96,
+    17
+   ],
+   "state": "cal",
+   "text": "LED 数量",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalLedNumEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 129,
+    "y": 149,
+    "w": 64,
+    "h": 22
+   },
+   "position": [
+    116,
+    182,
+    64,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalLedRadiusLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 203,
+    "y": 151.5,
+    "w": 82,
+    "h": 17
+   },
+   "position": [
+    190,
+    184,
+    82,
+    17
+   ],
+   "state": "cal",
+   "text": "LED 环半径",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalLedRadiusEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 295,
+    "y": 149,
+    "w": 64,
+    "h": 22
+   },
+   "position": [
+    282,
+    182,
+    64,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalUmLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 369,
+    "y": 152.5,
+    "w": 18.797,
+    "h": 15
+   },
+   "position": [
+    356,
+    185,
+    19,
+    15
+   ],
+   "state": "cal",
+   "text": "μm",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "SysCap",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 182,
+    "w": 53.328,
+    "h": 15
+   },
+   "position": [
+    10,
+    156,
+    53,
+    15
+   ],
+   "state": "cal",
+   "text": "显微系统",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "SysRule",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 202,
+    "w": 424,
+    "h": 1
+   },
+   "position": [
+    10,
+    150,
+    424,
+    1
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalObjLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 211.5,
+    "w": 96,
+    "h": 17
+   },
+   "position": [
+    10,
+    124,
+    96,
+    17
+   ],
+   "state": "cal",
+   "text": "物镜信息",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalObjMagEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 129,
+    "y": 209,
+    "w": 64,
+    "h": 22
+   },
+   "position": [
+    116,
+    122,
+    64,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalObjNAEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 203,
+    "y": 209,
+    "w": 64,
+    "h": 22
+   },
+   "position": [
+    190,
+    122,
+    64,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalMagNaLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 277,
+    "y": 212.5,
+    "w": 48.156,
+    "h": 15
+   },
+   "position": [
+    264,
+    125,
+    48,
+    15
+   ],
+   "state": "cal",
+   "text": "Mag/NA",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalPixelLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 238.5,
+    "w": 80.563,
+    "h": 17
+   },
+   "position": [
+    10,
+    97,
+    81,
+    17
+   ],
+   "state": "cal",
+   "text": "像元尺寸",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalPixelSizeEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 113.563,
+    "y": 236,
+    "w": 64,
+    "h": 22
+   },
+   "position": [
+    101,
+    95,
+    64,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalUmLabel2",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 187.563,
+    "y": 239.5,
+    "w": 18.797,
+    "h": 15
+   },
+   "position": [
+    175,
+    98,
+    18,
+    15
+   ],
+   "state": "cal",
+   "text": "μm",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalSizeLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 216.359,
+    "y": 238.5,
+    "w": 68.828,
+    "h": 17
+   },
+   "position": [
+    203,
+    97,
+    69,
+    17
+   ],
+   "state": "cal",
+   "text": "图像尺寸",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalXTag",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 295.188,
+    "y": 239.5,
+    "w": 8.906,
+    "h": 15
+   },
+   "position": [
+    282,
+    98,
+    9,
+    15
+   ],
+   "state": "cal",
+   "text": "X",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalSizeXEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 314.094,
+    "y": 236,
+    "w": 52,
+    "h": 22
+   },
+   "position": [
+    301,
+    95,
+    52,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalYTag",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 376.094,
+    "y": 239.5,
+    "w": 8.906,
+    "h": 15
+   },
+   "position": [
+    363,
+    98,
+    9,
+    15
+   ],
+   "state": "cal",
+   "text": "Y",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalSizeYEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 395,
+    "y": 236,
+    "w": 52,
+    "h": 22
+   },
+   "position": [
+    382,
+    95,
+    52,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "GeomCap",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 269,
+    "w": 53.328,
+    "h": 15
+   },
+   "position": [
+    10,
+    69,
+    53,
+    15
+   ],
+   "state": "cal",
+   "text": "采集几何",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "GeomRule",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 289,
+    "w": 424,
+    "h": 1
+   },
+   "position": [
+    10,
+    63,
+    424,
+    1
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalCropLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 298.5,
+    "w": 96,
+    "h": 17
+   },
+   "position": [
+    10,
+    37,
+    96,
+    17
+   ],
+   "state": "cal",
+   "text": "裁剪中心",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalCropXTag",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 129,
+    "y": 299.5,
+    "w": 8.906,
+    "h": 15
+   },
+   "position": [
+    116,
+    38,
+    9,
+    15
+   ],
+   "state": "cal",
+   "text": "X",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalCropXEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 147.906,
+    "y": 296,
+    "w": 52,
+    "h": 22
+   },
+   "position": [
+    135,
+    35,
+    52,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalCropYTag",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 209.906,
+    "y": 299.5,
+    "w": 8.906,
+    "h": 15
+   },
+   "position": [
+    197,
+    38,
+    9,
+    15
+   ],
+   "state": "cal",
+   "text": "Y",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalCropYEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 228.813,
+    "y": 296,
+    "w": 52,
+    "h": 22
+   },
+   "position": [
+    216,
+    35,
+    52,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalTransLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 23,
+    "y": 325.5,
+    "w": 96,
+    "h": 17
+   },
+   "position": [
+    10,
+    10,
+    96,
+    17
+   ],
+   "state": "cal",
+   "text": "机械平移系数",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalTransEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 129,
+    "y": 323,
+    "w": 64,
+    "h": 22
+   },
+   "position": [
+    116,
+    8,
+    64,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalRotLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 203,
+    "y": 325.5,
+    "w": 82,
+    "h": 17
+   },
+   "position": [
+    190,
+    10,
+    82,
+    17
+   ],
+   "state": "cal",
+   "text": "机械旋转系数",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalRotEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibParamPanel",
+   "rect": {
+    "x": 295,
+    "y": 323,
+    "w": 64,
+    "h": 22
+   },
+   "position": [
+    282,
+    8,
+    64,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalibOrderPanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 12,
+    "y": 364,
+    "w": 446,
+    "h": 58
+   },
+   "position": [
+    12,
+    476,
+    446,
+    58
+   ],
+   "state": "cal",
+   "text": "标定名义顺序",
+   "border": "line",
+   "scroll": ""
+  },
+  {
+   "name": "StartAngleLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibOrderPanel",
+   "rect": {
+    "x": 23,
+    "y": 393.5,
+    "w": 57.906,
+    "h": 17
+   },
+   "position": [
+    10,
+    10,
+    58,
+    17
+   ],
+   "state": "cal",
+   "text": "起始角 (°)",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "StartAngleEditField",
+   "type": "uieditfield",
+   "variant": "numeric",
+   "parent": "CalibOrderPanel",
+   "rect": {
+    "x": 90.906,
+    "y": 391,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    78,
+    8,
+    60,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "DirectionLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibOrderPanel",
+   "rect": {
+    "x": 160.906,
+    "y": 393.5,
+    "w": 26.672,
+    "h": 17
+   },
+   "position": [
+    148,
+    10,
+    27,
+    17
+   ],
+   "state": "cal",
+   "text": "方向",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "DirectionDropDown",
+   "type": "uidropdown",
+   "variant": "",
+   "parent": "CalibOrderPanel",
+   "rect": {
+    "x": 197.578,
+    "y": 391,
+    "w": 60,
+    "h": 22
+   },
+   "position": [
+    185,
+    8,
+    60,
+    22
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalibResultPanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 12,
+    "y": 432,
+    "w": 446,
+    "h": 53
+   },
+   "position": [
+    12,
+    413,
+    446,
+    53
+   ],
+   "state": "cal",
+   "text": "标定结果",
+   "border": "line",
+   "scroll": ""
+  },
+  {
+   "name": "CalibResultLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibResultPanel",
+   "rect": {
+    "x": 23,
+    "y": 459,
+    "w": 424,
+    "h": 17
+   },
+   "position": [
+    10,
+    8,
+    424,
+    17
+   ],
+   "state": "cal",
+   "text": "运行标定后显示",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalRunButton",
+   "type": "uibutton",
+   "variant": "push",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 12,
+    "y": 495,
+    "w": 140,
+    "h": 22
+   },
+   "position": [
+    12,
+    381,
+    140,
+    22
+   ],
+   "state": "cal",
+   "text": "运行标定",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "FlipCheckBox",
+   "type": "uicheckbox",
+   "variant": "",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 162,
+    "y": 495,
+    "w": 200.906,
+    "h": 22
+   },
+   "position": [
+    162,
+    381,
+    201,
+    22
+   ],
+   "state": "cal",
+   "text": "180° 方向翻转（判反向照明）",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "SaveCalibButton",
+   "type": "uibutton",
+   "variant": "push",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 12,
+    "y": 527,
+    "w": 140,
+    "h": 22
+   },
+   "position": [
+    12,
+    349,
+    140,
+    22
+   ],
+   "state": "cal",
+   "text": "保存标定表",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "ShowCompareButton",
+   "type": "uibutton",
+   "variant": "push",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 162,
+    "y": 527,
+    "w": 140,
+    "h": 22
+   },
+   "position": [
+    162,
+    349,
+    140,
+    22
+   ],
+   "state": "cal",
+   "text": "查看频谱比较",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalibSavePathLabel",
+   "type": "uilabel",
+   "variant": "",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 12,
+    "y": 559,
+    "w": 446,
+    "h": 17
+   },
+   "position": [
+    12,
+    322,
+    446,
+    17
+   ],
+   "state": "cal",
+   "text": "保存至数据目录 LED_Calibration.csv",
+   "border": "",
+   "scroll": ""
+  },
+  {
+   "name": "CalibLogPanel",
+   "type": "uipanel",
+   "variant": "",
+   "parent": "CalibTab",
+   "rect": {
+    "x": 472,
+    "y": 34,
+    "w": 754,
+    "h": 852
+   },
+   "position": [
+    472,
+    12,
+    754,
+    852
+   ],
+   "state": "cal",
+   "text": "标定日志",
+   "border": "line",
+   "scroll": ""
+  },
+  {
+   "name": "CalibLogTextArea",
+   "type": "uitextarea",
+   "variant": "",
+   "parent": "CalibLogPanel",
+   "rect": {
+    "x": 483,
+    "y": 61,
+    "w": 732,
+    "h": 816
+   },
+   "position": [
+    10,
+    8,
+    732,
+    816
+   ],
+   "state": "cal",
+   "text": "",
+   "border": "",
+   "scroll": ""
+  }
+ ],
+ "skipped": [
+  {
+   "name": "IdtAlphaLabel",
+   "type": "uilabel",
+   "text": "aIDT α"
+  },
+  {
+   "name": "IdtAlphaEditField",
+   "type": "uieditfield",
+   "text": ""
+  },
+  {
+   "name": "IdtBetaLabel",
+   "type": "uilabel",
+   "text": "β"
+  },
+  {
+   "name": "IdtBetaEditField",
+   "type": "uieditfield",
+   "text": ""
+  },
+  {
+   "name": "FpdtItersLabel",
+   "type": "uilabel",
+   "text": "aFPDT 迭代"
+  },
+  {
+   "name": "FpdtItersEditField",
+   "type": "uieditfield",
+   "text": ""
+  },
+  {
+   "name": "FpdtStepLabel",
+   "type": "uilabel",
+   "text": "α 步长"
+  },
+  {
+   "name": "FpdtStepEditField",
+   "type": "uieditfield",
+   "text": ""
+  },
+  {
+   "name": "RiRangeLabel",
+   "type": "uilabel",
+   "text": "RI Range"
+  },
+  {
+   "name": "RiMinEditField",
+   "type": "uieditfield",
+   "text": ""
+  },
+  {
+   "name": "RiDashLabel",
+   "type": "uilabel",
+   "text": "–"
+  },
+  {
+   "name": "RiMaxEditField",
+   "type": "uieditfield",
+   "text": ""
+  }
+ ]
+}

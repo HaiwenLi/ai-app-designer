@@ -1,0 +1,14 @@
+# Text files are stored with LF and checked out with LF, whatever the machine's core.autocrlf says.
+* text=auto eol=lf
+
+# Images
+*.png binary
+
+# The corpus keeps its exact bytes: CRLF, LF, a mix of both, a missing final newline.
+tests/fixtures/** -text
+tests/golden/** -text
+
+# Windows batch files are checked out with CRLF: cmd.exe has known faults with files whose lines end
+# with LF alone
+*.cmd text eol=crlf
+*.bat text eol=crlf
