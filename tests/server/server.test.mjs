@@ -1,0 +1,294 @@
+// The local server (Task 10): the route table of the plan, the token, the launcher's rule for
+// /api/open, and the static files. Every test makes its own folder with makeTempFolder and starts
+// a server on port 0; both are closed on every way out. The dialog itself is never run: it is a
+// window, and a test only proves that it is refused without the token.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startServer } from '../../src/server/server.mjs';
+import { makeTempFolder } from '../helpers/tmp.mjs';
+import { fixtureBytes } from '../helpers/env.mjs';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+// ===========================================================================
+// A fresh folder of the test's own, removed after the test.
+async function tempFolder(t, prefix = '') {
+    const { folder, cleanup } = await makeTempFolder(prefix);
+    t.after(cleanup);
+    return folder;
+}
+
+// ===========================================================================
+// A server of the test's own on port 0, closed after the test.
+async function serverOn(t, options = {}) {
+    const server = await startServer({ port: 0, ...options });
+    t.after(() => server.close());
+    return server;
+}
+
+// ===========================================================================
+// A copy of the fixture app in FOLDER, as { path, bytes }.
+async function appIn(folder, name = 'mini_app.m') {
+    const target = path.join(folder, name);
+    const bytes = Buffer.from(await fixtureBytes('mini_app.m'));
+    await fs.writeFile(target, bytes);
+    return { path: target, bytes };
+}
+
+// ===========================================================================
+// POST ROUTE with a JSON body and the server's token, unless TOKEN is null or another value.
+async function post(server, route, body, { token = server.token, origin } = {}) {
+    const headers = { 'content-type': 'application/json' };
+    if (token !== null) headers['x-designer-token'] = token;
+    if (origin !== undefined) headers.origin = origin;
+    return fetch(`${server.origin}${route}`, {
+        method: 'POST',
+        headers,
+        body: body === undefined ? '' : JSON.stringify(body),
+    });
+}
+
+// ===========================================================================
+// GET ROUTE with the server's token, unless TOKEN is null.
+async function get(server, route, token = server.token) {
+    const headers = {};
+    if (token !== null) headers['x-designer-token'] = token;
+    return fetch(`${server.origin}${route}`, { headers });
+}
+
+// The SHA-256 of the bytes in lowercase hex, as the server answers it.
+function hashOf(bytes) {
+    return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+// ===========================================================================
+test('health answers without the token', async (t) => {
+    const server = await serverOn(t);
+
+    const response = await get(server, '/api/health', null);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true, pid: process.pid });
+});
+
+// ===========================================================================
+test('an API call without the token gets 403 and nothing', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const app = await appIn(folder);
+
+    const response = await post(server, '/api/open', { path: app.path }, { token: 'wrong-token' });
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { code: 'NoToken' });
+
+    // The ids are f1, f2, ... in the order the server registers a file, and a refused call
+    // registers nothing: had it registered, the file it would have made would be f1.
+    const stat = await get(server, '/api/file/f1/stat');
+    assert.equal(stat.status, 404);
+    assert.deepEqual(await stat.json(), { code: 'NotFound' });
+});
+
+// ===========================================================================
+test('opens a file and returns its bytes and hash', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const app = await appIn(folder);
+
+    const response = await post(server, '/api/open', { path: app.path });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.match(body.id, /^f\d+$/);
+    assert.equal(body.name, 'mini_app.m');
+    assert.equal(body.size, app.bytes.length);
+    assert.deepEqual([...Buffer.from(body.bytes, 'base64')], [...app.bytes]);
+    assert.equal(body.sha256, hashOf(app.bytes));
+});
+
+// ===========================================================================
+test('opens a file whose path holds Chinese characters', async (t) => {
+    const folder = await tempFolder(t, '中文 目录-');
+    const server = await serverOn(t);
+    const app = await appIn(folder, '我的 app.m');
+
+    const response = await post(server, '/api/open', { path: app.path });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.name, '我的 app.m');
+    assert.equal(body.size, app.bytes.length);
+    assert.deepEqual([...Buffer.from(body.bytes, 'base64')], [...app.bytes]);
+    assert.equal(body.sha256, hashOf(app.bytes));
+});
+
+// ===========================================================================
+test('refuses a path that is not an absolute path to an .m file', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const text = path.join(folder, 'notes.txt');
+    await fs.writeFile(text, Buffer.from('x = 1;\n', 'utf8'));
+    const missing = path.join(folder, 'missing.m');
+
+    for (const candidate of ['mini_app.m', text, missing]) {
+        const response = await post(server, '/api/open', { path: candidate });
+        assert.equal(response.status, 400, candidate);
+        assert.deepEqual(await response.json(), { code: 'NotAFile' }, candidate);
+    }
+});
+
+// ===========================================================================
+test('refuses a file that is not UTF-8', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const bad = path.join(folder, 'bad.m');
+    await fs.writeFile(bad, Buffer.from([104, 105, 255, 254, 10]));      // 'hi', then two invalid bytes
+
+    const response = await post(server, '/api/open', { path: bad });
+    assert.equal(response.status, 415);
+    assert.deepEqual(await response.json(), { code: 'NotUtf8' });
+
+    const stat = await get(server, '/api/file/f1/stat');
+    assert.equal(stat.status, 404);
+});
+
+// ===========================================================================
+test('refuses a file the gate refuses, with the line', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const bad = path.join(folder, 'bad.m');
+    await fs.writeFile(bad, Buffer.from('x = 1;\nif x\n', 'utf8'));
+
+    const response = await post(server, '/api/open', { path: bad });
+    assert.equal(response.status, 422);
+    assert.deepEqual(await response.json(), { code: 'SourceHasSyntaxError', line: 2 });
+
+    const stat = await get(server, '/api/file/f1/stat');
+    assert.equal(stat.status, 404);
+});
+
+// ===========================================================================
+test('open is for the launcher alone', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const app = await appIn(folder);
+
+    // a page's POST always carries an Origin header; the launcher's fetch carries none
+    const response = await post(server, '/api/open', { path: app.path }, { origin: 'http://127.0.0.1:1' });
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { code: 'NotTheLauncher' });
+
+    const stat = await get(server, '/api/file/f1/stat');
+    assert.equal(stat.status, 404);
+});
+
+// ===========================================================================
+test('stat tells the hash of the file on disk, and that the file is gone', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const app = await appIn(folder);
+    const opened = await (await post(server, '/api/open', { path: app.path })).json();
+
+    const response = await get(server, `/api/file/${opened.id}/stat`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    const disk = await fs.stat(app.path);
+    assert.equal(body.sha256, hashOf(app.bytes));
+    assert.equal(body.size, app.bytes.length);
+    assert.equal(body.mtimeMs, disk.mtimeMs);
+
+    await fs.unlink(app.path);
+    const gone = await get(server, `/api/file/${opened.id}/stat`);
+    assert.equal(gone.status, 404);
+    assert.deepEqual(await gone.json(), { code: 'NotFound' });
+});
+
+// ===========================================================================
+test('save writes through the server and makes the backup', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const app = await appIn(folder);
+    const opened = await (await post(server, '/api/open', { path: app.path })).json();
+
+    const newBytes = Buffer.from(
+        app.bytes.toString('utf8').replace('StartButton.FontSize = 13', 'StartButton.FontSize = 14'),
+        'utf8');
+    const response = await post(server, `/api/file/${opened.id}/save`, {
+        bytes: newBytes.toString('base64'),
+        expectedSha256: opened.sha256,
+    });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.sha256, hashOf(newBytes));
+    assert.equal(typeof body.savedAt, 'string');
+    assert.equal(Number.isNaN(Date.parse(body.savedAt)), false);
+    assert.match(path.basename(body.backupPath), /^mini_app\.\d{8}-\d{6}\.ai-app-designer\.bak$/);
+
+    assert.deepEqual([...await fs.readFile(app.path)], [...newBytes]);
+    assert.deepEqual([...await fs.readFile(body.backupPath)], [...app.bytes]);
+    assert.equal((await fs.readdir(folder)).length, 2);
+});
+
+// ===========================================================================
+test('save with a hash the server did not hand out is refused, and writes nothing', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const app = await appIn(folder);
+    const opened = await (await post(server, '/api/open', { path: app.path })).json();
+    const before = await fs.readFile(app.path);
+    const listing = (await fs.readdir(folder)).sort();
+
+    const newBytes = Buffer.from('classdef changed_app\nend\n', 'utf8');
+    const response = await post(server, `/api/file/${opened.id}/save`, {
+        bytes: newBytes.toString('base64'),
+        expectedSha256: 'f'.repeat(64),
+    });
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { code: 'FileChanged' });
+    assert.deepEqual([...await fs.readFile(app.path)], [...before]);
+    assert.deepEqual((await fs.readdir(folder)).sort(), listing);
+});
+
+// ===========================================================================
+test('serves the page and the core modules, and nothing else', async (t) => {
+    const server = await serverOn(t);
+
+    const response = await fetch(`${server.origin}/core/readAppSource.mjs`);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'text/javascript');
+    assert.deepEqual(
+        [...Buffer.from(await response.arrayBuffer())],
+        [...await fs.readFile(path.join(repo, 'src', 'core', 'readAppSource.mjs'))]);
+
+    for (const route of ['/src/server/server.mjs', '/../.gitignore', '/core/../server/server.mjs']) {
+        const missing = await fetch(`${server.origin}${route}`);
+        assert.equal(missing.status, 404, route);
+    }
+});
+
+// ===========================================================================
+test('writes its state file at start and removes it at close', async (t) => {
+    const folder = await tempFolder(t);
+    const stateFile = path.join(folder, 'server.json');
+    const server = await serverOn(t, { stateFile });
+
+    const state = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+    assert.equal(state.port, server.port);
+    assert.equal(state.token, server.token);
+    assert.equal(state.pid, process.pid);
+    assert.equal(typeof state.startedAt, 'string');
+    assert.equal(Number.isNaN(Date.parse(state.startedAt)), false);
+
+    await server.close();
+    await assert.rejects(fs.stat(stateFile), { code: 'ENOENT' });
+});
+
+// ===========================================================================
+test('the dialog is refused without the token', async (t) => {
+    const server = await serverOn(t);
+
+    const response = await post(server, '/api/dialog', undefined, { token: null });
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { code: 'NoToken' });
+});

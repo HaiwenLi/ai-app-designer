@@ -1,0 +1,455 @@
+// The local server of the tool (Task 10): one HTTP server on 127.0.0.1, the only way the page
+// reaches a file. It reads and writes only the .m files it opened itself, by an absolute path, and
+// nothing here evaluates text that came from a file.
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { readAppSource } from '../core/readAppSource.mjs';
+import { fingerprint } from '../core/fingerprint.mjs';
+import { saveAppFile } from './save.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const webFolder = path.join(root, 'src', 'web');
+const coreFolder = path.join(root, 'src', 'core');
+const dialogScript = path.join(root, 'src', 'server', 'dialog.ps1');
+
+// The largest request body a call may carry. An app file of the owner's is tens of kilobytes; the
+// limit only keeps a runaway client from exhausting the server's memory.
+const MAX_BODY = 64 * 1024 * 1024;
+
+// The content type of the static files, by extension. Anything else is served as bytes.
+const CONTENT_TYPES = {
+    '.mjs': 'text/javascript',
+    '.js': 'text/javascript',
+    '.html': 'text/html',
+    '.css': 'text/css',
+    '.json': 'application/json',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.ico': 'image/x-icon',
+};
+
+/**
+ * SERVER = startServer({ port = 0, token = <24 random bytes in hex>, stateFile = null }) starts the
+ * local server and answers when it is listening on 127.0.0.1. SERVER is
+ * `{ port, token, origin, close() }`: the port it got (0 asks the system for a free one), the token
+ * every API call must send, 'http://127.0.0.1:<port>' for the page, and close(), which stops the
+ * server and removes the state file. With a stateFile the server writes
+ * `{ port, token, pid, startedAt }` there at start and removes it in close(); the launcher (Task
+ * 11) reads it. Nothing is written to the file system otherwise.
+ *
+ * The token travels in the header x-designer-token. A call of the API without it is answered
+ * `403 { code: 'NoToken' }` and nothing else happens; only the health call and the static files are
+ * answered without it. Every API answer is JSON.
+ *
+ *   GET  /api/health                 200 { ok: true, pid }                   (no token)
+ *   POST /api/open   { path }        200 { id, name, size, sha256, bytes }   (bytes in base64)
+ *                                    400 { code: 'NotAFile' }   not absolute, not ending .m, not a file
+ *                                    415 { code: 'NotUtf8' }
+ *                                    422 { code: 'SourceHasSyntaxError', line }
+ *                                    403 { code: 'NotTheLauncher' }   the call carries an Origin header
+ *   GET  /api/file/:id               the answer of open, read again, under the same id
+ *   GET  /api/file/:id/stat          200 { sha256, size, mtimeMs } / 404 { code: 'NotFound' }
+ *   POST /api/file/:id/save { bytes, expectedSha256 }
+ *                                    200 { ok: true, sha256, backupPath, savedAt }
+ *                                    409 { code: 'FileChanged' }
+ *                                    500 { code: 'SaveFailed', step, message }
+ *   POST /api/dialog                 200 { path, file?, error? }
+ *   GET  /, /<file>, /core/<file>    the static files: src/web/index.html for /, a file directly
+ *                                    under src/web/ for /<file>, a file directly under src/core/
+ *                                    for /core/<file>. Nothing below those two folders and no '..'
+ *                                    is served; anything else is 404.
+ *
+ * The rule of /api/open (spec 9.1): the page cannot make the server touch a path the server did
+ * not open itself. A page's POST always carries an Origin header and Node's fetch - the caller the
+ * launcher uses - never does, so a call that carries one is answered 403 NotTheLauncher BEFORE its
+ * body is read, and nothing is registered. The page's way to a path is /api/dialog, where the
+ * server takes the path from the dialog the owner answered.
+ *
+ * The server remembers, for each id, the path and the bytes it last handed out (at open, at a
+ * read, at a save). A save whose expectedSha256 is not the hash of those bytes is 409 FileChanged:
+ * the page works on a view the server does not know. Otherwise it calls saveAppFile({ path, bytes },
+ * newBytes), and the answer's sha256 is the hash of the bytes in the file afterwards.
+ *
+ * Ids are f1, f2, ... in the order the server registers a file - opaque strings a URL fragment can
+ * carry. Opening a path again makes a new id. A save's bytes travel in base64, as open's do.
+ *
+ * Errors:
+ *   StartFailed   the port cannot be bound, or the state file cannot be written; the server is
+ *                 closed again before the error is thrown.
+ *
+ * See also readAppSource, fingerprint, saveAppFile.
+ */
+export async function startServer({
+    port = 0,
+    token = crypto.randomBytes(24).toString('hex'),
+    stateFile = null,
+} = {}) {
+    const files = new Map();
+    let nextId = 1;
+
+    // --- reading a path the server may open ------------------------------------
+    async function readOpened(filePath) {
+        const notAFile = { error: { status: 400, body: { code: 'NotAFile' } } };
+        if (typeof filePath !== 'string' || filePath === '' || !path.isAbsolute(filePath)
+                || path.extname(filePath).toLowerCase() !== '.m') {
+            return notAFile;
+        }
+        const resolved = path.resolve(filePath);
+        let info;
+        try {
+            info = await fs.stat(resolved);
+        } catch {
+            return notAFile;
+        }
+        if (!info.isFile()) return notAFile;
+        let bytes;
+        try {
+            bytes = await fs.readFile(resolved);
+        } catch {
+            return notAFile;
+        }
+        try {
+            readAppSource(bytes, resolved);
+        } catch (err) {
+            if (err.code === 'SourceNotUtf8') {
+                return { error: { status: 415, body: { code: 'NotUtf8' } } };
+            }
+            if (err.code === 'SourceHasSyntaxError') {
+                return { error: { status: 422, body: { code: 'SourceHasSyntaxError', line: err.line } } };
+            }
+            throw err;
+        }
+        return { path: resolved, bytes };
+    }
+
+    // Register an opened file under the next id and answer both.
+    async function register(opened) {
+        const entry = { path: opened.path, bytes: opened.bytes, sha256: await fingerprint(opened.bytes) };
+        const id = `f${nextId}`;
+        nextId += 1;
+        files.set(id, entry);
+        return { id, entry };
+    }
+
+    // The answer of open, for an entry the server remembers.
+    function openAnswer(id, entry) {
+        return {
+            id,
+            name: path.basename(entry.path),
+            size: entry.bytes.length,
+            sha256: entry.sha256,
+            bytes: Buffer.from(entry.bytes).toString('base64'),
+        };
+    }
+
+    // --- one request ------------------------------------------------------------
+    async function handle(req, res) {
+        const url = new URL(req.url, 'http://127.0.0.1');
+        let pathname;
+        try {
+            pathname = decodeURIComponent(url.pathname);
+        } catch {
+            return sendJson(res, 400, { code: 'BadRequest' });
+        }
+        const seg = pathname.split('/').filter((part) => part !== '');
+
+        // --- the token ----------------------------------------------------------
+        const isApi = seg[0] === 'api';
+        const isHealth = isApi && seg.length === 2 && seg[1] === 'health';
+        if (isApi && !isHealth && req.headers['x-designer-token'] !== token) {
+            return sendJson(res, 403, { code: 'NoToken' });
+        }
+
+        if (isHealth) {
+            if (req.method !== 'GET') return notFound(res);
+            return sendJson(res, 200, { ok: true, pid: process.pid });
+        }
+
+        // --- POST /api/open ------------------------------------------------------
+        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'open') {
+            // The launcher's call alone: a page's call carries an Origin header, and the body is
+            // not read for it. Nothing is registered.
+            if (req.headers.origin !== undefined) {
+                return sendJson(res, 403, { code: 'NotTheLauncher' });
+            }
+            const body = await readJson(req);
+            const opened = await readOpened(body !== null && typeof body === 'object' ? body.path : undefined);
+            if (opened.error) return sendJson(res, opened.error.status, opened.error.body);
+            const { id, entry } = await register(opened);
+            return sendJson(res, 200, openAnswer(id, entry));
+        }
+
+        // --- GET /api/file/:id -----------------------------------------------------
+        if (isApi && req.method === 'GET' && seg.length === 3 && seg[1] === 'file') {
+            const entry = files.get(seg[2]);
+            if (!entry) return notFound(res);
+            const opened = await readOpened(entry.path);
+            if (opened.error) {
+                if (opened.error.body.code === 'NotAFile') return notFound(res);
+                return sendJson(res, opened.error.status, opened.error.body);
+            }
+            entry.bytes = opened.bytes;
+            entry.sha256 = await fingerprint(opened.bytes);
+            return sendJson(res, 200, openAnswer(seg[2], entry));
+        }
+
+        // --- GET /api/file/:id/stat ------------------------------------------------
+        if (isApi && req.method === 'GET' && seg.length === 4 && seg[1] === 'file' && seg[3] === 'stat') {
+            const entry = files.get(seg[2]);
+            if (!entry) return notFound(res);
+            let bytes;
+            let info;
+            try {
+                info = await fs.stat(entry.path);
+                bytes = await fs.readFile(entry.path);
+            } catch {
+                return notFound(res);
+            }
+            if (!info.isFile()) return notFound(res);
+            return sendJson(res, 200, {
+                sha256: await fingerprint(bytes),
+                size: bytes.length,
+                mtimeMs: info.mtimeMs,
+            });
+        }
+
+        // --- POST /api/file/:id/save -----------------------------------------------
+        if (isApi && req.method === 'POST' && seg.length === 4 && seg[1] === 'file' && seg[3] === 'save') {
+            const entry = files.get(seg[2]);
+            if (!entry) return notFound(res);
+            const body = await readJson(req);
+            if (body === null || typeof body.bytes !== 'string' || typeof body.expectedSha256 !== 'string') {
+                throw badRequest();
+            }
+            if (body.expectedSha256 !== entry.sha256) {
+                return sendJson(res, 409, { code: 'FileChanged' });
+            }
+            const newBytes = Buffer.from(body.bytes, 'base64');
+            const result = await saveAppFile({ path: entry.path, bytes: entry.bytes }, newBytes);
+            if (!result.ok) {
+                if (result.code === 'FileChanged') return sendJson(res, 409, { code: 'FileChanged' });
+                return sendJson(res, 500, {
+                    code: 'SaveFailed',
+                    step: result.step,
+                    message: result.message,
+                });
+            }
+            entry.bytes = newBytes;
+            entry.sha256 = result.sha256;
+            return sendJson(res, 200, {
+                ok: true,
+                sha256: result.sha256,
+                backupPath: result.backupPath,
+                savedAt: new Date().toISOString(),
+            });
+        }
+
+        // --- POST /api/dialog --------------------------------------------------------
+        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'dialog') {
+            await readBody(req);
+            const chosen = await showDialog();
+            if (chosen === null) return sendJson(res, 200, { path: null });
+            const opened = await readOpened(chosen);
+            if (opened.error) return sendJson(res, 200, { path: chosen, error: opened.error.body });
+            const { id, entry } = await register(opened);
+            return sendJson(res, 200, { path: chosen, file: openAnswer(id, entry) });
+        }
+
+        // --- the static files ------------------------------------------------------
+        if (req.method !== 'GET') return notFound(res);
+        const file = staticFileFor(seg);
+        if (file === null) return notFound(res);
+        let bytes;
+        try {
+            bytes = await fs.readFile(file);
+        } catch {
+            return notFound(res);
+        }
+        res.writeHead(200, { 'Content-Type': contentTypeOf(file) });
+        res.end(bytes);
+    }
+
+    const server = http.createServer((req, res) => {
+        handle(req, res).catch((err) => {
+            if (res.headersSent) {
+                res.destroy();
+                return;
+            }
+            if (err !== null && typeof err === 'object' && err.code === 'BadRequest') {
+                sendJson(res, 400, { code: 'BadRequest' });
+                return;
+            }
+            sendJson(res, 500, { code: 'InternalError', message: messageOf(err) });
+        });
+    });
+
+    await new Promise((resolve, reject) => {
+        const onError = (err) => {
+            server.off('listening', onListening);
+            reject(err);
+        };
+        const onListening = () => {
+            server.off('error', onError);
+            resolve();
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        server.listen(port, '127.0.0.1');
+    });
+
+    const actualPort = server.address().port;
+    const origin = `http://127.0.0.1:${actualPort}`;
+
+    if (stateFile !== null) {
+        try {
+            await fs.writeFile(stateFile, JSON.stringify({
+                port: actualPort,
+                token,
+                pid: process.pid,
+                startedAt: new Date().toISOString(),
+            }));
+        } catch (err) {
+            await new Promise((resolve) => {
+                server.close(() => resolve());
+                server.closeAllConnections?.();
+            });
+            throw Object.assign(
+                new Error(`the state file "${stateFile}" cannot be written: ${messageOf(err)}`),
+                { code: 'StartFailed' });
+        }
+    }
+
+    let closed = false;
+    async function close() {
+        if (closed) return;
+        closed = true;
+        await new Promise((resolve) => {
+            server.close(() => resolve());
+            server.closeAllConnections?.();
+        });
+        if (stateFile !== null) {
+            try {
+                await fs.unlink(stateFile);
+            } catch (err) {
+                if (err === null || typeof err !== 'object' || err.code !== 'ENOENT') throw err;
+            }
+        }
+    }
+
+    return { port: actualPort, token, origin, close };
+}
+
+// ===========================================================================
+// The static file a GET of SEG names, or null when the route is not one of the three. Only a file
+// directly under src/web or src/core is served: no folder below them and no '..'.
+function staticFileFor(seg) {
+    if (seg.length === 0) return safeJoin(webFolder, 'index.html');
+    if (seg[0] === 'core') {
+        if (seg.length !== 2) return null;
+        return safeJoin(coreFolder, seg[1]);
+    }
+    if (seg.length !== 1) return null;
+    return safeJoin(webFolder, seg[0]);
+}
+
+// The file FOLDER/NAME when NAME is one plain file name inside FOLDER, null otherwise.
+function safeJoin(folder, name) {
+    if (name === '' || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) {
+        return null;
+    }
+    const file = path.resolve(folder, name);
+    return path.dirname(file) === path.resolve(folder) ? file : null;
+}
+
+// ===========================================================================
+// The content type of the static file at FILE.
+function contentTypeOf(file) {
+    return CONTENT_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream';
+}
+
+// ===========================================================================
+// The whole body of REQ as UTF-8 text; a body over MAX_BODY is refused as a bad request.
+async function readBody(req) {
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of req) {
+        size += chunk.length;
+        if (size > MAX_BODY) throw badRequest();
+        chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+}
+
+// ===========================================================================
+// The JSON body of REQ, null when the body is empty; a body that is not JSON is a bad request.
+async function readJson(req) {
+    const text = await readBody(req);
+    if (text === '') return null;
+    try {
+        return JSON.parse(text);
+    } catch {
+        throw badRequest();
+    }
+}
+
+// ===========================================================================
+// The error a malformed call answers with.
+function badRequest() {
+    return Object.assign(
+        new Error('the request body is not the JSON this call expects'),
+        { code: 'BadRequest' });
+}
+
+// ===========================================================================
+// Answer STATUS with BODY as JSON.
+function sendJson(res, status, body) {
+    res.writeHead(status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify(body));
+}
+
+// ===========================================================================
+// Answer 404 NotFound as JSON.
+function notFound(res) {
+    return sendJson(res, 404, { code: 'NotFound' });
+}
+
+// ===========================================================================
+// The message of an error, or the value itself when it is not an Error.
+function messageOf(err) {
+    if (err !== null && typeof err === 'object' && typeof err.message === 'string' && err.message !== '') {
+        return err.message;
+    }
+    return String(err);
+}
+
+// ===========================================================================
+// The path the owner chose in the native Open dialog, or null when the dialog was cancelled. It is
+// a window: it is started only here, only when the page asked for it, through Windows PowerShell
+// found from %SystemRoot%, with the console window hidden.
+async function showDialog() {
+    const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT;
+    if (!systemRoot) throw new Error('SystemRoot is not set; Windows PowerShell cannot be located');
+    const powershell = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const child = spawn(powershell,
+        ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', dialogScript],
+        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const out = [];
+    let errors = '';
+    child.stdout.on('data', (chunk) => out.push(chunk));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => { errors += chunk; });
+    const code = await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+    });
+    if (code !== 0) throw new Error(`the dialog exited with ${code}: ${errors.trim()}`);
+    const chosen = Buffer.concat(out).toString('utf8').replace(/\r?\n$/, '');
+    return chosen === '' ? null : chosen;
+}
