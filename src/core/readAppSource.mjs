@@ -1,7 +1,8 @@
 // The pure reader of an app file's bytes: no node: import, no file system, no DOM - the same
 // module runs in Node, in the server and in the page. The server hands it the bytes (Task 10);
-// the syntax gate is Task 4.
+// the syntax gate is syntaxCheck, called at the end.
 import { serializeModel } from './serializeModel.mjs';
+import { syntaxCheck } from './syntaxCheck.mjs';
 
 /**
  * SRC = readAppSource(BYTES, PATH) decodes the bytes of an app file and answers a Source, a
@@ -29,8 +30,10 @@ import { serializeModel } from './serializeModel.mjs';
  *
  * Deviations from v1 (uid.readAppSource): the bytes come in as an argument instead of being
  * read from a path, so uid:SourceUnreadable is gone with the file system; the syntax gate v1
- * ran at the end (uid:SourceHasSyntaxError, uid:SyntaxCheckFailed) is Task 4. The struct
- * became a plain object, and hadBOM became hadBom.
+ * ran at the end runs here too, at the end: syntaxCheck reads the text, and a text it refuses
+ * comes back as SourceHasSyntaxError, carrying the line of the first complaint. v1's
+ * uid:SyntaxCheckFailed (the analyzer itself failing) has no counterpart - nothing external
+ * can fail here. The struct became a plain object, and hadBOM became hadBom.
  *
  * The bytes are decoded strictly: the decoder refuses them with fatal: true when they are not
  * valid UTF-8, and it leaves a leading mark in the text (ignoreBOM) - this function strips the
@@ -42,12 +45,14 @@ import { serializeModel } from './serializeModel.mjs';
  * v1's decoder silently replaced them with U+FFFD.
  *
  * Errors:
- *   SourceNotUtf8  the bytes are not valid UTF-8; the file must be saved as UTF-8.
+ *   SourceNotUtf8          the bytes are not valid UTF-8; the file must be saved as UTF-8.
+ *   SourceHasSyntaxError   the syntax gate refuses the text; the error carries line, the line
+ *                          of the first complaint.
  *
  * Nothing from the file is evaluated: no eval, no Function, nothing ever runs text that came
  * from the file.
  *
- * See also serializeModel, sourceBytes.
+ * See also serializeModel, sourceBytes, syntaxCheck.
  */
 export function readAppSource(bytes, path = '') {
     const raw = bytes;
@@ -95,9 +100,15 @@ export function readAppSource(bytes, path = '') {
     };
 
     // --- the syntax gate -----------------------------------------------------------
-    // v1 refused here a file that MATLAB's own parser cannot read, so that the tool never
-    // draws a canvas of a file it does not understand. The gate is Task 4; the seven tests of
-    // v1 that exercise it come with it.
+    // A file the gate cannot read is refused here, at open time, so that the tool never draws
+    // a canvas of a file it does not understand. v1 refused here a file that MATLAB's own
+    // parser could not read; the gate is the tool's own syntaxCheck now.
+    const [ok, messages] = syntaxCheck(src.text);
+    if (!ok) {
+        throw Object.assign(
+            new Error(`"${path}" has a syntax error at line ${messages[0].line}: ${messages[0].message}`),
+            { code: 'SourceHasSyntaxError', line: messages[0].line });
+    }
 
     return src;
 }

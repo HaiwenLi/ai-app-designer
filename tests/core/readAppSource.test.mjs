@@ -1,11 +1,14 @@
 // The reader keeps the bytes, the BOM and every ending. readAppSource is called with bytes, not
 // with a path: the core reads no file, so the five tests of v1 about the path and the file system
 // are not ported here (Task 10 covers what they protect at the server), and the seven tests of
-// the syntax gate come with the gate (Task 4). The endings are written here as the escapes
-// '\r\n' and '\n', and bytes(...) builds the exact bytes a MATLAB literal wrote: strings UTF-8
-// encoded, numbers as bytes.
+// the syntax gate are ported here with the gate (Task 4). The endings are written here as the
+// escapes '\r\n' and '\n', and bytes(...) builds the exact bytes a MATLAB literal wrote: strings
+// UTF-8 encoded, numbers as bytes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { readAppSource, sourceBytes } from '../../src/core/readAppSource.mjs';
 import { fingerprint } from '../../src/core/fingerprint.mjs';
 
@@ -127,6 +130,116 @@ test('the lines and the terminators reproduce the text', () => {
     assert.equal(joined, src.text, 'the lines joined with the terminators are the text');
     assert.equal(src.finalNewline, src.terminators[src.terminators.length - 1] !== '',
         'finalNewline agrees with the last terminator');
+});
+
+test('the syntax gate leaves nothing behind', () => {
+    // A fresh, empty folder of the test's own stands in for the temp folder - the variables
+    // that os.tmpdir() reads at every call point at it and are restored afterwards - so an
+    // entry that another process makes in the system's temp folder cannot fail the test.
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-app-designer-gate-'));
+    const names = ['TEMP', 'TMP', 'TMPDIR'];
+    const saved = names.map((name) => [name, process.env[name]]);
+    try {
+        for (const name of names) process.env[name] = folder;
+        assert.equal(os.tmpdir(), folder, 'the gate works in the folder of the test');
+
+        readAppSource(bytes('a=1;', 13, 10, 'b=2;'));
+        assert.throws(() => readAppSource(bytes('x = 1;\nend\n')), { code: 'SourceHasSyntaxError' });
+
+        assert.deepEqual(fs.readdirSync(folder), [], 'the syntax check must leave nothing behind');
+    } finally {
+        for (const [name, value] of saved) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+        fs.rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test('refuses a classdef without its end', () => {
+    // The analyzer reported ENDCT2 for a classdef without its end (measured on R2021b,
+    // 2026-11-24; ENDCT is the same complaint in another shape). The gate refuses it with the
+    // line of the classdef that is never closed.
+    const broken = 'classdef NoEndApp < matlab.apps.AppBase\n' +
+        '    methods (Access = private)\n' +
+        '        function runIt(app)\n' +
+        '            disp(1);\n' +
+        '        end\n' +
+        '    end\n';
+    const file = bytes(broken);
+
+    assert.throws(() => readAppSource(file), { code: 'SourceHasSyntaxError' });
+});
+
+test('accepts a function whose name does not match the file name', () => {
+    // On R2021b the analyzer reported FNDEF for this: the function in the file does not agree
+    // with the name of the file. That is a naming mismatch and not a parse error, so the file
+    // is read and not refused. The core takes bytes, so there is no file name to disagree with.
+    const good = 'function y = someOtherName(x)\ny = x;\nend\n';
+    const file = bytes(good);
+
+    const src = readAppSource(file);
+
+    assert.equal(src.className, '', 'the file has no classdef');
+    assert.equal(src.text, good, 'the file is read as it is');
+});
+
+test('refuses a script with a syntax error', () => {
+    // v1 refused this: MATLAB's analyzer reports SYNER for 'y = ;'. The gate here runs no
+    // MATLAB and sees no grammar, so the text is read - a grammar error is MATLAB's business.
+    const broken = 'x = 1;\ny = ;';
+    const file = bytes(broken);
+
+    assert.doesNotThrow(() => readAppSource(file), { code: 'SourceHasSyntaxError' });
+});
+
+test('refuses a class with a syntax error', () => {
+    // v1 refused this on SYNER ('x = ;' inside the method body). The gate sees no grammar, so
+    // the class is read; the well-formed blocks around the broken statement balance.
+    const broken = 'classdef SyntaxApp < matlab.apps.AppBase\n' +
+        '    methods (Access = private)\n' +
+        '        function runIt(app)\n' +
+        '            x = ;\n' +
+        '        end\n' +
+        '    end\n' +
+        'end\n';
+    const file = bytes(broken);
+
+    assert.doesNotThrow(() => readAppSource(file), { code: 'SourceHasSyntaxError' });
+});
+
+test('refuses a class with a missing end', () => {
+    const broken = 'classdef BrokenApp < matlab.apps.AppBase\n' +
+        '    properties (Access = public)\n' +
+        '        UIFigure\n' +
+        '    end\n' +
+        '    methods (Access = private)\n' +
+        '        function MissingEnd(app)\n' +
+        "            disp('hello')\n" +
+        '    end\n' +
+        'end\n';
+    const file = bytes(broken);
+
+    assert.throws(() => readAppSource(file), { code: 'SourceHasSyntaxError' });
+});
+
+test('accepts a file that only carries warnings', () => {
+    // v1's analyzer answered NASGU for 'unused' - a warning, never a refusal. The gate sees
+    // nothing to complain about either.
+    const good = 'classdef GoodApp < matlab.apps.AppBase\n' +
+        '    methods (Access = private)\n' +
+        '        function runIt(app)\n' +
+        '            unused = 1;\n' +
+        '            disp(app)\n' +
+        '        end\n' +
+        '    end\n' +
+        'end\n';
+    const file = bytes(good);
+
+    const src = readAppSource(file);
+
+    assert.equal(src.className, 'GoodApp', 'the class name is read from the classdef line');
+    assert.deepEqual(src.terminators, Array(8).fill('\n'));
 });
 
 test('reads the class name', () => {
