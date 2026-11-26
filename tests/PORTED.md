@@ -42,3 +42,28 @@ test, and the reason when the status is not `ported`.
 | parseComponents_test.m > testTheLiteralParserAcceptsTheLiterals | ported | the literal parser accepts the literals | |
 | parseComponents_test.m > testTheLiteralParserRefusesEverythingElse | ported | the literal parser refuses everything else | |
 | parseComponents_test.m > testTheLiteralParserNeverRunsTheText | ported | the literal parser never runs the text | |
+| parseComponents_test.m > testTheFixtureHasTheExpectedCounts | ported | the fixture has the expected counts | |
+| parseComponents_test.m > testTheControlsAreTheOnesTheFixtureCreates | ported | the controls are the ones the fixture creates | |
+| parseComponents_test.m > testTheFigureHasNoParent | ported | the figure has no parent | |
+| parseComponents_test.m > testTheCreationArgumentsAreRecorded | ported | the creation arguments are recorded | |
+| parseComponents_test.m > testTheLinesAndTheTerminatorsGiveTheTextBack | ported | the lines and the terminators give the text back | |
+| parseComponents_test.m > testTheLinesCarryNoLineEndings | ported | the lines carry no line endings | |
+| parseComponents_test.m > testTheSourceIsKeptUnchanged | ported | the source is kept unchanged | |
+| parseComponents_test.m > testTheTripleAssignmentKeepsEveryAssignment | ported | the triple assignment keeps every assignment | |
+| parseComponents_test.m > testTheLastAssignmentIsTheEffectiveOne | ported | the last assignment is the effective one | |
+| parseComponents_test.m > testTheUnownedStatementsKeepTheirLines | ported | the unowned statements keep their lines | |
+| parseComponents_test.m > testAValueThatIsNotALiteralIsUnowned | ported | a value that is not a literal is unowned | |
+| parseComponents_test.m > testAStatementInABlockIsUnowned | ported | a statement in a block is unowned | |
+| parseComponents_test.m > testAnAssignmentOperatorIsNotAnAssignment | ported | an assignment operator is not an assignment | |
+| parseComponents_test.m > testABlockCommentIsSkipped | ported | a block comment is skipped | |
+| parseComponents_test.m > testADoubledQuoteKeepsTheTextOfTheFile | ported | a doubled quote keeps the text of the file | |
+| parseComponents_test.m > testTheProblemsReportTheRepeatedAssignment | ported | the problems report the repeated assignment | |
+| parseComponents_test.m > testTheAxesLabelIsRead | ported | the axes label is read | |
+| parseComponents_test.m > testTheCallbackBindingIsRead | ported | the callback binding is read | |
+| parseComponents_test.m > testTheMethodsAreFound | ported | the methods are found | |
+| parseComponents_test.m > testTheGridPlacedControlIsFlagged | ported | the grid placed control is flagged | |
+| parseComponents_test.m > testTheIndentOfAControlIsTheIndentOfItsCreationLine | ported | the indent of a control is the indent of its creation line | |
+| parseComponents_test.m > testAnOddlyIndentedPropertyIsStillRead | ported | an oddly indented property is still read | |
+| parseComponents_test.m > testACallbackBodyIsNeverReadAsAControl | ported | a callback body is never read as a control | |
+| parseComponents_test.m > testAMethodBodyKeepsEveryLine | ported | a method body keeps every line | |
+| parseComponents_test.m > testAFileWithoutCreateComponentsHasNoControls | ported | a file without create components has no controls | |

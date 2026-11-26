@@ -1,9 +1,14 @@
-// The literal parser reads the value of a property line: what is a literal, what is not, and
-// why. Nothing of the text is ever evaluated: no eval, no Function, the text is only read.
-// Tasks 5 and 6 add the rest of this file's tests.
+// The reader of an app class: the figure, the controls, their properties and callbacks, the axes
+// labels, the methods and the statements the tool does not own - and the value parser that reads
+// a property's text. Nothing of a file's text is ever evaluated: no eval, no Function, the text
+// is only read. Task 5 ports v1's parseComponents_test.m; Task 6 adds the rest of this file's
+// tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { literalInfo } from '../../src/core/literalInfo.mjs';
+import { readAppSource } from '../../src/core/readAppSource.mjs';
+import { parseComponents } from '../../src/core/parseComponents.mjs';
+import { fixtureBytes } from '../helpers/env.mjs';
 
 test('the literal parser accepts the literals', () => {
     const number = literalInfo('13');
@@ -73,3 +78,477 @@ test('the literal parser never runs the text', () => {
     assert.ok(!call.isLiteral);
     assert.equal(call.reason, 'the value is a function call');
 });
+
+test('the fixture has the expected counts', async () => {
+    const [m, expected] = await readFixture();
+
+    assert.equal(m.controls.length, expected.controlCount);
+    assert.equal(m.methods.length, expected.methodCount);
+    assert.equal(m.unowned.length, expected.unownedCount);
+    assert.equal(m.axesLabels.length, expected.axesLabelCount);
+    assert.equal(m.problems.length, expected.problemCount);
+
+    const propCount = m.controls.reduce((count, c) => count + c.props.length, 0);
+    assert.equal(propCount, expected.propCount, 'the number of properties');
+    const callbackCount = m.controls.reduce((count, c) => count + c.callbacks.length, 0);
+    assert.equal(callbackCount, expected.callbackCount, 'the number of callbacks');
+    const placed = m.controls.filter((c) => c.gridPlaced).length;
+    assert.equal(placed, expected.gridPlacedCount, 'the number of grid placed controls');
+
+    assert.deepEqual(m.unowned.map((u) => u.kind).sort(), [...expected.unownedKinds].sort());
+    assert.deepEqual(m.problems.map((p) => p.kind).sort(), [...expected.problemKinds].sort());
+    assert.deepEqual(m.axesLabels.map((a) => a.kind).sort(), [...expected.axesLabelKinds].sort());
+});
+
+test('the controls are the ones the fixture creates', async () => {
+    const [m, expected] = await readFixture();
+
+    assert.deepEqual(m.controls.map((c) => c.name), expected.controlNames);
+    assert.deepEqual(m.controls.map((c) => c.type), expected.controlTypes);
+    assert.deepEqual(m.controls.map((c) => c.parent), expected.controlParents);
+
+    const kinds = [...new Set(m.controls.map((c) => c.type))];
+    assert.equal(kinds.length, expected.kindCount,
+        'the fixture holds thirteen kinds, the figure, the grid and the tab group apart');
+    for (const kind of expected.kinds) {
+        assert.ok(kinds.includes(kind), `the fixture holds a ${kind}`);
+    }
+});
+
+test('the figure has no parent', async () => {
+    const [m] = await readFixture();
+
+    const figureControls = m.controls.filter((c) => c.name === 'UIFigure');
+    assert.equal(figureControls.length, 1);
+    assert.equal(figureControls[0].type, 'uifigure');
+    assert.equal(figureControls[0].parent, '', 'the figure is the root of the app');
+});
+
+test('the creation arguments are recorded', async () => {
+    const [m] = await readFixture();
+
+    const figureControl = m.controls.find((c) => c.name === 'UIFigure');
+    assert.equal(figureControl.args.length, 1, 'the figure is created with one argument');
+    assert.equal(figureControl.args[0].name, 'Visible');
+    assert.equal(figureControl.args[0].valueText, "'off'");
+    assert.ok(figureControl.args[0].isLiteral);
+    assert.equal(figureControl.args[0].literal, 'off');
+
+    const label = m.controls.find((c) => c.name === 'TagLabel');
+    assert.equal(label.args.length, 0, 'a control that is created without arguments has none');
+});
+
+test('the lines and the terminators give the text back', async () => {
+    const [m, , src] = await readFixture();
+
+    assert.equal(m.lines.length, src.terminators.length, 'the model has one line per terminator');
+    assert.equal(m.lines, src.lines, 'the model shares the lines of the source, it does not copy them');
+    let joined = '';
+    for (let k = 0; k < m.lines.length; k += 1) {
+        joined += m.lines[k] + src.terminators[k];
+    }
+    assert.equal(joined, src.text, 'the lines joined with the terminators are the text of the file');
+});
+
+test('the lines carry no line endings', async () => {
+    const [m] = await readFixture();
+
+    const hasEnding = m.lines.map((line) => /[\r\n]/.test(line));
+    assert.ok(!hasEnding.some(Boolean), 'a line of the model carries no line ending');
+});
+
+test('the source is kept unchanged', async () => {
+    const [m, , src] = await readFixture();
+
+    assert.deepEqual(m.src, src, 'the model carries the source as it is');
+});
+
+test('the triple assignment keeps every assignment', async () => {
+    const [m] = await readFixture();
+
+    const label = m.controls.find((c) => c.name === 'TagLabel');
+    const props = label.props.filter((p) => p.name === 'HorizontalAlignment');
+    assert.equal(props.length, 3, 'the property is assigned three times');
+    assert.equal(props.at(-1).assignmentCount, 3, 'every assignment says that there are three');
+    assert.equal(props.at(-1).valueText, "'left'",
+        'the value of the file is kept as it is written, quotes and all');
+    assert.equal(props[0].valueText, "'left'");
+
+    const lines = props.map((p) => p.line);
+    assert.equal(new Set(lines).size, 3, 'every assignment has its own line');
+    assert.ok(props.at(-1).line > props[0].line, 'the last assignment is the effective one');
+    assert.equal(props.at(-1).line, Math.max(...lines), 'the effective assignment is the last one in the file');
+});
+
+test('the last assignment is the effective one', () => {
+    // The fixture assigns the same property three times with the same text, so the rule is
+    // proved here with two assignments that differ.
+    const m = parseComponents(sourceOf([
+        'classdef LastApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        "            app.Label.Text = 'first';",
+        "            app.Label.Text = 'second';",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const label = m.controls.find((c) => c.name === 'Label');
+    const props = label.props.filter((p) => p.name === 'Text');
+    assert.equal(props.length, 2);
+    assert.equal(props.at(-1).valueText, "'second'", 'the last assignment is the effective value');
+    assert.equal(props.at(-1).assignmentCount, 2);
+    assert.ok(props.at(-1).line > props[0].line);
+});
+
+test('the unowned statements keep their lines', async () => {
+    const [m] = await readFixture();
+
+    assert.equal(m.unowned.length, 2, 'the value that is not a literal and the splash statement');
+
+    const icon = m.unowned[0];
+    assert.equal(icon.kind, 'notLiteral');
+    assert.equal(icon.reason, 'the value is a variable');
+    assert.equal(icon.line, icon.endLine, 'the value that is not a literal is over one line');
+    assert.equal(icon.text, m.lines[icon.line - 1], 'the unowned statement is the line of the file, byte for byte');
+
+    const splash = m.unowned[1];
+    assert.equal(splash.kind, 'statement');
+    assert.equal(splash.endLine, splash.line + 1, 'the splash statement is over two lines');
+    assert.equal(splash.text, m.lines[splash.line - 1] + '\n' + m.lines[splash.endLine - 1],
+        'the text of an unowned statement holds all of its lines');
+});
+
+test('a value that is not a literal is unowned', () => {
+    // The icon of the real app is like this: the value is not a literal, so the line is never
+    // touched.
+    const m = parseComponents(sourceOf([
+        'classdef IconApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        '            app.Label.Icon = someIconPath;',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const label = m.controls.find((c) => c.name === 'Label');
+    const props = label.props.filter((p) => p.name === 'Icon');
+    assert.equal(props.length, 0, 'a value that is not a literal is not a property');
+
+    const unowned = m.unowned.filter((u) => u.kind === 'notLiteral');
+    assert.equal(unowned.length, 1, 'the line is kept, never dropped');
+    assert.equal(unowned[0].reason, 'the value is a variable');
+    assert.equal(unowned[0].text, m.lines[unowned[0].line - 1]);
+});
+
+test('a statement in a block is unowned', () => {
+    // The icon of the real app stands in an if. Every statement of a block is unowned, so the
+    // block is never touched.
+    const m = parseComponents(sourceOf([
+        'classdef BlockApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        '            if true',
+        "                app.Label.Text = 'inside';",
+        '            end',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const label = m.controls.find((c) => c.name === 'Label');
+    assert.equal(label.props.length, 0, 'a property that stands in a block is not a property');
+    assert.equal(m.unowned.length, 3, 'the if, the statement in it and the end are unowned');
+    assert.ok(m.unowned.some((u) => u.kind === 'nested'), 'the statement in the block is nested');
+});
+
+test('an assignment operator is not an assignment', () => {
+    const m = parseComponents(sourceOf([
+        'classdef CompareApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        "            app.Label.Text == 'x';",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const label = m.controls.find((c) => c.name === 'Label');
+    assert.equal(label.props.length, 0, "'==' is not an assignment");
+    assert.equal(m.unowned.length, 1);
+});
+
+test('a block comment is skipped', () => {
+    // A block comment may hold anything, and the reader must not see it.
+    const m = parseComponents(sourceOf([
+        'classdef CommentApp < matlab.apps.AppBase',
+        '    %{',
+        '    this is a comment, and this line is not code:',
+        '    app.NotAControl = uilabel(app.UIFigure);',
+        '    %}',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        '            %{',
+        '            app.NotAControlEither = uilabel(app.UIFigure);',
+        '            %}',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    assert.equal(m.controls.length, 2, 'the lines in the block comments are not code');
+    assert.ok(!m.controls.some((c) => c.name === 'NotAControl'));
+    assert.ok(!m.controls.some((c) => c.name === 'NotAControlEither'));
+});
+
+test('a doubled quote keeps the text of the file', () => {
+    const m = parseComponents(sourceOf([
+        'classdef QuoteApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        "            app.Label.Tag = 'it''s';",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const label = m.controls.find((c) => c.name === 'Label');
+    const props = label.props.filter((p) => p.name === 'Tag');
+    assert.equal(props.length, 1, 'the value is a literal');
+    assert.equal(props[0].valueText, "'it''s'", 'the text of the file keeps the doubled quote');
+    assert.equal(props[0].literal, "it's", 'the value of the string has one quote');
+});
+
+test('the problems report the repeated assignment', async () => {
+    const [m] = await readFixture();
+
+    const repeated = m.problems.filter((p) => p.kind === 'repeatedAssignment');
+    assert.equal(repeated.length, 1, 'the repetition is reported once');
+    assert.notEqual(repeated[0].message, '');
+
+    const label = m.controls.find((c) => c.name === 'TagLabel');
+    const props = label.props.filter((p) => p.name === 'HorizontalAlignment');
+    assert.equal(repeated[0].line, props[0].line, 'the repetition is reported at the first assignment');
+    assert.ok(repeated[0].message.includes('3'), 'the message says how many assignments there are');
+});
+
+test('the axes label is read', async () => {
+    const [m] = await readFixture();
+
+    assert.equal(m.axesLabels.length, 1, 'the axes title is read');
+    const label = m.axesLabels[0];
+    assert.equal(label.control, 'Axes');
+    assert.equal(label.kind, 'title');
+    assert.equal(label.text, 'Plot');
+    assert.equal(label.line, m.lines.indexOf("            title(app.Axes, 'Plot');") + 1);
+
+    assert.ok(!m.problems.some((p) => p.kind === 'axesLabel'), 'the axes title is not a problem');
+    assert.ok(!m.unowned.some((u) => u.text.includes('title(app.Axes')), 'the axes title is not unowned');
+});
+
+test('the callback binding is read', async () => {
+    const [m] = await readFixture();
+
+    const startButton = m.controls.find((c) => c.name === 'StartButton');
+    assert.equal(startButton.callbacks.length, 1);
+    assert.equal(startButton.callbacks[0].prop, 'ButtonPushedFcn');
+    assert.equal(startButton.callbacks[0].method, 'StartButtonButtonPushedFcn');
+    const bindingLine = m.lines.indexOf(
+        '            app.StartButton.ButtonPushedFcn = createCallbackFcn(app, @StartButtonButtonPushedFcn, true);') + 1;
+    assert.equal(startButton.callbacks[0].line, bindingLine);
+});
+
+test('the methods are found', async () => {
+    const [m, expected] = await readFixture();
+
+    assert.deepEqual(m.methods.map((method) => method.name), expected.methodNames);
+    const method = m.methods[0];
+    assert.ok(method.startLine < method.endLine);
+    assert.deepEqual(method.body, m.lines.slice(method.startLine, method.endLine - 1),
+        'the body of the method is the lines of the file');
+    assert.equal(method.body.length, 0, 'the callback method of the fixture is empty');
+});
+
+test('the grid placed control is flagged', async () => {
+    const [m, expected] = await readFixture();
+
+    const placed = m.controls.filter((c) => c.gridPlaced);
+    assert.equal(placed.length, expected.gridPlacedCount);
+
+    const group = m.controls.find((c) => c.name === 'TabGroup');
+    assert.ok(group.gridPlaced);
+    assert.equal(group.row, 1);
+    assert.equal(group.column, 1);
+
+    // a span is a vector, not a number
+    const label = m.controls.find((c) => c.name === 'TagLabel');
+    assert.ok(label.gridPlaced, 'a control with a Layout.Row is placed by a grid');
+    assert.deepEqual(label.row, [1, 2], 'the span is kept as it is');
+    assert.equal(label.row.length, 2);
+    assert.ok(Number.isNaN(label.column), 'a control with no Layout.Column has none');
+
+    const button = m.controls.find((c) => c.name === 'StartButton');
+    assert.ok(!button.gridPlaced, 'a control in pixels is not placed by a grid');
+    assert.ok(Number.isNaN(button.row));
+    assert.ok(Number.isNaN(button.column));
+});
+
+test('the indent of a control is the indent of its creation line', async () => {
+    const [m] = await readFixture();
+
+    for (const control of m.controls) {
+        const expectedIndent = /^[ \t]*/.exec(m.lines[control.createLine - 1])[0];
+        assert.equal(control.indent, expectedIndent,
+            `the indent of ${control.name} is the indent of its creation line`);
+    }
+});
+
+test('an oddly indented property is still read', async () => {
+    const [m] = await readFixture();
+
+    const fourSpaces = m.lines.indexOf('    app.StartButton.FontSize = 13;') + 1;
+    assert.ok(fourSpaces > 0, 'the fixture holds a property line with four spaces');
+    let prop = propOf(m, 'StartButton', 'FontSize');
+    assert.equal(prop.line, fourSpaces, 'the property line with four spaces is read as a property');
+    assert.equal(prop.valueText, '13');
+
+    const noSpaces = m.lines.indexOf('app.NotesArea.FontSize = 12;') + 1;
+    assert.ok(noSpaces > 0, 'the fixture holds a property line with no indent');
+    prop = propOf(m, 'NotesArea', 'FontSize');
+    assert.equal(prop.line, noSpaces, 'the property line with no indent is read as a property');
+    assert.equal(prop.valueText, '12');
+});
+
+test('a callback body is never read as a control', () => {
+    // A callback body holds lines of the same shape as a creation. Only the statements inside
+    // createComponents are controls.
+    const m = parseComponents(sourceOf([
+        'classdef BodyApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        '        end',
+        '    end',
+        '    methods (Access = private)',
+        '        function LabelButtonPushedFcn(app, event)',
+        '            app.input_path_2d = uigetdir();',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    assert.equal(m.controls.length, 2, 'the line in the callback body is not a control');
+    assert.ok(!m.controls.some((c) => c.name === 'input_path_2d'));
+    assert.ok(!m.controls.some((c) => c.name === 'uigetdir'));
+});
+
+test('a method body keeps every line', () => {
+    const m = parseComponents(sourceOf([
+        'classdef BodyLinesApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '        end',
+        '    end',
+        '    methods (Access = private)',
+        '        function BodyFcn(app, event)',
+        '            first();',
+        '            second();',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const method = m.methods.find((entry) => entry.name === 'BodyFcn');
+    assert.ok(method);
+    assert.deepEqual(method.body, ['            first();', '            second();'],
+        'the body keeps every line, not only the first');
+    assert.ok(Array.isArray(method.body), 'the body is the cellstr the model interface promises');
+});
+
+test('a file without create components has no controls', () => {
+    const m = parseComponents(sourceOf([
+        'classdef NoComponentsApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function runIt(app)',
+        "            disp('hello');",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    assert.equal(m.controls.length, 0);
+    assert.equal(m.unowned.length, 0);
+    assert.equal(m.methods.length, 1, 'the other method is still a method');
+    const structure = m.problems.filter((p) => p.kind === 'structure');
+    assert.equal(structure.length, 1, 'the missing method is reported');
+});
+
+// The model of the fixture, the counts it must have, and its source. v1 called the fixture
+// function mini_app_expected; here the expectation file is read as a source and its assignments
+// are read with literalInfo, so the fixture and the test still change together.
+async function readFixture() {
+    const expectedSrc = readAppSource(await fixtureBytes('mini_app_expected.m'), 'mini_app_expected.m');
+    const expected = expectedOf(expectedSrc);
+    const src = readAppSource(await fixtureBytes('mini_app.m'), 'mini_app.m');
+    return [parseComponents(src), expected, src];
+}
+
+// The values that a fixture file assigns to its `expected` object, as a plain object.
+function expectedOf(src) {
+    const expected = {};
+    const lines = src.lines;
+    for (let k = 0; k < lines.length; k += 1) {
+        let text = lines[k];
+        while (/\.\.\.\s*$/.test(text) && k + 1 < lines.length) {
+            k += 1;
+            text = `${text.slice(0, text.lastIndexOf('...'))} ${lines[k]}`;
+        }
+        const assignment = /^\s*expected\.([A-Za-z][A-Za-z0-9_]*)\s*=\s*(.*?);\s*$/.exec(text);
+        if (!assignment) continue;
+        const info = literalInfo(assignment[2]);
+        if (!info.isLiteral) {
+            throw new Error(`the fixture assigns ${assignment[1]} a value that is not a literal`);
+        }
+        expected[assignment[1]] = info.value;
+    }
+    return expected;
+}
+
+// The last property of one control that carries one name.
+function propOf(m, controlName, propName) {
+    const control = m.controls.find((c) => c.name === controlName);
+    const props = control.props.filter((p) => p.name === propName);
+    return props[props.length - 1];
+}
+
+// The Source of a little app file written here as text. v1 wrote the text to a temporary file
+// because readAppSource took a path; the reader takes bytes, so the text becomes the bytes
+// directly and nothing is written.
+function sourceOf(text) {
+    return readAppSource(new TextEncoder().encode(text));
+}
