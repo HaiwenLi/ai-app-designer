@@ -134,6 +134,87 @@ export function rectsOf(model) {
     return rows;
 }
 
+/**
+ * D = clampDelta(ROWS, NAMES, DELTA) shortens a move of one selection so that every control NAMES
+ * names stays inside the drawable area of its parent. ROWS is the table controlRects answered: the
+ * controls' OUTER rectangles, absolute in app-root pixels, and a container's drawX, drawY, drawW
+ * and drawH as controlRects places them - also absolute, so the drawable area of a titled panel
+ * starts at its border, not at its outer edge. DELTA is [dx dy] in file pixels, y up, the way a
+ * drag is counted in the file; the answer is the same pair, shortened each way on its own to the
+ * longest delta that keeps every named control inside, or [0, 0] on an axis where the control
+ * already lies outside the area and the delta would take it further out. A control that already
+ * sticks out therefore cannot be pushed further out, but it can be moved back in. A delta that
+ * needs no shortening is answered with the same two numbers.
+ *
+ * A named control whose parent is '' or '$root' is measured against the '$root' row; any other
+ * parent is found by its name. A name that the table does not hold, and a control whose parent has
+ * no row, add no constraint. Of several named controls the shortest allowed move wins: the delta
+ * is clamped by every control in turn.
+ *
+ * This is the plan's name for v1's local function clampMove in buildWindow.m, kept pure. No
+ * figure is created and no component is touched. Nothing from the file is evaluated.
+ *
+ * Deviations from v1 (buildWindow.m's clampMove):
+ *   - v1 left an axis unclamped when the control already lay outside its parent's drawable area,
+ *     so that a control the owner sees outside was not jumped. Here the delta that would take it
+ *     further out is shortened to 0 on that axis, and a delta back in is allowed; a zero delta is
+ *     always 0.
+ *   - the live drawable area of v1 came from a component's InnerPosition; here it is the row's
+ *     drawX, drawY, drawW and drawH, or the row's own rectangle when it has none.
+ *
+ * Errors:
+ *   none. A table that is not an array, or a delta that is not two numbers, answers [0, 0].
+ *
+ * See also rectsOf, controlRects.
+ */
+export function clampDelta(rows, names, delta) {
+    const d = Array.isArray(delta) && delta.length >= 2
+        && typeof delta[0] === 'number' && typeof delta[1] === 'number'
+        ? [delta[0], delta[1]]
+        : [0, 0];
+    if (!Array.isArray(rows) || !Array.isArray(names)) return d;
+
+    const byName = new Map();
+    for (const row of rows) {
+        if (row !== null && typeof row === 'object' && typeof row.name === 'string') {
+            byName.set(row.name, row);
+        }
+    }
+    const root = byName.get('$root');
+
+    for (const name of names) {
+        const row = byName.get(name);
+        if (row === undefined) continue;
+        const parentIsRoot = row.parent === '' || row.parent === '$root';
+        const parent = parentIsRoot ? root : byName.get(row.parent);
+        if (parent === undefined) continue;
+        const area = drawableOf(parent);
+        if (area === null) continue;
+
+        const lowX = area.x - row.x;
+        const highX = area.x + area.w - (row.x + row.w);
+        const lowY = area.y - row.y;
+        const highY = area.y + area.h - (row.y + row.h);
+
+        if (d[0] > 0) d[0] = Math.max(0, Math.min(d[0], highX));
+        else if (d[0] < 0) d[0] = Math.min(0, Math.max(d[0], lowX));
+        if (d[1] > 0) d[1] = Math.max(0, Math.min(d[1], highY));
+        else if (d[1] < 0) d[1] = Math.min(0, Math.max(d[1], lowY));
+    }
+    return d;
+}
+
+// ===========================================================================
+// The drawable area of a row in absolute pixels: its drawX fields when it has them, its own
+// rectangle otherwise; null when the numbers are not all numbers.
+function drawableOf(row) {
+    const hasDraw = ['drawX', 'drawY', 'drawW', 'drawH']
+        .every((field) => typeof row[field] === 'number');
+    if (hasDraw) return { x: row.drawX, y: row.drawY, w: row.drawW, h: row.drawH };
+    const hasRect = ['x', 'y', 'w', 'h'].every((field) => typeof row[field] === 'number');
+    return hasRect ? { x: row.x, y: row.y, w: row.w, h: row.h } : null;
+}
+
 // ===========================================================================
 // The drawable area of a row's control, written into its row.
 function applyDrawArea(row, byName) {

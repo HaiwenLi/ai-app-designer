@@ -123,3 +123,10 @@ test, and the reason when the status is not `ported`.
 | controlRects_test.m > testARowMayStandBeforeItsParent | ported | a row may stand before its parent | |
 | controlRects_test.m > testAShiftedRootRowShiftsTheChildrenOfTheRoot | ported | a shifted root row shifts the children of the root | |
 | controlRects_test.m > testAnUnknownParentAddsNoOffset | ported | an unknown parent adds no offset | |
+| selectAt_test.m > testTheSmallestControlUnderThePointWins | ported | the smallest control under the point wins | |
+| selectAt_test.m > testAPointOutsideEverythingGivesEmpty | ported | a point outside everything gives empty | |
+| selectAt_test.m > testTheBackgroundIsNeverASelection | ported | the background is never a selection | |
+| selectAt_test.m > testTheRootAndTheFigureStandInAreExcludedButNotTheGrid | ported | the root and the figure stand in are excluded but not the grid | |
+| selectAt_test.m > testTheBandReturnsOnlyTheFullyEnclosed | ported | the band returns only the fully enclosed | |
+| selectAt_test.m > testTheBandNeverSelectsTheRootOrTheFigure | ported | the band never selects the root or the figure | |
+| selectAt_test.m > testABandThatEnclosesNothingGivesNoNames | ported | a band that encloses nothing gives no names | |

@@ -10,23 +10,24 @@ import { kindOf } from '../core/kinds.mjs';
  *   - one #appRoot div, exactly the app root in size (state().root), drawn 1:1 at 100 %;
  *   - one div.ctl per entry of state().controls whose onCanvas is true, in file order, with
  *     data-name="<name>" and left = x, top = <root height> - (y + h), width = w,
- *     height = h. The rectangle is the file's ([x y w h], y up from the app root's bottom);
- *     the page flips y exactly once, here, where it draws;
+ *     height = h. The rectangle is the file's ([x y w h], y up from the app root's bottom); the
+ *     page flips y exactly once, here, where it draws. The rectangles and the properties come from
+ *     session.current(), the model the edits have left, so a drag is drawn where it was recorded;
  *   - inside it, one element of the kind's draw class (KINDS), holding what the file sets:
  *     the text, the title, the value or the items - always through textContent, never as
  *     HTML;
  *   - a control whose visible is false carries the class hidden and is drawn faint;
+ *   - a selected control carries the class sel and an outline in the selection colour;
+ *   - the primary selection, when it is the only one, carries the eight resize handles - an
+ *     overlay of one .hh per corner and edge midpoint; they resize from Task 16 on;
  *   - a uitabgroup draws its strip of every tab's title; of its tabs only the one whose
  *     onCanvas is true is drawn - the one the group's literal SelectedTab names, else the
  *     first (the session decides, and the canvas follows onCanvas);
  *   - a type with no spec is drawn as a frame that carries the type's name.
  *
- * The drawing is made again whenever the session's version changes: renderCanvas subscribes
- * with session.subscribe and draws once at once. destroy() stops the subscription and empties
- * ROOT; it is idempotent.
- *
- * The selection outline (.sel) and its eight handles are Task 14's; the zoom, 1 here, is
- * Task 19's.
+ * The drawing is made again after every change of the session - an open, an edit, a selection:
+ * renderCanvas subscribes with session.subscribe and draws once at once. destroy() stops the
+ * subscription and empties ROOT; it is idempotent. The zoom, 1 here, is Task 19's.
  */
 export function renderCanvas(root, session) {
     let stopped = false;
@@ -34,8 +35,8 @@ export function renderCanvas(root, session) {
     function draw() {
         if (stopped) return;
         const view = session.state();
-        const opened = session.opened;
-        if (opened === null || view.root.length !== 2) {
+        const model = session.current();
+        if (model === null || view.root.length !== 2) {
             root.replaceChildren();
             return;
         }
@@ -46,14 +47,27 @@ export function renderCanvas(root, session) {
         appRoot.style.width = `${width}px`;
         appRoot.style.height = `${height}px`;
 
-        const byName = new Map(opened.model.controls.map((control) => [control.name, control]));
+        const byName = new Map(model.controls.map((control) => [control.name, control]));
         const stateByName = new Map(view.controls.map((entry) => [entry.name, entry]));
+        const selected = new Set(view.selection);
 
         for (const entry of view.controls) {
             if (!entry.onCanvas) continue;
             const control = byName.get(entry.name);
             if (control === undefined) continue;
-            appRoot.append(controlElement(control, entry, height, byName, stateByName, opened.model));
+            const element = controlElement(control, entry, height, byName, stateByName, model);
+            if (selected.has(entry.name)) {
+                element.classList.add('sel');
+                element.style.outline = '1px solid var(--sel)';
+            }
+            appRoot.append(element);
+        }
+
+        if (view.selection.length === 1) {
+            const primary = stateByName.get(view.selection[0]);
+            if (primary !== undefined && primary.onCanvas === true && primary.rect !== null) {
+                appRoot.append(handlesOf(primary.rect, height));
+            }
         }
 
         root.replaceChildren(appRoot);
@@ -70,6 +84,36 @@ export function renderCanvas(root, session) {
             root.replaceChildren();
         },
     };
+}
+
+// ===========================================================================
+// The eight resize handles of the primary selection, in an overlay that does not take the
+// pointer: one .hh at each corner and at each edge midpoint, 6 px square, centred on the rectangle.
+function handlesOf(rect, rootHeight) {
+    const [x, y, w, h] = rect;
+    const left = x;
+    const right = x + w;
+    const top = rootHeight - (y + h);
+    const bottom = rootHeight - y;
+    const middleX = x + w / 2;
+    const middleY = rootHeight - (y + h / 2);
+    const size = 6;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'ov';
+    const points = [
+        [left, top], [middleX, top], [right, top],
+        [left, middleY], [right, middleY],
+        [left, bottom], [middleX, bottom], [right, bottom],
+    ];
+    for (const [px, py] of points) {
+        const handle = document.createElement('div');
+        handle.className = 'hh';
+        handle.style.left = `${px - size / 2}px`;
+        handle.style.top = `${py - size / 2}px`;
+        overlay.append(handle);
+    }
+    return overlay;
 }
 
 // ===========================================================================

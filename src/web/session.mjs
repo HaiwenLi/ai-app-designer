@@ -1,26 +1,59 @@
-// The page's session (Task 12, extended by Task 13): one opened app, its bytes read by the
-// pure reader, its model parsed by the pure parser, and the placement of every control on the
-// canvas computed once per version by the pure core. The reads that need the DOM or gestures
-// arrive in Task 14; this is the shape they grow from.
+// The page's session (Task 12, extended by Tasks 13 and 14): one opened app, its bytes read by
+// the pure reader, its model parsed by the pure parser, the edits made since it was opened, and
+// the placement of every control on the canvas computed once per version by the pure core.
 import { readAppSource } from '../core/readAppSource.mjs';
 import { parseComponents } from '../core/parseComponents.mjs';
 import { rectsOf, positionOf } from '../core/rectsOf.mjs';
 import { controlRects } from '../core/controlRects.mjs';
+import { makeOp } from '../core/makeOp.mjs';
+import { applyOps } from '../core/applyOps.mjs';
 
 /**
  * SESSION = createSession() answers the page's session:
  *
  *   opened          { id, name, sha256, bytes, source, model } of the open file, or null.
  *                   bytes is the Uint8Array the reader decoded; source is readAppSource's
- *                   Source; model is parseComponents' Model.
- *   version         a number that grows by one each time the session changes (now: each open)
+ *                   Source; model is parseComponents' Model. The model is never changed: every
+ *                   edit is replayed on it, and opened.model is what an operation is anchored on.
+ *   version         a number that grows by one each time the MODEL changes (an open, an edit)
+ *   pending         Map<string, Op>, one record per `${control}:${prop}`: the edits made since the
+ *                   file was opened, the latest value of each property only. dirty is pending
+ *                   being non-empty.
+ *   selection       string[], the names of the selected controls; the last is the primary. A
+ *                   change of selection is announced with subscribe but does not grow version.
  *   open(file)      reads file.bytes (a Uint8Array, or the server's base64 text) with
  *                   readAppSource under file.name, parses it with parseComponents, keeps the
- *                   result as opened, and answers it. The reader's and parser's errors are thrown
- *                   unchanged, and opened and version stay as they were.
- *   subscribe(fn)   calls fn(session) after every change; answers a function that stops it.
+ *                   result as opened, shows no control selected and no edit pending, and answers
+ *                   it. The reader's and parser's errors are thrown unchanged, and opened and
+ *                   version stay as they were.
+ *   subscribe(fn)   calls fn(session) after every change (an open, an edit, a selection);
+ *                   answers a function that stops it.
+ *   current()       the model as the edits have left it: applyOps(opened.model,
+ *                   [...pending.values()])[0]'s text, read again with parseComponents. The replay
+ *                   rewrites the lines and leaves the reader's records as the file was opened
+ *                   (applyOps' doc block), so only a parse of the edited text gives an edited
+ *                   Position or value and the page must show the edited model (design 9.10). It is
+ *                   computed once per version and answered from the cache after that. Never null
+ *                   while opened is not null.
+ *   applyEdit(edit)  { ok: true } | { ok: false, why: string }.
+ *                   edit is { kind: 'setPosition', control, value: [x y w h] } or
+ *                   { kind: 'setProperty', control, prop, value: string }.
+ *                   The operation comes from makeOp(opened.model, ...) and is always replayed on
+ *                   opened.model, never on current(): v1 anchors an operation on the text its line
+ *                   holds in the model it was made from (op.expect), so an operation made from the
+ *                   edited model would be skipped at the replay. The record's key is
+ *                   `${control}:${prop}`, and the prop of a position is 'Position'. An edit that
+ *                   leaves the property as the opened model has it removes the record instead of
+ *                   storing one. A replay that skips the operation is answered { ok: false, why }
+ *                   and changes nothing.
+ *                   A position's value is [x y w h] in the parent's frame, as the file has it.
+ *   select(names)   replaces the selection with NAMES (string[]) and announces it; a selection
+ *                   that is already exactly NAMES is left alone.
  *   state()         { id, name, version, dirty, selection, zoom, saveTime, root, controls,
- *                   diagnostics } - the part of the page's state the session alone knows.
+ *                   diagnostics } - the part of the page's state the session alone knows. dirty is
+ *                   pending being non-empty, selection a copy of selection, zoom 1 until Task 19.
+ *                   root, controls and diagnostics are the placement of current(), computed once
+ *                   per version, so an edit's new positions are in them.
  *                   root is the app root as [w, h], [] when the file has no uifigure.
  *                   controls is one entry per control of the model, in file order:
  *                     { name, type, parent, rect, onCanvas, placedByGrid, visible }.
@@ -46,9 +79,34 @@ export function createSession() {
     let version = 0;
     let layout = emptyLayout();
     const listeners = new Set();
+    const pending = new Map();
+    let selection = [];
+    let currentModel = null;
+    let currentVersion = -1;
+    let layoutVersion = -1;
 
     function notify() {
         for (const listener of listeners) listener(session);
+    }
+
+    // The model as the edits have left it, computed once per version.
+    function current() {
+        if (opened === null) return null;
+        if (currentModel !== null && currentVersion === version) return currentModel;
+        const [replayed] = applyOps(opened.model, [...pending.values()]);
+        currentModel = parseComponents(replayed.src);
+        currentVersion = version;
+        return currentModel;
+    }
+
+    // The placement of the current model, computed once per version.
+    function placement() {
+        if (opened === null) return emptyLayout();
+        if (layoutVersion !== version) {
+            layout = layoutOf(current());
+            layoutVersion = version;
+        }
+        return layout;
     }
 
     const session = {
@@ -58,6 +116,14 @@ export function createSession() {
         get version() {
             return version;
         },
+
+        pending,
+
+        get selection() {
+            return selection.slice();
+        },
+
+        current,
 
         open(file) {
             const bytes = bytesOf(file.bytes);
@@ -71,8 +137,13 @@ export function createSession() {
                 source,
                 model,
             };
-            layout = layoutOf(model);
+            pending.clear();
+            selection = [];
             version += 1;
+            currentModel = model;          // the file as opened is the current model
+            currentVersion = version;
+            layout = layoutOf(model);
+            layoutVersion = version;
             notify();
             return opened;
         },
@@ -84,21 +155,80 @@ export function createSession() {
             };
         },
 
+        applyEdit(edit) {
+            if (opened === null) return { ok: false, why: 'no file is open' };
+            if (edit === null || typeof edit !== 'object') {
+                return { ok: false, why: 'the edit must be an object' };
+            }
+
+            let arg = null;
+            let valueText = '';
+            let prop = '';
+            if (edit.kind === 'setPosition') {
+                prop = 'Position';
+                arg = edit.value;
+            } else if (edit.kind === 'setProperty') {
+                if (typeof edit.prop !== 'string' || edit.prop === '') {
+                    return { ok: false, why: 'a setProperty edit must name the property' };
+                }
+                prop = edit.prop;
+                arg = edit.prop;
+                valueText = edit.value;
+            } else {
+                return { ok: false, why: `the edit kind ${String(edit.kind)} is not setPosition or setProperty` };
+            }
+
+            // Always anchored on the file as opened: op.expect is the text of the line there.
+            const [op, reason] = makeOp(opened.model, edit.kind, edit.control, arg, valueText);
+            if (Array.isArray(op)) return { ok: false, why: reason };
+
+            const ops = [...pending.values(), op];
+            const [model, report] = applyOps(opened.model, ops);
+            if (report.applied[ops.length - 1] !== true) {
+                const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
+                return { ok: false, why: skipped === undefined ? 'the operation was not applied' : skipped.reason };
+            }
+
+            const key = `${edit.control}:${prop}`;
+            if (model.lines[op.line - 1] === opened.model.lines[op.line - 1]) {
+                // The file already has that line: there is nothing to save.
+                pending.delete(key);
+            } else {
+                pending.set(key, op);
+            }
+            version += 1;
+            notify();
+            return { ok: true };
+        },
+
+        select(names) {
+            const next = Array.isArray(names)
+                ? names.filter((name) => typeof name === 'string')
+                : [];
+            if (next.length === selection.length
+                    && next.every((name, index) => name === selection[index])) {
+                return;
+            }
+            selection = next;
+            notify();
+        },
+
         state() {
+            const placed = placement();
             return {
                 id: opened === null ? null : opened.id,
                 name: opened === null ? null : opened.name,
                 version,
-                dirty: false,
-                selection: [],
+                dirty: pending.size > 0,
+                selection: selection.slice(),
                 zoom: 1,
                 saveTime: null,
-                root: layout.root.slice(),
-                controls: layout.controls.map((control) => ({
+                root: placed.root.slice(),
+                controls: placed.controls.map((control) => ({
                     ...control,
                     rect: control.rect === null ? null : control.rect.slice(),
                 })),
-                diagnostics: layout.diagnostics.slice(),
+                diagnostics: placed.diagnostics.slice(),
             };
         },
     };
@@ -107,9 +237,10 @@ export function createSession() {
 }
 
 // ===========================================================================
-// The placement of the model on the canvas: the app root, one entry per control, and the
+// The placement of the current model on the canvas: the app root, one entry per control, and the
 // diagnostics of what cannot be placed. Nothing here touches the DOM.
 function layoutOf(model) {
+    if (model === null) return emptyLayout();
     const figure = model.controls.find((control) => control.type === 'uifigure');
     if (figure === undefined) return emptyLayout();
 

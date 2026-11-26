@@ -15,6 +15,11 @@
  *                   status      the text of the status line
  *                   snapText    the snap distance text; the default is 网格 10 px · 吸附 4 px
  *
+ * The message's element is the bar's first spacer. Its width is fixed by the bar's layout, not by
+ * its text: the spacer keeps a flex basis of 0 and a minimum width of 0, and a message longer than
+ * the spacer is cut with an ellipsis. A message therefore never moves the fields after it, and the
+ * bar looks the same whether there is one or not (the mock's spacer is empty).
+ *
  * It creates nothing and leaves nothing behind: the elements are the page's.
  */
 export function createStatusBar(doc = document) {
@@ -28,6 +33,14 @@ export function createStatusBar(doc = document) {
     const h = doc.getElementById('statusH');
     const zoom = doc.getElementById('statusZoom');
     const snap = doc.getElementById('statusSnap');
+
+    // The first spacer holds the message; its width comes from the bar, never from the text.
+    if (message !== null) {
+        message.style.minWidth = '0';
+        message.style.overflow = 'hidden';
+        message.style.textOverflow = 'ellipsis';
+        message.style.whiteSpace = 'nowrap';
+    }
 
     function field(input, value) {
         input.value = value === null || value === undefined ? '' : String(value);
