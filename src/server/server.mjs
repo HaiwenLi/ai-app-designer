@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readAppSource } from '../core/readAppSource.mjs';
 import { fingerprint } from '../core/fingerprint.mjs';
 import { saveAppFile } from './save.mjs';
@@ -427,6 +427,27 @@ function messageOf(err) {
         return err.message;
     }
     return String(err);
+}
+
+// ===========================================================================
+// The server runs only when server.mjs is the script node was started with; a test that imports
+// this module starts nothing. The launcher starts it with DESIGNER_STATE_FILE naming the state
+// file, and reads the port and the token from there.
+async function main() {
+    const named = process.env.DESIGNER_STATE_FILE;
+    if (typeof named !== 'string' || named === '') {
+        throw new Error('DESIGNER_STATE_FILE is not set; the server has nowhere to write its state');
+    }
+    const stateFile = path.resolve(named);
+    await fs.mkdir(path.dirname(stateFile), { recursive: true });
+    await startServer({ stateFile });
+}
+
+if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href) {
+    main().catch((err) => {
+        console.error(`the server failed to start: ${messageOf(err)}`);
+        process.exitCode = 1;
+    });
 }
 
 // ===========================================================================
