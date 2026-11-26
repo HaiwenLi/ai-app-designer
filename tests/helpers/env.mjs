@@ -30,8 +30,12 @@ function localEnvValue(name) {
     return null;
 }
 
-// Copies the owner's app that the variable for `which` names to a fresh folder under the
-// system's temp folder and reads the copy. Returns null when the variable is not set.
+/**
+ * Copies the owner's app that the variable for `which` names ('otf' or 'idt') to a fresh folder
+ * under the system's temp folder and reads the copy. Answers `{ path, bytes, cleanup }` - the
+ * copy's path, its bytes as read, and a function that removes the temporary folder - and null
+ * when the variable is not set.
+ */
 export async function corpusCopy(which) {
     const source = appPath(which);
     if (!source) return null;
@@ -45,7 +49,10 @@ export async function corpusCopy(which) {
     };
 }
 
-// Marks the test skipped with a reason that names the variable, and returns the reason.
+/**
+ * Marks the test skipped with a reason that names the variable, and returns the reason.
+ * `which` is 'otf' or 'idt'.
+ */
 export function skipWithout(t, which) {
     const variable = which === 'idt' ? 'IDT_APP_FILE' : 'OTF_APP_FILE';
     const reason = `${variable} is not set; set it in the shell or in local.env at the root of the repository`;
@@ -53,12 +60,42 @@ export function skipWithout(t, which) {
     return reason;
 }
 
-// The bytes of a committed fixture from tests/fixtures.
+/**
+ * The bytes of a committed fixture from tests/fixtures, read as they are on the disk.
+ */
 export async function fixtureBytes(name) {
     return fs.readFileSync(path.join(root, 'tests', 'fixtures', name));
 }
 
-// The SHA-256 of the bytes in uppercase hex, the form the spec writes its anchor in.
+/**
+ * Runs `check(file)`, with `file = { name, bytes }`, as one subtest of `t` per file of the
+ * corpus: the six committed fixtures by their names, then a copy of each owner's app by the
+ * copy's basename, the copy removed before its check runs. `check` may be asynchronous. For an
+ * owner's app whose variable is not set, its subtest is skipped with the reason of skipWithout,
+ * so a run without the owner's apps says so, file by file. Uses corpusCopy and skipWithout;
+ * Task 4 and Task 8 reuse it.
+ */
+export async function forEachCorpusFile(t, check) {
+    const names = ['mini_app.m', 'mini_app_expected.m', 'tall_app.m', 'AApp.m', 'BApp.m', 'B.plan.json'];
+    for (const name of names) {
+        const file = { name, bytes: await fixtureBytes(name) };
+        await t.test(name, () => check(file));
+    }
+    for (const which of ['otf', 'idt']) {
+        const copy = await corpusCopy(which);
+        if (!copy) {
+            await t.test(which === 'idt' ? 'IDT_APP_FILE' : 'OTF_APP_FILE', (subt) => skipWithout(subt, which));
+            continue;
+        }
+        const file = { name: path.basename(copy.path), bytes: copy.bytes };
+        copy.cleanup();
+        await t.test(file.name, () => check(file));
+    }
+}
+
+/**
+ * The SHA-256 of the bytes in uppercase hex, the form the spec writes its anchor in.
+ */
 export function sha256Hex(bytes) {
     return crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase();
 }

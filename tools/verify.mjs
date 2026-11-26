@@ -7,11 +7,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-// The image name of each process that is in `after` and not in `before` and whose name is
-// MATLAB.exe or MATLABWindow.exe, without regard to case. A process is told by its image name and
-// its process id together (the first two fields of a tasklist line): a second MATLAB.exe started
-// while one already runs is a new process and is reported; the same process in both lists is not.
-// The two arguments are the output of `tasklist /FO CSV /NH`.
+/**
+ * The image name of each process that is in `after` and not in `before` and whose name is
+ * MATLAB.exe or MATLABWindow.exe, without regard to case. A process is told by its image name and
+ * its process id together (the first two fields of a tasklist line): a second MATLAB.exe started
+ * while one already runs is a new process and is reported; the same process in both lists is not.
+ * The two arguments are the output of `tasklist /FO CSV /NH`.
+ */
 export function newMatlabProcesses(before, after) {
     const seen = new Set(processes(before).map(identityOf));
     const reported = new Set();
@@ -41,8 +43,10 @@ function identityOf(entry) {
     return `${entry.name.toLowerCase()}:${entry.pid}`;
 }
 
-// The output of `tasklist /FO CSV /NH`, whose executable comes from %SystemRoot%\System32 through
-// the environment. Throws when tasklist fails, instead of answering an empty list.
+/**
+ * The output of `tasklist /FO CSV /NH`, whose executable comes from %SystemRoot%\System32 through
+ * the environment. Throws when tasklist fails, instead of answering an empty list.
+ */
 export function tasklistOutput() {
     const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
     if (!systemRoot) throw new Error('SystemRoot is not set; tasklist.exe cannot be located');
@@ -53,9 +57,11 @@ export function tasklistOutput() {
     return out.stdout;
 }
 
-// Takes the first snapshot, runs the suite once through `run`, which answers its exit code, takes
-// the second snapshot, gives `report` each name that appeared, and answers with the suite's exit
-// code or with 1 when a MATLAB process appeared.
+/**
+ * Takes the first snapshot, runs the suite once through `run`, which answers its exit code, takes
+ * the second snapshot, gives `report` each name that appeared, and answers with the suite's exit
+ * code or with 1 when a MATLAB process appeared.
+ */
 export async function runSuite({ run, snapshot, report }) {
     const before = await snapshot();
     const exit = await run();
