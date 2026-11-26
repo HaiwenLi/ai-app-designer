@@ -59,6 +59,7 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 .pi.cat{font-weight:700;margin-top:5px}
 .pi.leaf{padding-left:27px}
 .pi.leaf:hover{background:#e4eff9}
+.pi.leaf.on{background:var(--selrow);color:#fff}
 .pi .caret{width:12px;flex:none;color:var(--mut);font-size:10px;line-height:12px}
 .p-hint{margin-top:auto;padding:8px 12px 10px;font-size:var(--fs9);line-height:17px;color:var(--mut);border-top:1px solid var(--hair)}
 

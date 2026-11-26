@@ -2,6 +2,9 @@
 // server answers JSON, and an answer that is not 2xx becomes an error with the answer's code and
 // message, so the page never has to look at a status itself.
 
+// The ten seconds a call that waits on a file gets before it is given up on.
+const TIMEOUT_MS = 10000;
+
 /**
  * CLIENT = createClient({ token }) answers the page's calls of the local server, as the page makes
  * them from its own origin:
@@ -18,6 +21,10 @@
  * `message` taken from the answer ({ code, message } - the server's body), plus `status`, and
  * `line` when the body carries one (SourceHasSyntaxError). A body that is not JSON answers null
  * on 2xx and the HTTP status as the code otherwise.
+ *
+ * stat and save wait on a file the owner may have moved: they give up after ten seconds and throw
+ * an error whose code is 'Timeout', so the page can say that the server did not answer instead of
+ * waiting for ever.
  *
  * fetch is the page's own: nothing is imported from node:, and nothing is written anywhere.
  */
@@ -52,6 +59,24 @@ export function createClient({ token } = {}) {
         return body;
     }
 
+    // The ten seconds a call that waits on a file gets; after that it is given up on.
+    async function requestInTime(route, options) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+        try {
+            return await request(route, { ...options, signal: controller.signal });
+        } catch (err) {
+            if (controller.signal.aborted) {
+                throw Object.assign(
+                    new Error(`the server did not answer ${route} within ${TIMEOUT_MS / 1000} seconds`),
+                    { code: 'Timeout' });
+            }
+            throw err;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
     return {
         health: () => request('/api/health'),
         open: (path) => request('/api/open', {
@@ -60,8 +85,8 @@ export function createClient({ token } = {}) {
             body: JSON.stringify({ path }),
         }),
         file: (id) => request(`/api/file/${encodeURIComponent(id)}`),
-        stat: (id) => request(`/api/file/${encodeURIComponent(id)}/stat`),
-        save: (id, bytes, expectedSha256) => request(`/api/file/${encodeURIComponent(id)}/save`, {
+        stat: (id) => requestInTime(`/api/file/${encodeURIComponent(id)}/stat`),
+        save: (id, bytes, expectedSha256) => requestInTime(`/api/file/${encodeURIComponent(id)}/save`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ bytes: toBase64(bytes), expectedSha256 }),

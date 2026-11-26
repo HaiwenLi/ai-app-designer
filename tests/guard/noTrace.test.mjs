@@ -25,7 +25,7 @@ function makeRules(account, host) {
 }
 
 function escapeRegExp(text) {
-    return text.replace(/[.*+?^${}()|[\]\\]/g, '$&');
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // Every rule match in the text, rule by rule, in the order the text holds them.
@@ -105,6 +105,18 @@ test('the rules hit what they are for and let the rest alone', () => {
     assert.deepEqual(hits(`${bs}${bs}server${bs}share`), ['unc']);
     assert.deepEqual(hits(`/${'home'}/u and /${'Users'}/u`), ['home', 'users']);
     assert.deepEqual(hits(`signed ${os.userInfo().username} and ${os.hostname()} today`), ['account', 'host']);
+});
+
+test('a name holding a metacharacter is still refused', () => {
+    // built at run time, as the samples above are: this file is committed, and the guard reads every committed file.
+    const plus = String.fromCharCode(43), dot = String.fromCharCode(46);
+    const rulesToRun = makeRules(`u${plus}v`, 'a-host');
+    assert.deepEqual(scan(rulesToRun, `signed u${plus}v today`).map((h) => h.rule), ['account']);
+    assert.deepEqual(scan(rulesToRun, 'signed uuuv today'), []);      // '+' is a literal, not a quantifier
+
+    const dotted = makeRules(`u${dot}v`, 'a-host');
+    assert.deepEqual(scan(dotted, `signed u${dot}v today`).map((h) => h.rule), ['account']);
+    assert.deepEqual(scan(dotted, 'signed uXv today'), []);           // '.' is a literal, not any character
 });
 
 test('no file that git would take holds a path or a name of the machine', () => {

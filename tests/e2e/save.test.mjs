@@ -151,6 +151,42 @@ test('a save with nothing pending only says so', async (t) => {
     assert.deepEqual(await readdir(tool.folder), ['canvas_app.m']);
 });
 
+// ===========================================================================
+test('a second save of the same open file writes the second line and keeps two backups', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const beforeFirst = await readFile(tool.filePath);
+
+    await dragA(tool);
+    await clickButton(tool, '#btnSave');
+    await waitForDialog(tool);
+    await clickButton(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+    const afterFirst = await readFile(tool.filePath);
+
+    await dragA(tool);                                    // the same control, from where the save left it
+    assert.equal((await stateOf(tool)).dirty, true);
+    await clickButton(tool, '#btnSave');
+    await waitForDialog(tool);
+    assert.deepEqual(await dialogChanges(tool), [
+        { line: 26, kind: 'changed', old: NEW_LINE, new: '            app.A.Position = [370 320 80 22];' },
+    ]);
+    await clickButton(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterSecond = await readFile(tool.filePath);
+    assert.equal(linesOf(afterSecond.toString('utf8'))[25], '            app.A.Position = [370 320 80 22];');
+
+    const backups = (await readdir(tool.folder)).filter((name) => name.endsWith('.ai-app-designer.bak'));
+    assert.equal(backups.length, 2, backups.join(' / '));
+    // two saves in one second: the second backup gets the -2 suffix, and holds the first save
+    const suffixed = backups.find((name) => /\.\d{8}-\d{6}-\d+\.ai-app-designer\.bak$/.test(name));
+    const second = suffixed ?? backups.slice().sort().pop();
+    const first = backups.find((name) => name !== second);
+    assert.deepEqual(await readFile(join(tool.folder, second)), afterFirst);
+    assert.deepEqual(await readFile(join(tool.folder, first)), beforeFirst);
+});
+
 test('Ctrl+S is 保存', async (t) => {
     const tool = await startTool({ fixture: 'canvas_app.m' });
     t.after(() => tool.close());

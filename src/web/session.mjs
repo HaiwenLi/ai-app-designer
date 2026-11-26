@@ -49,8 +49,10 @@ import { diffLines } from '../core/diffLines.mjs';
  *                   edited model would be skipped at the replay. The record's key is
  *                   `${control}:${prop}`, and the prop of a position is 'Position'. An edit that
  *                   leaves the property as the opened model has it removes the record instead of
- *                   storing one. A replay that skips the operation is answered { ok: false, why }
- *                   and changes nothing.
+ *                   storing one: the values are compared, not the text of the line, so a drag
+ *                   back over a position the file wrote with two spaces is no edit at all. A
+ *                   replay that skips the operation is answered { ok: false, why } and changes
+ *                   nothing.
  *                   A position's value is [x y w h] in the parent's frame, as the file has it.
  *   async planSave(diskSha256)
  *                   the save as it would be, computed without writing anything: a Plan, plain
@@ -96,11 +98,14 @@ import { diffLines } from '../core/diffLines.mjs';
  *                   creates, or has no rectangle of its own). onCanvas says whether the page
  *                   draws it (a control on the tab that is not shown has a rectangle but is not
  *                   drawn); placedByGrid says that a uigridlayout places it, which this version
- *                   does not draw; visible says the file does not give it Visible 'off'.
+ *                   does not draw; visible says the file does not give it Visible 'off', in the
+ *                   creation's arguments or in a property assignment.
  *                   diagnostics names, in file order, every control that cannot be placed -
  *                   a control without a Position line, a control a grid places, and a control
  *                   whose parent has no rectangle - and says when the app root fell back to
- *                   800 x 600. (Task 13 fills root, controls and diagnostics; Task 14 adds the
+ *                   800 x 600. When a grid places any control, one line stands before the
+ *                   per-control lines: 「此版本不绘制由网格布局放置的控件（共 N 个）」, with the
+ *                   count. (Task 13 fills root, controls and diagnostics; Task 14 adds the
  *                   rest of the state.)
  *
  * Nothing is written anywhere, and nothing from the file is evaluated.
@@ -222,8 +227,8 @@ export function createSession() {
             }
 
             const key = `${edit.control}:${prop}`;
-            if (model.lines[op.line - 1] === opened.model.lines[op.line - 1]) {
-                // The file already has that line: there is nothing to save.
+            if (leavesPropertyAsOpened(opened.model, edit, prop)) {
+                // The property's value is the opened model's again: there is nothing to save.
                 pending.delete(key);
             } else {
                 pending.set(key, op);
@@ -345,6 +350,12 @@ function layoutOf(model) {
         diagnostics.push(`${figure.name}：没有 Position 行，应用根按 ${rootRow.w} × ${rootRow.h} 显示`);
     }
 
+    // One line for the whole grid: the controls a grid places are listed, and not drawn.
+    const gridCount = model.controls.filter((control) => control.gridPlaced === true).length;
+    if (gridCount > 0) {
+        diagnostics.push(`此版本不绘制由网格布局放置的控件（共 ${gridCount} 个）`);
+    }
+
     const controls = [];
     const byControl = new Map(model.controls.map((control) => [control.name, control]));
     const entries = new Map();
@@ -356,7 +367,7 @@ function layoutOf(model) {
             rect: null,
             onCanvas: false,
             placedByGrid: control.gridPlaced === true,
-            visible: literalOf(control, 'Visible') !== 'off',
+            visible: isVisible(control),
         };
         entries.set(control.name, entry);
         controls.push(entry);
@@ -451,6 +462,51 @@ function literalOf(control, name) {
         if (prop.name === name && prop.isLiteral) value = prop.literal;
     }
     return value;
+}
+
+// ===========================================================================
+// Whether the file leaves a control visible: the creation's Visible argument first, then a
+// property assignment, the last value the app would have - a control the file creates as
+// uilabel(parent, 'Visible', 'off') is hidden until a line shows it again.
+function isVisible(control) {
+    let value = null;
+    for (const arg of control.args) {
+        if (arg.name === 'Visible' && arg.isLiteral) value = arg.literal;
+    }
+    for (const prop of control.props) {
+        if (prop.name === 'Visible' && prop.isLiteral) value = prop.literal;
+    }
+    return value !== 'off';
+}
+
+// ===========================================================================
+// Whether an edit leaves the property as the opened model has it. The values are compared, never
+// the text of the line: a Position the file wrote with two spaces between its numbers and a drag
+// back over it hold the same four numbers, so the record goes and the file stays as it is. The
+// opened value is the model's own - the four numbers positionOf reads, the value text of the last
+// assignment - and the edit's is the value it names: [x y w h] for a Position, the text otherwise.
+function leavesPropertyAsOpened(model, edit, prop) {
+    const control = model.controls.find((entry) => entry.name === edit.control);
+    if (control === undefined) return false;
+    if (prop === 'Position') {
+        const opened = positionOf(control);
+        const value = edit.value;
+        return opened !== null && Array.isArray(value) && value.length === opened.length
+            && opened.every((number, index) => number === value[index]);
+    }
+    const opened = valueTextOf(control, prop);
+    return opened !== null && typeof edit.value === 'string'
+        && opened.trim() === edit.value.trim();
+}
+
+// ===========================================================================
+// The value text of the last literal assignment of a property, or null.
+function valueTextOf(control, name) {
+    let text = null;
+    for (const prop of control.props) {
+        if (prop.name === name && prop.isLiteral) text = prop.valueText;
+    }
+    return text;
 }
 
 // ===========================================================================

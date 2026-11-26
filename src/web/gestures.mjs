@@ -17,10 +17,19 @@ import { selectAt } from '../core/selectAt.mjs';
  *   - pointermove  the selection moves as one: each selected control that can be dragged is
  *                  translated on the screen by the delta of clampDelta, rounded to whole pixels;
  *                  z-order above its neighbours while it moves. Nothing is recorded here.
- *   - pointerup    a delta other than [0, 0] becomes one session.applyEdit({ kind: 'setPosition',
- *                  control, value }) per control moved, the value [x y w h] in the parent's
- *                  frame; a drag that ends where it started records nothing and leaves the file
- *                  unchanged (design 9.7). A refused operation's reason is said on the status line.
+ *   - pointerup    the gesture ends; the delta it records is the place of THIS event against the
+ *                  place of the press - never the last move's, so a release away from the last
+ *                  move lands the control where the pointer was let go. A delta other than
+ *                  [0, 0] becomes one session.applyEdit({ kind: 'setPosition', control, value })
+ *                  per control moved, the value [x y w h] in the parent's frame; a drag that ends
+ *                  where it started records nothing and leaves the file unchanged (design 9.7).
+ *                  A refused operation's reason is said on the status line.
+ *   - pointercancel, lostpointercapture
+ *                  the gesture ends without a record, and the elements go back where they stood.
+ *
+ * While a gesture is live, the events that end it - pointerup, pointercancel and
+ * lostpointercapture - are heard on the document, not on ROOT, so a release anywhere in the page
+ * ends the gesture and a lost capture does not leave it live.
  *
  * A control can be dragged when the file gives it a literal Position, a uigridlayout does not
  * place it, and it is not a tab or the figure. A control that cannot be dragged says why on the
@@ -36,6 +45,16 @@ import { selectAt } from '../core/selectAt.mjs';
 export function bindGestures(root, session) {
     let stopped = false;
     let gesture = null;
+    const doc = root.ownerDocument ?? document;
+
+    // The listeners that end a gesture, on the document: a release, a cancel or a lost capture
+    // anywhere in the page ends it. They are attached while a gesture is live, and no longer.
+    function listenForEnd(active) {
+        const method = active ? 'addEventListener' : 'removeEventListener';
+        doc[method]('pointerup', onPointerUp, true);
+        doc[method]('pointercancel', onPointerCancel, true);
+        doc[method]('lostpointercapture', onPointerCancel, true);
+    }
 
     function onPointerDown(event) {
         if (stopped || event.button !== 0) return;
@@ -81,8 +100,8 @@ export function bindGestures(root, session) {
             movable,
             refusal,
             refused: false,
-            applied: [0, 0],
         };
+        listenForEnd(true);
         if (typeof root.setPointerCapture === 'function') {
             try {
                 root.setPointerCapture(event.pointerId);
@@ -110,13 +129,13 @@ export function bindGestures(root, session) {
             return;
         }
         translate(gesture.movable, delta);
-        gesture.applied = delta;
     }
 
     function onPointerUp(event) {
         if (gesture === null) return;
         const ended = gesture;
         gesture = null;
+        listenForEnd(false);
         if (typeof root.releasePointerCapture === 'function') {
             try {
                 root.releasePointerCapture(event.pointerId);
@@ -125,8 +144,13 @@ export function bindGestures(root, session) {
             }
         }
         translate(ended.movable, [0, 0]);
+        if (ended.movable.length === 0) return;
 
-        const delta = ended.applied;
+        const canvas = root.querySelector('#appRoot');
+        if (canvas === null) return;
+        const view = session.state();
+        const point = filePoint(event, canvas.getBoundingClientRect(), view.zoom);
+        const delta = recordedDelta(ended, point);
         if (delta[0] === 0 && delta[1] === 0) return;
 
         let failure = '';
@@ -138,9 +162,16 @@ export function bindGestures(root, session) {
         if (failure !== '') say(root, failure);
     }
 
+    function onPointerCancel() {
+        if (gesture === null) return;
+        const ended = gesture;
+        gesture = null;
+        listenForEnd(false);
+        translate(ended.movable, [0, 0]);
+    }
+
     root.addEventListener('pointerdown', onPointerDown);
     root.addEventListener('pointermove', onPointerMove);
-    root.addEventListener('pointerup', onPointerUp);
 
     return {
         destroy() {
@@ -148,13 +179,22 @@ export function bindGestures(root, session) {
             stopped = true;
             root.removeEventListener('pointerdown', onPointerDown);
             root.removeEventListener('pointermove', onPointerMove);
-            root.removeEventListener('pointerup', onPointerUp);
+            listenForEnd(false);
             if (gesture !== null) {
                 translate(gesture.movable, [0, 0]);
                 gesture = null;
             }
         },
     };
+}
+
+// ===========================================================================
+// The delta a release records: the place of the release against the place of the press, clamped
+// into the parent's drawable area and rounded to whole pixels.
+function recordedDelta(ended, point) {
+    const raw = [point[0] - ended.start[0], point[1] - ended.start[1]];
+    const clamped = clampDelta(ended.rows, ended.movable.map((item) => item.name), raw);
+    return [Math.round(clamped[0]), Math.round(clamped[1])];
 }
 
 // ===========================================================================

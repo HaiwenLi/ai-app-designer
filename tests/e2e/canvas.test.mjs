@@ -29,6 +29,8 @@ test('a control that cannot be placed is not drawn and is said', async (t) => {
     assert.equal(state.controls.find((c) => c.name === 'StartButton').rect, null);
     assert.ok(state.diagnostics.some((d) => d.includes('StartButton') && d.includes('Position')));
     assert.ok(state.diagnostics.some((d) => d.includes('TagLabel') && d.includes('网格')));   // placed by a grid: not drawn until Task 34
+    assert.equal(state.diagnostics[0], '此版本不绘制由网格布局放置的控件（共 3 个）');
+    assert.ok(state.diagnostics.findIndex((d) => d.includes('TagLabel')) > 0, state.diagnostics.join(' / '));
     const grid = state.controls.find((c) => c.name === 'GridLayout');
     assert.deepEqual(grid.rect, [0, 0, state.root[0], state.root[1]]);                         // a grid fills its parent, as MATLAB places it
     assert.ok(!state.diagnostics.some((d) => d.includes('GridLayout')), state.diagnostics.join(' / '));
@@ -75,6 +77,45 @@ test('every control of BApp.m is drawn where the file puts it', async (t) => {  
     assert.ok(compared >= 90, `only ${compared} controls compared`);   // 94 of the plan's rects lie on the shown tab
 });
 
+test('a control created with Visible off is drawn hidden and is not visible', async (t) => {
+    const text = ['classdef created_hidden_app < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        Shown',
+        '        Hidden',
+        '        Turned',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.UIFigure.Position = [100 100 400 300];',
+        '            app.Shown = uilabel(app.UIFigure);',
+        '            app.Shown.Position = [20 20 100 22];',
+        '            app.Shown.Text = \'shown\';',
+        "            app.Hidden = uilabel(app.UIFigure, 'Visible', 'off');",
+        '            app.Hidden.Position = [20 60 100 22];',
+        "            app.Hidden.Text = 'hidden';",
+        "            app.Turned = uilabel(app.UIFigure, 'Visible', 'off');",
+        '            app.Turned.Position = [20 100 100 22];',
+        "            app.Turned.Visible = 'on';",
+        '        end',
+        '    end',
+        'end', ''].join('\n');
+    const tool = await startTool({ filePath: await writeTempFile('created_hidden_app.m', text) });
+    t.after(() => tool.close());
+    const state = await tool.page.evaluate('window.designer.state()');
+    const visible = (name) => state.controls.find((c) => c.name === name).visible;
+    assert.equal(visible('Hidden'), false);
+    assert.equal(visible('Shown'), true);
+    assert.equal(visible('Turned'), true);          // the later assignment wins
+    const classes = (name) => tool.page.evaluate(
+        `document.querySelector('[data-name="${name}"]').className`);
+    assert.ok(String(await classes('Hidden')).split(' ').includes('hidden'));
+    assert.ok(!String(await classes('Shown')).split(' ').includes('hidden'));
+    assert.ok(!String(await classes('Turned')).split(' ').includes('hidden'));
+});
+
+// ===========================================================================
 test('a control whose parent the file does not create is not drawn and is said', async (t) => {
     const text = ['classdef orphan_app < matlab.apps.AppBase', '    properties (Access = public)', '        UIFigure', '        Host', '        Label', '    end',
         '    methods (Access = public)', '        function createComponents(app)', "            app.UIFigure = uifigure('Visible', 'off');",

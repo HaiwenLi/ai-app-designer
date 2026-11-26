@@ -8,8 +8,17 @@ by the tool at all, so nothing ever steals the window focus.
 
 ## Running
 
-`designer.cmd [App.m]` starts the local server and opens the designer page in a browser tab, with
-the named app already loaded; without an argument the page opens and the app is opened from there.
+`designer.cmd App.m` starts the local server and opens the designer page in a browser tab with that
+app already loaded. Without a file, `designer.cmd` opens the page with no file; the 打开 button is
+drawn and does nothing in this slice, so the file argument is the way to open one.
+
+## What this slice does not do
+
+打开 from the page (the button is drawn and does nothing yet); the controls a grid places are listed
+in the component tree and not drawn on the canvas; a callback cannot be added; there is no undo or
+redo, no inspector, no resize handles, no multi-select, no zoom and no arrow keys; there is no
+reload after the file is edited outside the page; and the four fields of the position in the status
+bar cannot be typed in.
 
 ## Tests
 

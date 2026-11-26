@@ -251,12 +251,39 @@ test('save with a hash the server did not hand out is refused, and writes nothin
 });
 
 // ===========================================================================
+test('a save whose bytes are empty or not base64 that decodes back is refused, and writes nothing', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const app = await appIn(folder);
+    const opened = await (await post(server, '/api/open', { path: app.path })).json();
+    const before = await fs.readFile(app.path);
+    const listing = (await fs.readdir(folder)).sort();
+
+    const cases = [
+        ['', 'empty'],
+        ['!!!!', 'a character base64 does not know'],
+        ['YWJjZA', 'a text whose decoding differs from its encoding'],   // 'abcd' re-encodes with the padding
+    ];
+    for (const [bytes, what] of cases) {
+        const response = await post(server, `/api/file/${opened.id}/save`, {
+            bytes,
+            expectedSha256: opened.sha256,
+        });
+        assert.equal(response.status, 400, what);
+        assert.deepEqual(await response.json(), { code: 'BadBytes' }, what);
+        assert.deepEqual([...await fs.readFile(app.path)], [...before], what);
+        assert.deepEqual((await fs.readdir(folder)).sort(), listing, what);
+    }
+});
+
+// ===========================================================================
 test('serves the page and the core modules, and nothing else', async (t) => {
     const server = await serverOn(t);
 
     const page = await fetch(`${server.origin}/`);
     assert.equal(page.status, 200);
     assert.equal(page.headers.get('content-type'), 'text/html');
+    assert.equal(page.headers.get('cache-control'), 'no-store');
 
     const response = await fetch(`${server.origin}/core/readAppSource.mjs`);
     assert.equal(response.status, 200);
@@ -269,6 +296,32 @@ test('serves the page and the core modules, and nothing else', async (t) => {
         const missing = await fetch(`${server.origin}${route}`);
         assert.equal(missing.status, 404, route);
     }
+});
+
+// ===========================================================================
+test('a static path with an encoded segment is not served', async (t) => {
+    const server = await serverOn(t);
+
+    const response = await fetch(`${server.origin}/core/..%2f..%2fserver%2fserver.mjs`);
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), { code: 'NotFound' });
+});
+
+// ===========================================================================
+test('the file is read again by the id it was opened under', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const app = await appIn(folder);
+    const opened = await (await post(server, '/api/open', { path: app.path })).json();
+
+    const response = await get(server, `/api/file/${opened.id}`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.id, opened.id);
+    assert.equal(body.name, 'mini_app.m');
+    assert.equal(body.size, app.bytes.length);
+    assert.equal(body.sha256, opened.sha256);
+    assert.deepEqual([...Buffer.from(body.bytes, 'base64')], [...app.bytes]);
 });
 
 // ===========================================================================

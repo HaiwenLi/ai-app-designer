@@ -54,6 +54,8 @@ const CONTENT_TYPES = {
  *   GET  /api/file/:id               the answer of open, read again, under the same id
  *   GET  /api/file/:id/stat          200 { sha256, size, mtimeMs } / 404 { code: 'NotFound' }
  *   POST /api/file/:id/save { bytes, expectedSha256 }
+ *                                    400 { code: 'BadBytes' }   bytes is empty, or not base64 text
+ *                                        that decodes and encodes back to itself; nothing is touched
  *                                    200 { ok: true, sha256, backupPath, savedAt }
  *                                    409 { code: 'FileChanged' }
  *                                    500 { code: 'SaveFailed', step, message }
@@ -61,7 +63,8 @@ const CONTENT_TYPES = {
  *   GET  /, /<file>, /core/<file>    the static files: src/web/index.html for /, a file directly
  *                                    under src/web/ for /<file>, a file directly under src/core/
  *                                    for /core/<file>. Nothing below those two folders and no '..'
- *                                    is served; anything else is 404.
+ *                                    is served; anything else is 404. Every static answer is
+ *                                    Cache-Control: no-store, so a page never runs a stale module.
  *
  * The rule of /api/open (spec 9.1): the page cannot make the server touch a path the server did
  * not open itself. A page's POST always carries an Origin header and Node's fetch - the caller the
@@ -225,6 +228,7 @@ export async function startServer({
             if (body === null || typeof body.bytes !== 'string' || typeof body.expectedSha256 !== 'string') {
                 throw badRequest();
             }
+            if (!isBase64Text(body.bytes)) return sendJson(res, 400, { code: 'BadBytes' });
             if (body.expectedSha256 !== entry.sha256) {
                 return sendJson(res, 409, { code: 'FileChanged' });
             }
@@ -269,7 +273,10 @@ export async function startServer({
         } catch {
             return notFound(res);
         }
-        res.writeHead(200, { 'Content-Type': contentTypeOf(file) });
+        res.writeHead(200, {
+            'Content-Type': contentTypeOf(file),
+            'Cache-Control': 'no-store',
+        });
         res.end(bytes);
     }
 
@@ -363,6 +370,15 @@ function safeJoin(folder, name) {
     }
     const file = path.resolve(folder, name);
     return path.dirname(file) === path.resolve(folder) ? file : null;
+}
+
+// ===========================================================================
+// True when TEXT is base64 that decodes and encodes back to itself, and is not empty: the page's
+// client writes that form, and any other text would reach the file as bytes it never named.
+function isBase64Text(text) {
+    if (text === '') return false;
+    const bytes = Buffer.from(text, 'base64');
+    return bytes.length > 0 && bytes.toString('base64') === text;
 }
 
 // ===========================================================================

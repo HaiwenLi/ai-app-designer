@@ -10,10 +10,11 @@
  * and the controls are the session's placement of the file, dirty and selection are the session's
  * edits and selection, and diagnostics holds the layout's messages first and the file's own after
  * them. A file that is not 2xx, and an app with no uifigure in createComponents, puts a message on
- * the diagnostics line and draws nothing; the palette only says that this version cannot place a
- * control. renderCanvas draws the controls, renderTree fills the component tree, and bindGestures
- * gives the canvas its click and drag; all three read the session, and render() writes the shell
- * from the same state, so the document tab's dot, the status bar and the canvas always agree.
+ * the diagnostics line and draws nothing; a click on a leaf of the palette marks that leaf and the
+ * status line says that this version cannot place a control. renderCanvas draws the controls,
+ * renderTree fills the component tree, and bindGestures gives the canvas its click and drag; all
+ * three read the session, and render() writes the shell from the same state, so the document
+ * tab's dot, the status bar and the canvas always agree.
  *
  * The status line's message is written by render() alone: the gestures announce theirs with a
  * 'designer-status' event on the canvas, the palette sets its own, and a change of the session
@@ -22,7 +23,9 @@
  * 保存 (#btnSave, and Ctrl+S) is the page's only way to write the owner's file: the disk's hash,
  * then the session's plan, then the dialog of the changed lines, then the server's save. A save
  * that cannot go ahead says why on the diagnostics line and the status line and opens no dialog;
- * one that is confirmed but refused leaves the page's edits as they are.
+ * one that is confirmed but refused leaves the page's edits as they are. A stat or a save the
+ * server does not answer within ten seconds is said as 「服务器没有应答」; a save written whose
+ * re-read fails is said as well, so a throw after the file was written is never left unheard.
  *
  * Nothing else is written anywhere; an open only reads the file.
  */
@@ -127,9 +130,12 @@ function renderDiagnostics(messages) {
     }
 }
 
-// The message a failed call shows: the answer's own, with the line of a syntax error.
-function describe(err) {
+// The message a failed call shows: the answer's own, with the line of a syntax error. SAVING is
+// true for a save: a call that never reached the server - no answer, so no status - is a save
+// that failed, and is said so with its message.
+function describe(err, saving = false) {
     if (err !== null && typeof err === 'object') {
+        if (err.code === 'Timeout') return '服务器没有应答';
         if (err.code === 'SourceHasSyntaxError') {
             return Number.isInteger(err.line) ? `第 ${err.line} 行有语法错误` : '文件有语法错误';
         }
@@ -140,6 +146,10 @@ function describe(err) {
             return typeof err.message === 'string' && err.message !== ''
                 ? `保存失败：${err.message}`
                 : '保存失败';
+        }
+        if (saving && !Number.isInteger(err.status)) {
+            const message = typeof err.message === 'string' && err.message !== '' ? err.message : String(err);
+            return `保存失败：${message}`;
         }
         if (typeof err.message === 'string' && err.message !== '') return err.message;
     }
@@ -185,7 +195,7 @@ async function saveFile() {
         try {
             stat = await client.stat(session.opened.id);
         } catch (err) {
-            saveDiagnostics = [describe(err)];
+            saveDiagnostics = [describe(err, true)];
             status = saveDiagnostics[0];
             render();
             return;
@@ -218,14 +228,23 @@ async function saveFile() {
         try {
             answer = await client.save(id, plan.bytes, expected);
         } catch (err) {
-            saveDiagnostics = [describe(err)];
+            saveDiagnostics = [describe(err, true)];
             status = saveDiagnostics[0];
             render();
             return;
         }
 
-        session.markSaved(plan.bytes, answer.sha256,
-            new Date(typeof answer.savedAt === 'string' ? answer.savedAt : Date.now()));
+        // The file is written; the page re-reads it. A re-read that fails is said, not thrown:
+        // the save did happen, and an unanswered promise would never be heard.
+        try {
+            session.markSaved(plan.bytes, answer.sha256,
+                new Date(typeof answer.savedAt === 'string' ? answer.savedAt : Date.now()));
+        } catch {
+            saveDiagnostics = ['文件已写入，但页面未能重新读取：请重新打开'];
+            status = saveDiagnostics[0];
+            render();
+            return;
+        }
         status = `已保存 ${session.state().saveTime ?? ''}`.trimEnd();
         render();
     } finally {
@@ -234,10 +253,21 @@ async function saveFile() {
 }
 
 // ===========================================================================
-// The palette of this version: it says why it does nothing.
-document.getElementById('palette').addEventListener('click', (event) => {
+// The palette of this version: a click marks the kind it names, and the status line says why it
+// does nothing. The mark leaves every leaf when a control of the canvas is selected.
+const palette = document.getElementById('palette');
+let paletteLeaf = null;
+
+function markPaletteLeaf(leaf) {
+    if (paletteLeaf !== null) paletteLeaf.classList.remove('on');
+    paletteLeaf = leaf;
+    if (leaf !== null) leaf.classList.add('on');
+}
+
+palette.addEventListener('click', (event) => {
     const leaf = event.target.closest('.pi.leaf');
     if (leaf === null) return;
+    markPaletteLeaf(leaf);
     status = PALETTE_ONLY;
     render();
 });
@@ -259,8 +289,12 @@ document.addEventListener('keydown', (event) => {
     void saveFile();
 });
 
-// The shell is written from the session after every change: an open, an edit, a selection.
-session.subscribe(() => render());
+// The shell is written from the session after every change: an open, an edit, a selection. A
+// selection of the canvas takes the palette's mark off.
+session.subscribe(() => {
+    if (session.selection.length > 0) markPaletteLeaf(null);
+    render();
+});
 
 // The palette's count, as the mock's own script counted it.
 if (paletteCount !== null) {

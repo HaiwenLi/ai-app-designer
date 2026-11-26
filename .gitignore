@@ -2,6 +2,9 @@
 docs/
 HANDOFF-*.md
 
+# The briefs and reports of a plan hold paths of the machine, so they stay local too
+.superpowers/
+
 # The local values of the corpus variables (section 10 of the design): paths of this machine, never
 # committed, and never read by the guard test, which looks only at what git would take
 local.env

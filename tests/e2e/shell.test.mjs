@@ -22,16 +22,42 @@ test('the page loads with a file and shows the chrome of the mock', async (t) =>
     assert.equal((await size('.diag')).h, 26);
     assert.equal((await size('.status')).h, 26);
     assert.equal(await tool.page.text('.doctab'), 'mini_app.m');
+    assert.equal(await tool.page.evaluate(
+        "['statusX', 'statusY', 'statusW', 'statusH'].every((id) => document.getElementById(id).readOnly)"), true);
 });
 
 test('the two layer buttons are disabled, and the palette only says why', async (t) => {
-    const tool = await startTool({ fixture: 'mini_app.m' });
+    const tool = await startTool({ fixture: 'canvas_app.m' });
     t.after(() => tool.close());
     assert.equal(await tool.page.evaluate("document.getElementById('btnLayerUp').disabled && document.getElementById('btnLayerDown').disabled"), true);
     assert.equal(await tool.page.evaluate("document.getElementById('btnUndo').disabled && document.getElementById('btnRedo').disabled"), true);
-    const first = await tool.page.box('.palette .pi.leaf');
+
+    const leafBox = (index) => tool.page.evaluate(`(() => {
+        const leaf = document.querySelectorAll('#palette .pi.leaf')[${index}];
+        const r = leaf.getBoundingClientRect();
+        return { x: r.left, y: r.top, w: r.width, h: r.height };
+    })()`);
+    const marked = () => tool.page.evaluate(
+        "[...document.querySelectorAll('#palette .pi.leaf')].map((leaf) => leaf.classList.contains('on'))");
+
+    const first = await leafBox(0);
     await tool.page.click(first.x + 10, first.y + first.h / 2);
     assert.equal(await tool.page.evaluate('window.designer.state().status'), '此版本还不能放置控件');
+    const one = await marked();
+    assert.equal(one.filter((on) => on).length, 1);
+    assert.equal(one[0], true);                     // the leaf clicked holds the class
+    assert.equal(await tool.page.text('#palette .p-hint'), '此版本还不能放置控件');
+
+    // the class leaves the first leaf at the next click on a leaf
+    const second = await leafBox(1);
+    await tool.page.click(second.x + 10, second.y + second.h / 2);
+    assert.deepEqual((await marked()).indexOf(true), 1);
+
+    // and leaves every leaf when a control of the canvas is selected
+    const root = await tool.page.box('#appRoot');
+    await tool.page.click(root.x + 350 + 40, root.y + root.h - (300 + 11));
+    assert.deepEqual((await tool.page.evaluate('window.designer.state()')).selection, ['A']);
+    assert.deepEqual((await marked()).filter((on) => on), []);
 });
 
 test('a file that is not an app is refused with a message that says what was looked for', async (t) => {
