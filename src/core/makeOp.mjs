@@ -1,0 +1,347 @@
+// Planning one edit of a model: no node: import, no DOM, no file is written, and nothing of a
+// value's text is ever evaluated - literalInfo reads it without running it.
+import { literalInfo } from './literalInfo.mjs';
+
+/**
+ * [OP, REASON] = makeOp(MODEL, KIND, CONTROLNAME, ARG, VALUETEXT) plans one change to the file
+ * that MODEL describes. OP is empty, with a REASON that says why, when the change cannot be made
+ * safely; REASON is empty when it can. The operation is applied later, by applyOps, and nothing is
+ * written to any file here.
+ *
+ * KIND is one of three:
+ *
+ *   'setProperty'  ARG is the property name, VALUETEXT the new value.
+ *   'setPosition'  ARG is the new position [left bottom width height], in the coordinate system of
+ *                  the control's parent, as the file stores it; VALUETEXT is empty.
+ *   'addCallback'  ARG is the callback property name, for example 'ValueChangedFcn'; VALUETEXT is
+ *                  empty.
+ *
+ * The operation carries KIND, CONTROL, PROP, LINE (the line it applies to), EXPECT (the text it
+ * expects to find at that line) and TEXT (the new text), plus METHOD, the generated method name,
+ * for 'addCallback'. For 'addCallback', LINE is the line the binding is inserted after and TEXT is
+ * the binding line; the empty method that goes with it is built by applyOps, at the end of the
+ * callbacks block.
+ *
+ * A property that is assigned more than once is anchored on the LAST assignment by line number,
+ * never by matching text: the real app assigns the same property three times in a row with the
+ * same text, so content matching would hit the wrong line.
+ *
+ * Refused, with a reason:
+ *   a value that is not a literal                 ('setProperty')
+ *   a control that has no Position line           ('setPosition')
+ *   a control that is placed by a grid            ('setPosition', and 'setProperty' of Position or
+ *                  Layout.Row/Layout.Column: the grid owns the geometry. The control's other
+ *                  literal properties stay editable.)
+ *   a callback property the kind does not have    ('addCallback', Task 26)
+ *   a method name that already exists in the class ('addCallback', Task 26)
+ *   a method name that is not a legal identifier or is a keyword ('addCallback', Task 26)
+ *   a callback that is already bound               ('addCallback', Task 26)
+ *   a property the file never assigns              ('setProperty': an operation is line-anchored, so
+ *                  a property without a line has nothing to anchor on; only 'addCallback' inserts
+ *                  lines.)
+ *   a later unowned statement that assigns the same property a value that is not a literal: the
+ *                  real app writes a literal UIFigure.Position and then centers it with round(...),
+ *                  so editing the literal would not move the window.
+ *   a control the file does not create, or a kind that is not one of the three
+ *   the kind 'addCallback' itself, until Task 26 serves it
+ *
+ * Deviations from v1 (uid.makeOp):
+ *   - the kind 'addCallback' is not served in this version. makeOp refuses it with the sentence
+ *     'the operation kind addCallback is not served in this version', and v1's makeAddCallback and
+ *     its helper controlVariant are Task 26's, together with the four refusals of its own that the
+ *     list above marks with Task 26. v1's sentence for a kind that is not one of the three stays
+ *     as it is, so it still names addCallback among the three.
+ *   - a struct became a plain object and each struct array an array of plain objects; the arrays of
+ *     props, callbacks, unowned, methods and controls are the reader's own arrays.
+ *   - v1's asChar is kept, under its name: a value that is not a string is no text at all.
+ *   - v1's laterUnownedAssignment answers [] when no later statement assigns the property; here it
+ *     answers 0, because a line number is 1-based and 0 is never one.
+ *   - v1's findControl answers [] when the control is absent; here it answers -1.
+ *   - a number of a position is written with ten significant digits, the way '%.10g' writes it, so
+ *     that 220.1 + 0.2 is written 220.3 and never 220.29999999999998. A whole number keeps no
+ *     point, as the app files write it.
+ *
+ * Nothing from the file is evaluated. Values are read with literalInfo, which never runs the text
+ * it is given.
+ *
+ * Errors:
+ *   none. Every refusal the file allows is a reason, never a throw. A model that is not the object
+ *   that parseComponents returned is refused as a control the file does not create, because
+ *   findControl finds no control in it; a model that carries controls but no lines throws a
+ *   TypeError at the anchor, as v1's indexing did, and the reader always gives both.
+ *
+ * See also applyOps, literalInfo, parseComponents.
+ */
+export function makeOp(model, kind, controlName, arg, valueText) {
+    let op = [];
+    let reason = '';
+
+    kind = asChar(kind);
+    controlName = asChar(controlName);
+
+    if (kind === '') {
+        reason = 'the operation kind must be given';
+        return [op, reason];
+    }
+
+    // --- the control ------------------------------------------------------------
+    const idx = findControl(model, controlName);
+    if (idx < 0) {
+        reason = `the file does not create a control called ${controlName}, so no operation can name it`;
+        return [op, reason];
+    }
+    const control = model.controls[idx];
+
+    switch (kind) {
+        case 'setProperty':
+            return makeSetProperty(model, control, arg, valueText);
+        case 'setPosition':
+            return makeSetPosition(model, control, arg);
+        case 'addCallback':
+            // Task 26 replaces this refusal with v1's dispatch to makeAddCallback.
+            reason = 'the operation kind addCallback is not served in this version';
+            return [op, reason];
+        default:
+            reason = `the operation kind ${kind} is not one of setProperty, setPosition, addCallback`;
+            return [op, reason];
+    }
+}
+
+// ===========================================================================
+// Plan the rewrite of the last assignment of a property.
+function makeSetProperty(model, control, propName, valueText) {
+    let op = [];
+    let reason = '';
+    propName = asChar(propName);
+
+    const info = literalInfo(valueText);
+    if (!info.isLiteral) {
+        reason = `the value is not a literal: ${info.reason}`;
+        return [op, reason];
+    }
+
+    // A grid decides the geometry of its children; Position and Row/Column are read-only in
+    // version 1 (design section 7.6). The control's other literal properties stay editable.
+    if (control.gridPlaced && ['Position', 'Layout.Row', 'Layout.Column'].includes(propName)) {
+        reason = `the control ${control.name} is placed by a grid, so its Position and Row/Column are read-only in version 1`;
+        return [op, reason];
+    }
+
+    const props = control.props.filter((prop) => prop.name === propName);
+    if (props.length === 0) {
+        reason = `the control ${control.name} has no line that assigns the property ${propName}, so there is no line to anchor the operation on`;
+        return [op, reason];
+    }
+
+    // the last assignment by line number, never by matching text
+    const line = Math.max(...props.map((prop) => prop.line));
+    const later = laterUnownedAssignment(model, control.name, propName, line);
+    if (later !== 0) {
+        reason = `a later statement (line ${later}) assigns ${control.name}.${propName} a value that is not a literal, so this edit could be overridden at run time`;
+        return [op, reason];
+    }
+    const expect = model.lines[line - 1];
+    const text = /^[ \t]*/.exec(expect)[0] +
+        `app.${control.name}.${propName} = ${asChar(valueText).trim()};` +
+        trailingComment(expect);
+
+    op = {
+        kind: 'setProperty',
+        control: control.name,
+        prop: propName,
+        line,
+        expect,
+        text,
+        method: '',
+    };
+    return [op, reason];
+}
+
+// ===========================================================================
+// Plan the rewrite of the Position line of a control.
+function makeSetPosition(model, control, pos) {
+    let op = [];
+    let reason = '';
+
+    const fourFinite = Array.isArray(pos) && pos.length === 4 &&
+        pos.every((v) => typeof v === 'number' && Number.isFinite(v));
+    if (!fourFinite) {
+        reason = 'the position must be four finite numbers';
+        return [op, reason];
+    }
+    if (control.gridPlaced) {
+        reason = `the control ${control.name} is placed by a grid, so it has no position of its own`;
+        return [op, reason];
+    }
+
+    const props = control.props.filter((prop) => prop.name === 'Position');
+    if (props.length === 0) {
+        reason = `the control ${control.name} has no Position line`;
+        return [op, reason];
+    }
+
+    const line = Math.max(...props.map((prop) => prop.line));
+    const later = laterUnownedAssignment(model, control.name, 'Position', line);
+    if (later !== 0) {
+        reason = `a later statement (line ${later}) assigns ${control.name}.Position a value that is not a literal, so this edit could be overridden at run time`;
+        return [op, reason];
+    }
+    const expect = model.lines[line - 1];
+    const text = /^[ \t]*/.exec(expect)[0] +
+        `app.${control.name}.Position = ${positionText(pos)};` +
+        trailingComment(expect);
+
+    op = {
+        kind: 'setPosition',
+        control: control.name,
+        prop: 'Position',
+        line,
+        expect,
+        text,
+        method: '',
+    };
+    return [op, reason];
+}
+
+// ===========================================================================
+// The line of a later unowned assignment of a property.
+//
+// An unowned statement that assigns the same control and property after the line the operation
+// anchors on overrides the edit at run time: the real app writes app.UIFigure.Position = [100 100
+// 1193 962] at line 806 and centers it with a non-literal round(...) call at lines 1193-1194, so
+// an edit of line 806 would change the file and never the window. The scan looks for the
+// statement's own line - app.Name.Prop = - and not for a read such as fp =
+// app.UIFigure.Position; or a comparison.
+//
+// 0 when there is no such line (v1 answered []).
+function laterUnownedAssignment(model, controlName, propName, afterLine) {
+    if (model === null || typeof model !== 'object' || !Array.isArray(model.unowned)) return 0;
+    const pattern = new RegExp(`^[ \\t]*app\\.${escapeRegExpText(controlName)}\\.${escapeRegExpText(propName)}[ \\t]*=[^=]`);
+    for (const statement of model.unowned) {
+        if (typeof statement.text !== 'string' || typeof statement.line !== 'number') continue;
+        if (statement.line <= afterLine) continue;
+        const parts = statement.text.split('\n');
+        for (let k = 0; k < parts.length; k += 1) {
+            if (pattern.test(parts[k])) {
+                let hit = statement.line + k;
+                if (typeof statement.endLine === 'number') hit = Math.min(hit, statement.endLine);
+                return hit;
+            }
+        }
+    }
+    return 0;
+}
+
+// ===========================================================================
+// The number of the control called NAME, -1 when there is none (v1 answered []).
+function findControl(model, name) {
+    if (model === null || typeof model !== 'object' || !Array.isArray(model.controls)) return -1;
+    return model.controls.findIndex((control) => control.name === name);
+}
+
+// ===========================================================================
+// The comment at the end of LINE, with the gap before it.
+//
+// A '%' inside a quoted string is not a comment, and a quote that follows a name is a transpose
+// and not a string, so the line is scanned the way parseComponents scans it. The tail is empty
+// when the line carries no comment; when it carries one, the tail keeps the spaces between the
+// code and the '%', so a rewritten line loses nothing but the value it replaced.
+function trailingComment(line) {
+    let tail = '';
+    const n = line.length;
+    let k = 0;
+    let inString = false;
+    while (k < n) {
+        const c = line[k];
+        if (inString) {
+            if (c === "'") {
+                if (k + 1 < n && line[k + 1] === "'") {
+                    k += 2;
+                    continue;
+                }
+                inString = false;
+            }
+            k += 1;
+            continue;
+        }
+        if (c === "'") {
+            if (!isTransposeChar(lastSignificant(line.slice(0, k)))) inString = true;
+            k += 1;
+            continue;
+        }
+        if (c === '%') {
+            const gap = /[ \t]+$/.exec(line.slice(0, k));
+            tail = (gap === null ? '' : gap[0]) + line.slice(k);
+            return tail;
+        }
+        k += 1;
+    }
+    return tail;
+}
+
+// ===========================================================================
+// True when a quote after C is a transpose and not a string.
+function isTransposeChar(c) {
+    if (c === '' || c === undefined) return false;
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c === '_' || c === ')' || c === ']' ||
+        c === '}' || c === '.' || c === "'";
+}
+
+// ===========================================================================
+// The last character of TEXT that is not a space.
+function lastSignificant(text) {
+    for (let k = text.length - 1; k >= 0; k -= 1) {
+        if (text[k] !== ' ' && text[k] !== '\t') return text[k];
+    }
+    return '';
+}
+
+// ===========================================================================
+// The text of a position, in the shape the file stores it.
+//
+// A whole number is written without a point, as the app files write it, and anything else keeps
+// ten significant digits, the way MATLAB's '%.10g' writes it: 220.1 + 0.2 is 220.29999999999998 in
+// JavaScript and is written 220.3.
+function positionText(pos) {
+    const parts = [];
+    for (let k = 0; k < 4; k += 1) {
+        const v = pos[k];
+        if (Number.isInteger(v) && Math.abs(v) < 1e15) {
+            parts.push(String(Math.round(v)));
+        } else {
+            parts.push(generalText(v));
+        }
+    }
+    return `[${parts.join(' ')}]`;
+}
+
+// ===========================================================================
+// A number with ten significant digits, as '%.10g' writes it: no trailing zeros, no bare point.
+function generalText(v) {
+    const text = v.toPrecision(10);
+    const e = text.indexOf('e');
+    let mantissa = e < 0 ? text : text.slice(0, e);
+    if (mantissa.includes('.')) {
+        mantissa = mantissa.replace(/0+$/, '');
+        if (mantissa.endsWith('.')) mantissa = mantissa.slice(0, -1);
+    }
+    return e < 0 ? mantissa : mantissa + text.slice(e);
+}
+
+// ===========================================================================
+// Take a string scalar as text, empty for anything else.
+//
+// v1 turned a string scalar into a char row; a JavaScript string is already the only text there
+// is, so the work left is the refusal of everything that is not one.
+function asChar(text) {
+    if (typeof text !== 'string') return '';
+    return text;
+}
+
+// ===========================================================================
+// TEXT with every character a regular expression reads specially escaped - v1's
+// regexptranslate('escape').
+function escapeRegExpText(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

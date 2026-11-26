@@ -73,7 +73,7 @@ test, and the reason when the status is not `ported`.
 | endToEnd_test.m > testA4PropertyByHand | not ported | - | a property edit through setProperty and save writes exactly one line; needs makeOp and applyOps (Task 7) and the save (Task 9) |
 | endToEnd_test.m > testA5EmptyCallback | not ported | the IDT app, built by its own helpers, is read and gives back its bytes | the empty-callback insertion needs addCallback (Task 26) and the window; its last assertion, the unmodified copy's byte-exact round trip, is carried by the JS test on the IDT app |
 | endToEnd_test.m > testA6SafeSave | not ported | - | a save refused after an outside edit, and the backup beside the file: needs Task 9's save; no JS test |
-| endToEnd_test.m > testA7UnknownCodeSurvives | not ported | - | the eight oddly indented lines, the splash, icon and centring blocks and the three identical HorizontalAlignment lines are byte-identical after a save that inserts no line and after one that inserts five; that needs makeOp and applyOps (Task 7) and the save (Task 9), and no JS test asserts it |
+| endToEnd_test.m > testA7UnknownCodeSurvives | not ported | - | the eight oddly indented lines, the splash, icon and centring blocks and the three identical HorizontalAlignment lines are byte-identical after a save that inserts no line and after one that inserts five; that needs makeOp and applyOps (Task 7), the save (Task 9) and addCallback (Task 26), and no JS test asserts it |
 | endToEnd_test.m > testA8AgentRoundTrip | not ported | - | reload after an outside edit, win.ask and the reapply rules: needs a window; no JS test |
 | endToEnd_test.m > testA9ZeroLengthDrag | not ported | - | a drag ending where it started through win.input, and the status line: needs a window; no JS test |
 | endToEnd_test.m > testAdvNonUtf8Refused | not ported | refuses non utf8 | the copy with byte 4000 set to 0xFF is refused as not UTF-8; the JS test refuses bytes that are not UTF-8, which is the same check without MATLAB |
@@ -84,3 +84,13 @@ test, and the reason when the status is not `ported`.
 | endToEnd_test.m > testAdvQuotedCommandNeverExecuted | not ported | the literal parser never runs the text | a quoted string holding '; system(...)' is read as a plain literal and nothing runs; the file write and the marker file are MATLAB's, the JS test pins the same on a string |
 | endToEnd_test.m > testAdvMissingEndRefusedAtOpen | not ported | refuses a classdef without its end | a copy without its final classdef end is refused at open as SourceHasSyntaxError naming the line; the JS test refuses the same text through the gate |
 | endToEnd_test.m > testAdvLayoutRowNotDraggable | not ported | the grid placed control is flagged | the OTF app's ParametersPanel carries Layout.Row and the JS test pins that the reader flags grid placement; the drag refusal needs win.input and the status line |
+| applyOps_test.m > testSetPropertyRewritesExactlyOneLine | ported | set property rewrites exactly one line | |
+| applyOps_test.m > testOperationIsSkippedWhenTheTargetMoved | ported | operation is skipped when the target moved | |
+| applyOps_test.m > testTwoOperationsOnOneLineBothApply | ported | two operations on one line both apply | |
+| applyOps_test.m > testAnchorIsTheLastOfThreeIdenticalAssignments | ported | anchor is the last of three identical assignments | |
+| applyOps_test.m > testAddCallbackInsertsBindingAndMethod | deferred to task 26 | - | needs addCallback: the binding line, the empty method after the callbacks block, and the method in the model |
+| applyOps_test.m > testCallbackMethodGoesBesideTheCallbacks | deferred to task 26 | - | needs addCallback: the new method goes after the last callback method, before delete(app) |
+| applyOps_test.m > testAddCallbackFollowsTheCreationLineWhenThereAreNoProperties | deferred to task 26 | - | needs addCallback: the binding is anchored on the creation line when the control has no property lines |
+| applyOps_test.m > testLaterOperationsShiftAfterAnInsertion | deferred to task 26 | - | needs addCallback: the operations that follow an insertion take the shifted line numbers |
+| applyOps_test.m > testMakeOpRefusesUnsafeOperations | changed | make op refuses unsafe operations | its addCallback case, a callback that is already bound, needs addCallback and is left for Task 26; the test says so where the case stood |
+| applyOps_test.m > testEditIsRefusedWhenALaterStatementOverridesIt | ported | edit is refused when a later statement overrides it | |
