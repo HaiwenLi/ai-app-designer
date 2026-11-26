@@ -1,0 +1,51 @@
+// The page shell (Task 12): the chrome of the approved mock at 1600x1000, opened on a fixture,
+// with the one global window.designer. The harness drives the page in headless Edge; the server
+// runs in this process and the fixture in a temp folder.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { startTool, writeTempFile } from '../helpers/tool.mjs';
+import { launchEdge } from '../helpers/edge.mjs';
+
+test('the page loads with a file and shows the chrome of the mock', async (t) => {
+    const tool = await startTool({ fixture: 'mini_app.m' });
+    t.after(() => tool.close());
+    assert.deepEqual(await tool.page.viewport(), [1600, 1000]);
+    const state = await tool.page.evaluate('window.designer.state()');
+    assert.equal(state.name, 'mini_app.m');
+    assert.equal(state.dirty, false);
+    const size = async (selector) => tool.page.box(selector);
+    assert.equal((await size('.toolbar')).h, 38);
+    assert.equal((await size('.palette')).w, 208);
+    assert.equal((await size('.right')).w, 324);
+    assert.equal((await size('.diag')).h, 26);
+    assert.equal((await size('.status')).h, 26);
+    assert.equal(await tool.page.text('.doctab'), 'mini_app.m');
+});
+
+test('the two layer buttons are disabled, and the palette only says why', async (t) => {
+    const tool = await startTool({ fixture: 'mini_app.m' });
+    t.after(() => tool.close());
+    assert.equal(await tool.page.evaluate("document.getElementById('btnLayerUp').disabled && document.getElementById('btnLayerDown').disabled"), true);
+    assert.equal(await tool.page.evaluate("document.getElementById('btnUndo').disabled && document.getElementById('btnRedo').disabled"), true);
+    const first = await tool.page.box('.palette .pi.leaf');
+    await tool.page.click(first.x + 10, first.y + first.h / 2);
+    assert.equal(await tool.page.evaluate('window.designer.state().status'), '此版本还不能放置控件');
+});
+
+test('a file that is not an app is refused with a message that says what was looked for', async (t) => {
+    const tool = await startTool({ filePath: await writeTempFile('plain.m', 'x = 1;\n') });
+    t.after(() => tool.close());
+    const state = await tool.page.evaluate('window.designer.state()');
+    assert.equal(state.name, 'plain.m');
+    assert.ok(state.diagnostics.some((d) => d.includes('uifigure')), state.diagnostics.join(' / '));
+    assert.equal(await tool.page.evaluate("document.querySelector('#tree').children.length"), 0);
+});
+
+test('a launch that cannot find Edge leaves no folder behind', async () => {
+    const own = (names) => names.filter((name) => name.startsWith('ai-app-designer-edge-'));   // the harness's folders only: another process may write in temp
+    const before = own(await readdir(tmpdir()));
+    await assert.rejects(launchEdge({ env: { ...process.env, EDGE_PATH: 'no-such-folder-of-Edge' } }), /Edge was not found/);
+    assert.deepEqual(own(await readdir(tmpdir())).filter((name) => !before.includes(name)), []);
+});

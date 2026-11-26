@@ -254,6 +254,10 @@ test('save with a hash the server did not hand out is refused, and writes nothin
 test('serves the page and the core modules, and nothing else', async (t) => {
     const server = await serverOn(t);
 
+    const page = await fetch(`${server.origin}/`);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('content-type'), 'text/html');
+
     const response = await fetch(`${server.origin}/core/readAppSource.mjs`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'text/javascript');
