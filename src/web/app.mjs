@@ -19,7 +19,12 @@
  * 'designer-status' event on the canvas, the palette sets its own, and a change of the session
  * keeps the last message.
  *
- * Nothing is written anywhere; the file is only read.
+ * 保存 (#btnSave, and Ctrl+S) is the page's only way to write the owner's file: the disk's hash,
+ * then the session's plan, then the dialog of the changed lines, then the server's save. A save
+ * that cannot go ahead says why on the diagnostics line and the status line and opens no dialog;
+ * one that is confirmed but refused leaves the page's edits as they are.
+ *
+ * Nothing else is written anywhere; an open only reads the file.
  */
 import { createClient } from './client.mjs';
 import { createSession } from './session.mjs';
@@ -27,6 +32,7 @@ import { createStatusBar } from './statusbar.mjs';
 import { renderCanvas } from './canvas.mjs';
 import { renderTree } from './tree.mjs';
 import { bindGestures } from './gestures.mjs';
+import { confirmSave } from './dialogs.mjs';
 import { positionOf } from '../core/rectsOf.mjs';
 
 const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App Designer 导出风格的 app';
@@ -48,6 +54,7 @@ const docDot = document.querySelector('.doctab .dot');
 const paletteCount = document.getElementById('palCount');
 
 let fileDiagnostics = [];
+let saveDiagnostics = [];
 let status = '';
 
 // ===========================================================================
@@ -61,7 +68,7 @@ function state() {
         zoom: view.zoom,
         saveTime: view.saveTime,
         status,
-        diagnostics: view.diagnostics.concat(fileDiagnostics),
+        diagnostics: view.diagnostics.concat(fileDiagnostics, saveDiagnostics),
         root: view.root,
         controls: view.controls,
     };
@@ -86,7 +93,7 @@ function render() {
         h: fields === null ? null : fields[3],
         status,
     });
-    renderDiagnostics(view.diagnostics.concat(fileDiagnostics));
+    renderDiagnostics(view.diagnostics.concat(fileDiagnostics, saveDiagnostics));
 }
 
 // ===========================================================================
@@ -128,6 +135,12 @@ function describe(err) {
         }
         if (err.code === 'NotUtf8') return '文件不是 UTF-8 编码';
         if (err.code === 'NotFound') return '服务器上已经没有这个文件';
+        if (err.code === 'FileChanged') return '文件在磁盘上已更改，请先重新加载';
+        if (err.code === 'SaveFailed') {
+            return typeof err.message === 'string' && err.message !== ''
+                ? `保存失败：${err.message}`
+                : '保存失败';
+        }
         if (typeof err.message === 'string' && err.message !== '') return err.message;
     }
     return String(err);
@@ -153,6 +166,74 @@ async function boot() {
 }
 
 // ===========================================================================
+// Saving: the hash on disk, the session's plan, the changed lines, then the server's write. Only
+// a plan with no problem and at least one change reaches the dialog; only 确定 reaches the server.
+let saving = false;
+
+async function saveFile() {
+    if (saving) return;
+    saving = true;
+    try {
+        if (session.opened === null) {
+            saveDiagnostics = [];
+            status = '没有打开的文件';
+            render();
+            return;
+        }
+
+        let stat;
+        try {
+            stat = await client.stat(session.opened.id);
+        } catch (err) {
+            saveDiagnostics = [describe(err)];
+            status = saveDiagnostics[0];
+            render();
+            return;
+        }
+
+        const plan = await session.planSave(stat.sha256);
+        if (!plan.ok) {
+            saveDiagnostics = plan.problems.slice();
+            status = saveDiagnostics[0] ?? '不能保存';
+            render();
+            return;
+        }
+        saveDiagnostics = [];
+
+        if (plan.changes.length === 0) {
+            status = '没有要保存的修改';
+            render();
+            return;
+        }
+
+        if (!await confirmSave(document.body, plan)) {
+            status = '已取消保存';
+            render();
+            return;
+        }
+
+        const id = session.opened.id;
+        const expected = session.opened.sha256;
+        let answer;
+        try {
+            answer = await client.save(id, plan.bytes, expected);
+        } catch (err) {
+            saveDiagnostics = [describe(err)];
+            status = saveDiagnostics[0];
+            render();
+            return;
+        }
+
+        session.markSaved(plan.bytes, answer.sha256,
+            new Date(typeof answer.savedAt === 'string' ? answer.savedAt : Date.now()));
+        status = `已保存 ${session.state().saveTime ?? ''}`.trimEnd();
+        render();
+    } finally {
+        saving = false;
+    }
+}
+
+// ===========================================================================
 // The palette of this version: it says why it does nothing.
 document.getElementById('palette').addEventListener('click', (event) => {
     const leaf = event.target.closest('.pi.leaf');
@@ -165,6 +246,17 @@ document.getElementById('palette').addEventListener('click', (event) => {
 document.addEventListener('designer-status', (event) => {
     status = String(event.detail ?? '');
     render();
+});
+
+// 保存, and Ctrl+S as the same command.
+document.getElementById('btnSave').addEventListener('click', () => {
+    void saveFile();
+});
+document.addEventListener('keydown', (event) => {
+    const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
+    if (key !== 's' || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    event.preventDefault();
+    void saveFile();
 });
 
 // The shell is written from the session after every change: an open, an edit, a selection.

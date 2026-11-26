@@ -1,0 +1,194 @@
+// The page's save dialog (Task 15): the lines a save would change, shown before anything is
+// written. It only builds DOM and answers a boolean; nothing here reads a file or calls a server.
+// The text of the file's lines is set through textContent, never as HTML.
+
+/**
+ * SAVED = await confirmSave(ROOT, PLAN) shows the confirmation of a save and answers whether the
+ * owner confirmed it.
+ *
+ * PLAN is the Plan of Session.planSave: { ok, problems, changes, bytes }. Only the changes are
+ * shown; a save reaches this dialog only when there is no problem.
+ *
+ * The dialog is one element, `#dlgSave`, appended to ROOT: a title, a sentence that counts the
+ * changes, and one block per change:
+ *
+ *   `行 <line>`     the 1-based number of the line in the new file
+ *   `.dlg-old`      the line as it is on disk now, prefixed with '-'; hidden for an added line
+ *   `.dlg-new`      the line the file would get, prefixed with '+'
+ *   `新增`          a badge on a change whose kind is 'added'
+ *
+ * 确定 is `#dlgSaveOk` and answers true; 取消 is `#dlgSaveCancel` and answers false; Esc is 取消.
+ * Every way out removes the element and its listeners, so a later save opens a new one. The dialog
+ * covers the window with a backdrop, so a click on the toolbar behind it reaches nothing.
+ *
+ * Each line's text is the line itself: textContent of `.dlg-old` and `.dlg-new` is exactly `old`
+ * and `new`, and the '-' and '+' marks stand in elements of their own.
+ *
+ * The styles are the page's own and are added once, under the root's document, in `#dlgSaveStyle`.
+ */
+export function confirmSave(root, plan) {
+    const doc = root.ownerDocument ?? document;
+    installStyles(doc);
+
+    const changes = Array.isArray(plan.changes) ? plan.changes : [];
+
+    const layer = doc.createElement('div');
+    layer.id = 'dlgSave';
+    layer.className = 'dlg-layer';
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+    layer.setAttribute('aria-label', '保存更改');
+
+    const box = doc.createElement('div');
+    box.className = 'dlg-box';
+
+    const head = doc.createElement('div');
+    head.className = 'dlg-head';
+    const title = doc.createElement('span');
+    title.className = 'dlg-title';
+    title.textContent = '保存更改';
+    const count = doc.createElement('span');
+    count.className = 'dlg-count';
+    count.textContent = `${changes.length} 行将写入文件`;
+    head.append(title, count);
+
+    const list = doc.createElement('div');
+    list.className = 'dlg-list';
+    for (const change of changes) {
+        list.append(changeBlock(doc, change));
+    }
+
+    const actions = doc.createElement('div');
+    actions.className = 'dlg-actions';
+    const cancel = doc.createElement('button');
+    cancel.type = 'button';
+    cancel.id = 'dlgSaveCancel';
+    cancel.className = 'dlg-btn';
+    cancel.textContent = '取消';
+    const ok = doc.createElement('button');
+    ok.type = 'button';
+    ok.id = 'dlgSaveOk';
+    ok.className = 'dlg-btn dlg-primary';
+    ok.textContent = '确定';
+    actions.append(cancel, ok);
+
+    box.append(head, list, actions);
+    layer.append(box);
+    root.append(layer);
+
+    return new Promise((resolve) => {
+        let done = false;
+
+        function finish(answer) {
+            if (done) return;
+            done = true;
+            doc.removeEventListener('keydown', onKeyDown, true);
+            cancel.removeEventListener('click', onCancel);
+            ok.removeEventListener('click', onOk);
+            layer.remove();
+            resolve(answer);
+        }
+
+        function onCancel() {
+            finish(false);
+        }
+
+        function onOk() {
+            finish(true);
+        }
+
+        // Esc is 取消, wherever the focus is while the dialog is up.
+        function onKeyDown(event) {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            finish(false);
+        }
+
+        cancel.addEventListener('click', onCancel);
+        ok.addEventListener('click', onOk);
+        doc.addEventListener('keydown', onKeyDown, true);
+        cancel.focus();
+    });
+}
+
+// ===========================================================================
+// One change of the dialog: its line number, the old line and the new line.
+function changeBlock(doc, change) {
+    const row = doc.createElement('div');
+    row.className = 'dlg-change';
+    row.dataset.line = String(change.line);
+    row.dataset.kind = String(change.kind);
+
+    const label = doc.createElement('div');
+    label.className = 'dlg-line';
+    label.textContent = `行 ${change.line}`;
+    if (change.kind === 'added') {
+        const badge = doc.createElement('span');
+        badge.className = 'dlg-badge';
+        badge.textContent = '新增';
+        label.append(badge);
+    }
+    row.append(label);
+
+    const old = doc.createElement('div');
+    old.className = 'dlg-row dlg-minus';
+    const oldMark = doc.createElement('span');
+    oldMark.className = 'dlg-mark';
+    oldMark.textContent = '-';
+    const oldText = doc.createElement('code');
+    oldText.className = 'dlg-old';
+    oldText.textContent = change.old;
+    old.append(oldMark, oldText);
+    if (change.kind === 'added') old.hidden = true;      // an added line has no old text
+    row.append(old);
+
+    const now = doc.createElement('div');
+    now.className = 'dlg-row dlg-plus';
+    const newMark = doc.createElement('span');
+    newMark.className = 'dlg-mark';
+    newMark.textContent = '+';
+    const newText = doc.createElement('code');
+    newText.className = 'dlg-new';
+    newText.textContent = change.new;
+    now.append(newMark, newText);
+    row.append(now);
+
+    return row;
+}
+
+// ===========================================================================
+// The dialog's styles, added to the page once: the mock's ink, lines and button look, a box in
+// the middle of the window and a backdrop over the rest of it.
+function installStyles(doc) {
+    if (doc.getElementById('dlgSaveStyle') !== null) return;
+    const style = doc.createElement('style');
+    style.id = 'dlgSaveStyle';
+    style.textContent = `
+.dlg-layer{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.28)}
+.dlg-box{width:640px;max-width:calc(100vw - 80px);max-height:calc(100vh - 120px);display:flex;flex-direction:column;
+  background:#fff;border:1px solid #999;color:#262626;font-family:"Segoe UI","Microsoft YaHei",sans-serif;font-size:13.333px}
+.dlg-head{height:32px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;background:#f0f0f0;border-bottom:1px solid #d9d9d9}
+.dlg-title{font-weight:700}
+.dlg-count{margin-left:auto;color:#666}
+.dlg-list{flex:1;min-height:0;overflow:auto;padding:8px 12px}
+.dlg-change{padding:6px 0;border-bottom:1px solid #e5e5e5}
+.dlg-change:last-child{border-bottom:none}
+.dlg-line{color:#595959;font-size:12px;margin-bottom:3px}
+.dlg-badge{display:inline-block;margin-left:6px;padding:0 5px;border:1px solid #c77c02;color:#c77c02;font-size:11px}
+.dlg-row{display:flex;gap:8px;align-items:baseline;white-space:pre;font-family:Consolas,"Courier New",monospace;font-size:12.5px;line-height:18px}
+.dlg-mark{flex:none;width:10px;text-align:right;color:#999}
+.dlg-row[hidden]{display:none}
+.dlg-old{color:#8a1f11;background:#fbe9e7}
+.dlg-new{color:#0b6b2f;background:#e8f5e9}
+.dlg-minus .dlg-mark{color:#8a1f11}
+.dlg-plus .dlg-mark{color:#0b6b2f}
+.dlg-actions{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:8px 12px;border-top:1px solid #d9d9d9;background:#f0f0f0}
+.dlg-btn{height:22px;min-width:64px;padding:0 12px;border:1px solid #999;border-radius:3px;background:#f5f5f5;color:#262626;
+  font:inherit;cursor:default}
+.dlg-btn:hover{background:#e6e6e6}
+.dlg-primary{border-color:#0072bd;background:#0072bd;color:#fff}
+.dlg-primary:hover{background:#0063a4}
+`;
+    doc.head.append(style);
+}

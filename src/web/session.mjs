@@ -7,6 +7,10 @@ import { rectsOf, positionOf } from '../core/rectsOf.mjs';
 import { controlRects } from '../core/controlRects.mjs';
 import { makeOp } from '../core/makeOp.mjs';
 import { applyOps } from '../core/applyOps.mjs';
+import { validateSave } from '../core/validateSave.mjs';
+import { serializeModel } from '../core/serializeModel.mjs';
+import { sourceBytes } from '../core/readAppSource.mjs';
+import { diffLines } from '../core/diffLines.mjs';
 
 /**
  * SESSION = createSession() answers the page's session:
@@ -15,7 +19,8 @@ import { applyOps } from '../core/applyOps.mjs';
  *                   bytes is the Uint8Array the reader decoded; source is readAppSource's
  *                   Source; model is parseComponents' Model. The model is never changed: every
  *                   edit is replayed on it, and opened.model is what an operation is anchored on.
- *   version         a number that grows by one each time the MODEL changes (an open, an edit)
+ *   version         a number that grows by one each time the MODEL changes (an open, an edit, a
+ *                   save)
  *   pending         Map<string, Op>, one record per `${control}:${prop}`: the edits made since the
  *                   file was opened, the latest value of each property only. dirty is pending
  *                   being non-empty.
@@ -47,11 +52,37 @@ import { applyOps } from '../core/applyOps.mjs';
  *                   storing one. A replay that skips the operation is answered { ok: false, why }
  *                   and changes nothing.
  *                   A position's value is [x y w h] in the parent's frame, as the file has it.
+ *   async planSave(diskSha256)
+ *                   the save as it would be, computed without writing anything: a Plan, plain
+ *                   object with ok, problems, changes and bytes.
+ *                     problems  string[], everything wrong with the save, in the order of the
+ *                               checks. The first is the disk: when DISKSHA256 - the hash stat
+ *                               answered - is not the hash of the file as opened (or as last
+ *                               saved), 「文件在磁盘上已更改，请先重新加载」, before the five
+ *                               checks of validateSave over opened.model, the pending operations
+ *                               and opened.bytes (which the disk was just proven to equal). A
+ *                               validateSave problem reads '第 <line> 行：<message>' when it has a
+ *                               line.
+ *                     changes   Change[], the differing lines from the text as opened to the text
+ *                               as edited, found with diffLines: { line, kind, old, new }, kind
+ *                               'changed' or 'added' (a line past the opened text), old and new
+ *                               the exact line texts.
+ *                     ok        true when problems is empty.
+ *                     bytes     the bytes of the new file (sourceBytes of the current model's
+ *                               source), or null when there is a problem.
+ *   markSaved(bytes, sha256, time)
+ *                   the file was saved: BYTES is read again as the opened file, through
+ *                   readAppSource and parseComponents, and becomes opened (with sha256), so what
+ *                   the page holds as opened is what is on disk now. The pending records are
+ *                   forgotten, the selection is kept, the saveTime is TIME's clock, and the
+ *                   version grows by one. A reader or parser error is thrown unchanged, and
+ *                   nothing changes.
  *   select(names)   replaces the selection with NAMES (string[]) and announces it; a selection
  *                   that is already exactly NAMES is left alone.
  *   state()         { id, name, version, dirty, selection, zoom, saveTime, root, controls,
  *                   diagnostics } - the part of the page's state the session alone knows. dirty is
- *                   pending being non-empty, selection a copy of selection, zoom 1 until Task 19.
+ *                   pending being non-empty, selection a copy of selection, zoom 1 until Task 19,
+ *                   saveTime the clock of the last save as 'HH:MM:SS' or null.
  *                   root, controls and diagnostics are the placement of current(), computed once
  *                   per version, so an edit's new positions are in them.
  *                   root is the app root as [w, h], [] when the file has no uifigure.
@@ -81,6 +112,7 @@ export function createSession() {
     const listeners = new Set();
     const pending = new Map();
     let selection = [];
+    let saveTime = null;
     let currentModel = null;
     let currentVersion = -1;
     let layoutVersion = -1;
@@ -201,6 +233,65 @@ export function createSession() {
             return { ok: true };
         },
 
+        async planSave(diskSha256) {
+            if (opened === null) {
+                return { ok: false, problems: ['没有打开的文件'], changes: [], bytes: null };
+            }
+
+            const problems = [];
+            if (typeof diskSha256 !== 'string' || diskSha256.toLowerCase() !== opened.sha256) {
+                problems.push('文件在磁盘上已更改，请先重新加载');
+            }
+
+            const model = current();
+            const newText = serializeModel(model);
+            const report = validateSave(opened.model, [...pending.values()], opened.bytes);
+            for (const problem of report.problems) {
+                problems.push(problem.line > 0
+                    ? `第 ${problem.line} 行：${problem.message}`
+                    : problem.message);
+            }
+
+            const oldLines = opened.model.lines;
+            const newLines = model.lines;
+            const changes = diffLines(opened.source.text, newText).map((line) => ({
+                line,
+                kind: line > oldLines.length ? 'added' : 'changed',
+                old: line <= oldLines.length ? oldLines[line - 1] : '',
+                new: line <= newLines.length ? newLines[line - 1] : '',
+            }));
+
+            return {
+                ok: problems.length === 0,
+                problems,
+                changes,
+                bytes: problems.length === 0 ? sourceBytes(model.src) : null,
+            };
+        },
+
+        markSaved(bytes, sha256, time) {
+            if (opened === null) return;
+            const raw = bytesOf(bytes);
+            const source = readAppSource(raw, opened.name);
+            const model = parseComponents(source);
+            opened = {
+                id: opened.id,
+                name: opened.name,
+                sha256: String(sha256),
+                bytes: raw,
+                source,
+                model,
+            };
+            pending.clear();
+            saveTime = clockOf(time);
+            version += 1;
+            currentModel = model;
+            currentVersion = version;
+            layout = layoutOf(model);
+            layoutVersion = version;
+            notify();
+        },
+
         select(names) {
             const next = Array.isArray(names)
                 ? names.filter((name) => typeof name === 'string')
@@ -222,7 +313,7 @@ export function createSession() {
                 dirty: pending.size > 0,
                 selection: selection.slice(),
                 zoom: 1,
-                saveTime: null,
+                saveTime,
                 root: placed.root.slice(),
                 controls: placed.controls.map((control) => ({
                     ...control,
@@ -362,6 +453,15 @@ function literalOf(control, name) {
     return value;
 }
 
+// ===========================================================================
+// The hour, minute and second of TIME as 'HH:MM:SS' - the clock the status line shows for a save.
+function clockOf(time) {
+    const date = time instanceof Date && !Number.isNaN(time.getTime()) ? time : new Date();
+    const pad = (value) => String(value).padStart(2, '0');
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+// ===========================================================================
 // The bytes of the file the server answered: the Uint8Array itself, or its base64 text decoded.
 function bytesOf(bytes) {
     if (bytes instanceof Uint8Array) return bytes;
