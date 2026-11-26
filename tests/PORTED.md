@@ -94,3 +94,18 @@ test, and the reason when the status is not `ported`.
 | applyOps_test.m > testLaterOperationsShiftAfterAnInsertion | deferred to task 26 | - | needs addCallback: the operations that follow an insertion take the shifted line numbers |
 | applyOps_test.m > testMakeOpRefusesUnsafeOperations | changed | make op refuses unsafe operations | its addCallback case, a callback that is already bound, needs addCallback and is left for Task 26; the test says so where the case stood |
 | applyOps_test.m > testEditIsRefusedWhenALaterStatementOverridesIt | ported | edit is refused when a later statement overrides it | |
+| validateSave_test.m > testAcceptsAnUnchangedFile | ported | accepts an unchanged file | |
+| validateSave_test.m > testEmptyPendingListIsOk | ported | empty pending list is ok | |
+| validateSave_test.m > testRefusesWhenTheFileChangedOnDisk | ported | refuses when the file changed on disk | |
+| validateSave_test.m > testReportsUnownedLinesThatAnOperationWouldRewrite | ported | reports unowned lines that an operation would rewrite | |
+| validateSave_test.m > testRejectsSyntacticallyBrokenNewText | changed | rejects syntactically broken new text | v1 refused the unclosed bracket on checkcode's SYNER; the gate's own bracket balance refuses it now, and the test's assertions are v1's |
+| validateSave_test.m > testReportsTheReparseMismatchOnADeliberatelyCorruptedOperation | ported | reports the reparse mismatch on a deliberately corrupted operation | |
+| validateSave_test.m > testADeletedAssignmentPointsAtTheControl | ported | a deleted assignment points at the control | |
+| validateSave_test.m > testReportsALineEndingOrBomTheFileDoesNotUse | ported | reports a line ending or bom the file does not use | |
+| validateSave_test.m > testAnInsertedCallbackDoesNotDisturbTheUnownedLines | deferred to task 26 | - | needs addCallback (makeOp and applyOps): the binding and the method inserted above the unowned lines |
+| validateSave_test.m > testAnUnownedStatementInsideAnUnownedBlockIsFound | ported | an unowned statement inside an unowned block is found | |
+| diffLines_test.m > testThreeDifferingLinesAreReturned | ported | three differing lines are returned | |
+| diffLines_test.m > testIdenticalTextsReturnEmpty | ported | identical texts return empty | |
+| diffLines_test.m > testALineAddedAtTheEndIsReturned | ported | a line added at the end is returned | |
+| diffLines_test.m > testALineRemovedAtTheEndIsReturned | ported | a line removed at the end is returned | |
+| diffLines_test.m > testATerminatorOnlyChangeIsNotADifferingLine | ported | a terminator only change is not a differing line | |
