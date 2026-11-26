@@ -109,3 +109,11 @@ test, and the reason when the status is not `ported`.
 | diffLines_test.m > testALineAddedAtTheEndIsReturned | ported | a line added at the end is returned | |
 | diffLines_test.m > testALineRemovedAtTheEndIsReturned | ported | a line removed at the end is returned | |
 | diffLines_test.m > testATerminatorOnlyChangeIsNotADifferingLine | ported | a terminator only change is not a differing line | |
+| saveAppFile_test.m > testBackupIsWrittenAndNewBytesAreIdentical | ported | backup is written and new bytes are identical | |
+| saveAppFile_test.m > testRefusesWhenTheFileChangedBetweenValidateAndSave | ported | refuses when the file changed between validate and save | |
+| saveAppFile_test.m > testKeepsTheOriginalWhenTheReplaceFails | changed | keeps the original when the replace fails | v1 kept the backup beside the original after a failed replace and asserted two files; the plan removes the backup with the temporary file, so the folder ends as it began, and the result names `step: 'replace'` |
+| saveAppFile_test.m > testKeepsBomAndCrlfOnSave | ported | keeps bom and crlf on save | |
+| saveAppFile_test.m > testBackupNameMatchesThePattern | changed | backup name matches the pattern | v1's pattern ended in `.uidesigner.bak`; the spec names the backup `<name>.<yyyymmdd-HHMMSS>.ai-app-designer.bak`, with `<name>` the file's stem |
+| saveAppFile_test.m > testTemporaryFileIsGoneOnSuccessAndOnFailure | ported | temporary file is gone on success and on failure | |
+| saveAppFile_test.m > testRefusesWhenTheFileOnDiskIsNotUtf8 | ported | refuses when the file on disk is not utf8 | |
+| saveAppFile_test.m > testAnExistingBackupNameIsNotOverwritten | ported | an existing backup name is not overwritten | |
