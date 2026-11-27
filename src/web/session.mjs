@@ -131,8 +131,8 @@ import { fittingStep } from './zoom.mjs';
  *                               line.
  *                     changes   Change[], the differing lines from the text as opened to the text
  *                               as edited, found with diffLines: { line, kind, old, new }, kind
- *                               'changed' or 'added' (a line past the opened text), old and new
- *                               the exact line texts.
+ *                               'changed' or 'added' (an inserted line), old and new the exact
+ *                               line texts.
  *                     ok        true when problems is empty.
  *                     bytes     the bytes of the new file (sourceBytes of the current model's
  *                               source), or null when there is a problem.
@@ -603,14 +603,7 @@ function valueBefore(key, edit, prop) {
                     : problem.message);
             }
 
-            const oldLines = opened.model.lines;
-            const newLines = model.lines;
-            const changes = diffLines(opened.source.text, newText).map((line) => ({
-                line,
-                kind: line > oldLines.length ? 'added' : 'changed',
-                old: line <= oldLines.length ? oldLines[line - 1] : '',
-                new: line <= newLines.length ? newLines[line - 1] : '',
-            }));
+            const changes = diffLines(opened.source.text, newText);
 
             return {
                 ok: problems.length === 0,

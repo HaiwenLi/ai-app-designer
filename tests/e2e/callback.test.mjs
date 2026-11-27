@@ -36,6 +36,47 @@ test('添加回调 writes the binding and the empty method', async (t) => {
         'the save lists the empty method');
     assert.ok(changes.some((entry) => String(entry.new).trim() === ''),
         'the method body line is empty');
+    assert.ok(changes.every((entry) => entry.kind === 'added' && entry.old === ''),
+        `every addCallback line is an added row with no old text: ${JSON.stringify(changes)}`);
+});
+
+test('a second 添加回调 lands after the first, both marked added', async (t) => {
+    const tool = await startTool({ fixture: 'mini_app.m' });
+    t.after(() => tool.close());
+    await tool.page.evaluate(`(() => {
+        document.querySelector('[data-tree="NotesArea"]')
+            ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    })()`);
+    // the first callback: ValueChangedFcn
+    await tool.page.evaluate(`(() => {
+        [...document.querySelectorAll('#inspector button')]
+            .find((el) => el.title === 'NotesAreaValueChanged').click();
+    })()`);
+    assert.equal((await stateOf(tool)).dirty, true);
+    // the second callback: ValueChangingFcn, the same control's other unbound callback
+    await tool.page.waitFor(`[...document.querySelectorAll('#inspector button')]
+        .some((el) => el.title === 'NotesAreaValueChanging')`);
+    await tool.page.evaluate(`(() => {
+        [...document.querySelectorAll('#inspector button')]
+            .find((el) => el.title === 'NotesAreaValueChanging').click();
+    })()`);
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    const changes = await saveDialogChanges(tool);
+    assert.ok(changes.every((entry) => entry.kind === 'added' && entry.old === ''),
+        `every line is an added row with no old text: ${JSON.stringify(changes)}`);
+    const news = changes.map((entry) => entry.new);
+    const first = news.indexOf('        function NotesAreaValueChanged(app, event)');
+    const second = news.indexOf('        function NotesAreaValueChanging(app, event)');
+    assert.notEqual(first, -1, 'the save lists the first empty method');
+    assert.notEqual(second, -1, 'the save lists the second empty method');
+    assert.ok(first < second, `the first method stands above the second: ${news.join(' | ')}`);
+    const b1 = news.findIndex((line) => line.includes('NotesArea.ValueChangedFcn = createCallbackFcn'));
+    const b2 = news.findIndex((line) => line.includes('NotesArea.ValueChangingFcn = createCallbackFcn'));
+    assert.ok(b1 !== -1, 'the save lists the first binding line');
+    assert.ok(b2 !== -1, 'the save lists the second binding line');
+    assert.ok(b1 < b2, 'the bindings stand in the order of the clicks');
 });
 
 test('a name that exists is refused', async (t) => {

@@ -335,6 +335,107 @@ test('on the OTF app an edit of UIFigure.Icon is refused, because an unowned blo
     assert.match(why, /no line that assigns/);     // v1's testAdvVariableValue: no line the reader owns assigns Icon
 });
 
+test('two add callbacks land in the order they replay', () => {
+    // Two pending addCallback records - the state a second 添加回调 click leaves - replay on the
+    // file as opened. The anchor of the empty method must be the callbacks block as the replay
+    // has left it, so the second method lands after the first, never above it.
+    const text = [
+        'classdef TwoCallbacksApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.T = uitextarea(app.UIFigure);',
+        "            app.T.Value = {'a'};",
+        '            app.T.ValueChangedFcn = createCallbackFcn(app, @TValueChanged, true);',
+        "            app.B = uibutton(app.UIFigure, 'Text', 'x');",
+        '            app.B.Position = [10 10 100 22];',
+        '            app.L = uiaxes(app.UIFigure);',
+        '            app.L.Position = [10 10 200 100];',
+        '        end',
+        '    end',
+        '    methods (Access = private)',
+        '        function TValueChanged(app, event)',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+    const m = parseComponents(sourceOf(text));
+
+    const [op1, reason1] = makeOp(m, 'addCallback', 'L', 'ButtonDownFcn', '');
+    const [op2, reason2] = makeOp(m, 'addCallback', 'B', 'ButtonPushedFcn', '');
+    assert.equal(reason1, '');
+    assert.equal(reason2, '');
+
+    const [m2, report] = applyOps(m, [op1, op2]);
+    assert.deepEqual(report.applied, [true, true], JSON.stringify(report.skipped));
+
+    // each binding line sits after the last property line of its own control, as before
+    const lPos = m2.lines.indexOf('            app.L.Position = [10 10 200 100];');
+    const bPos = m2.lines.indexOf('            app.B.Position = [10 10 100 22];');
+    assert.equal(m2.lines.indexOf(op1.text), lPos + 1,
+        'the binding of L follows the last property line of L');
+    assert.equal(m2.lines.indexOf(op2.text), bPos + 1,
+        'the binding of B follows the last property line of B');
+
+    // the two empty methods stand in the order of the operations, after the last real callback
+    const lastReal = m.methods[m.methods.length - 1];
+    const c1 = m2.lines.indexOf('        % Button down function: L');
+    const c2 = m2.lines.indexOf('        % Button pushed function: B');
+    assert.notEqual(c1, -1, 'the comment of the first new method is there');
+    assert.notEqual(c2, -1, 'the comment of the second new method is there');
+    assert.ok(c1 > lastReal.endLine - 1, 'the first new method stands after the last real callback');
+    assert.ok(c1 < c2, 'the first operation method stands above the second');
+    assert.equal(m2.lines[c1 + 1], '        function LButtonDown(app, event)');
+    assert.equal(m2.lines[c1 + 3], '        end');
+    assert.equal(m2.lines[c2 + 1], '        function BButtonPushed(app, event)');
+    assert.equal(m2.lines[c2 + 3], '        end');
+});
+
+test('two add callbacks of one control keep both binding lines in order', () => {
+    // Both operations anchor on the same last property line; the second binding belongs after the
+    // first, and the second method after the first method.
+    const text = [
+        'classdef TwoPropsApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.N = uitextarea(app.UIFigure);',
+        "            app.N.Value = {'a'};",
+        '            app.N.FontSize = 12;',
+        '            app.Old = uilistbox(app.UIFigure);',
+        '            app.Old.ValueChangedFcn = createCallbackFcn(app, @OldValueChanged, true);',
+        '        end',
+        '    end',
+        '    methods (Access = private)',
+        '        function OldValueChanged(app, event)',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+    const m = parseComponents(sourceOf(text));
+
+    const [op1] = makeOp(m, 'addCallback', 'N', 'ValueChangedFcn', '');
+    const [op2] = makeOp(m, 'addCallback', 'N', 'ValueChangingFcn', '');
+    assert.equal(op1.line, op2.line, 'both bindings anchor on the same last property line');
+
+    const [m2, report] = applyOps(m, [op1, op2]);
+    assert.deepEqual(report.applied, [true, true], JSON.stringify(report.skipped));
+
+    const lastProp = Math.max(...m.controls.find((control) => control.name === 'N')
+        .props.map((prop) => prop.line));
+    assert.equal(m2.lines.indexOf(op1.text), lastProp,
+        'the first binding follows the last property line');
+    assert.equal(m2.lines.indexOf(op2.text), lastProp + 1,
+        'the second binding follows the first');
+    const c1 = m2.lines.indexOf('        % Value changed function: N');
+    const c2 = m2.lines.indexOf('        % Value changing function: N');
+    assert.notEqual(c1, -1, 'the comment of the first new method is there');
+    assert.notEqual(c2, -1, 'the comment of the second new method is there');
+    assert.ok(c1 < c2, 'the methods stand in the order of the operations');
+});
+
 // v1's readFixtureModel: the model of the fixture app. The bytes come from the committed fixture;
 // a run that reads them is asynchronous.
 async function readFixtureModel() {

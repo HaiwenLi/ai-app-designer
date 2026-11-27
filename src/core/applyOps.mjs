@@ -12,7 +12,9 @@
  *
  * Every operation is anchored by LINE NUMBER, never by content. An operation of kind
  * 'addCallback' inserts the binding line after the line its LINE names, and inserts the empty
- * method at the end of the callbacks block.
+ * method at the end of the callbacks block as the replay has left it: a method an earlier
+ * 'addCallback' of the same replay inserted is the last callback method then, so two pending
+ * operations land their methods in the order they stand in, after the last real callback.
  *
  * MODEL2 is a new model, and the model given is never changed.
  *
@@ -36,7 +38,10 @@ export function applyOps(model, ops) {
     }
 
     const raw = Array.isArray(ops) ? ops : [ops];
-    const live = raw.map((op) => ({ ...op }));
+    // base: the line the operation was recorded at, before an earlier operation of this replay
+    // moved line. The expect check of an insert falls back to it, because the insert goes after
+    // the recorded line, which stays where it was.
+    const live = raw.map((op) => ({ ...op, base: op.line }));
     const lines = model.lines.slice();
     const terminators = model.src.terminators.slice();
     const originalLines = model.lines.slice();
@@ -46,6 +51,7 @@ export function applyOps(model, ops) {
     }));
     const applied = new Array(live.length).fill(false);
     const skipped = [];
+    const insertedNames = [];
     const fallbackEol = model.src.dominantEol ?? '\r\n';
 
     for (let i = 0; i < live.length; i += 1) {
@@ -84,7 +90,7 @@ export function applyOps(model, ops) {
                         'the file has no methods block to add the callback method to');
                     continue;
                 }
-                if (lines[op.line - 1] !== op.expect && originalLines[op.line - 1] !== op.expect) {
+                if (lines[op.line - 1] !== op.expect && originalLines[op.base - 1] !== op.expect) {
                     noteSkip(skipped, applied, i + 1,
                         `the line on disk no longer matches what the operation expects at line ${op.line}`);
                     continue;
@@ -94,11 +100,17 @@ export function applyOps(model, ops) {
 
                 insertAfter(lines, terminators, anchor, [op.text], fallbackEol);
                 for (let j = i + 1; j < live.length; j += 1) {
-                    if (live[j].line > anchor) live[j].line += 1;
+                    // a later insert that anchors on the same line belongs after this one
+                    if (live[j].line > anchor
+                            || (live[j].line === anchor && live[j].kind === 'addCallback')) {
+                        live[j].line += 1;
+                    }
                 }
                 methods = shiftMethods(methods, anchor, 1);
 
-                const callbackNames = callbackMethodNames(model);
+                // the last callback method as the replay has left it: the methods the earlier
+                // addCallback operations of this replay inserted are callback methods too
+                const callbackNames = callbackMethodNames(model).concat(insertedNames);
                 let lastEnd = -1;
                 for (const method of methods) {
                     if (callbackNames.includes(method.name)) {
@@ -129,6 +141,7 @@ export function applyOps(model, ops) {
                     endLine: lastEnd + block.length,
                     body: [block[2]],
                 });
+                insertedNames.push(op.method);
                 applied[i] = true;
                 break;
             }
