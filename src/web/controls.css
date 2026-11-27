@@ -8,10 +8,14 @@
    ========================================================================== */
 
 /* The app root sits where the rulers begin (9.4): .rx and .ry draw their tick patterns at 34 px
-   and 132 px inside their 18 px bands, and #appRoot is 18 px inside .cvwrap (the .canvas), so
-   the same 34/132 margin puts its top-left corner on the tick origin. */
-#appRoot{position:relative;margin:132px 34px;background:var(--win);font-family:var(--font);
-         font-size:var(--fs);color:var(--ink);outline:1px solid #7f7f7f}
+   and 132 px inside their 18 px bands, and the sizer is 18 px inside .cvwrap (the .canvas), so
+   the same 34/132 margin puts the app root's top-left corner on the tick origin. The margin is
+   the sizer's (Task 19): the scroll container scrolls by the scaled size the sizer carries, and
+   the app root keeps its size in file pixels under the scale, its origin at the top-left
+   corner; --zoom is the property the one-pixel rules are divided by. */
+#appSizer{margin:132px 34px}
+#appRoot{position:relative;background:var(--win);font-family:var(--font);
+         font-size:var(--fs);color:var(--ink);outline:1px solid #7f7f7f;transform-origin:0 0}
 #appRoot .ctl{position:absolute}
 #appRoot .ctl.hidden{opacity:.4}
 #appRoot .d{position:absolute;inset:0;box-sizing:border-box;overflow:hidden}

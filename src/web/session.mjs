@@ -11,6 +11,7 @@ import { validateSave } from '../core/validateSave.mjs';
 import { serializeModel } from '../core/serializeModel.mjs';
 import { sourceBytes } from '../core/readAppSource.mjs';
 import { diffLines } from '../core/diffLines.mjs';
+import { fittingStep } from './zoom.mjs';
 
 /**
  * SESSION = createSession() answers the page's session:
@@ -26,13 +27,21 @@ import { diffLines } from '../core/diffLines.mjs';
  *                   being non-empty.
  *   selection       string[], the names of the selected controls; the last is the primary. A
  *                   change of selection is announced with subscribe but does not grow version.
- *   open(file)      reads file.bytes (a Uint8Array, or the server's base64 text) with
+ *   open(file, { viewWidth, viewHeight } = {})
+ *                   reads file.bytes (a Uint8Array, or the server's base64 text) with
  *                   readAppSource under file.name, parses it with parseComponents, keeps the
  *                   result as opened, shows no control selected and no edit pending, and answers
- *                   it. The reader's and parser's errors are thrown unchanged, and opened and
+ *                   it. With VIEWWIDTH and VIEWHEIGHT - the canvas's client size less the margin
+ *                   the sizer keeps above the app root and to its left - the zoom becomes the
+ *                   fitting step of the app root in that view (zoom.mjs); without them it is 1.
+ *                   The reader's and parser's errors are thrown unchanged, and opened and
  *                   version stay as they were.
  *   subscribe(fn)   calls fn(session) after every change (an open, an edit, a selection);
  *                   answers a function that stops it.
+ *   setZoom(zoom)   the zoom of the canvas, for the eye alone (design 9.4): the model did not
+ *                   change, so the version does not grow - the change is announced with
+ *                   subscribe alone, and whatever caches by version keeps its cache. A zoom
+ *                   already held is left alone: nothing is announced and nothing is redrawn.
  *   current()       the model as the edits have left it: applyOps(opened.model,
  *                   [...pending.values()])[0]'s text, read again with parseComponents. The replay
  *                   rewrites the lines and leaves the reader's records as the file was opened
@@ -83,8 +92,10 @@ import { diffLines } from '../core/diffLines.mjs';
  *                   that is already exactly NAMES is left alone.
  *   state()         { id, name, version, dirty, selection, zoom, saveTime, root, controls,
  *                   diagnostics } - the part of the page's state the session alone knows. dirty is
- *                   pending being non-empty, selection a copy of selection, zoom 1 until Task 19,
- *                   saveTime the clock of the last save as 'HH:MM:SS' or null.
+ *                   pending being non-empty, selection a copy of selection, zoom a number of
+ *                   ZOOM_STEPS - 1 until a file is opened, the fitting step of the canvas at open,
+ *                   what setZoom last set after - saveTime the clock of the last save as
+ *                   'HH:MM:SS' or null.
  *                   root, controls and diagnostics are the placement of current(), computed once
  *                   per version, so an edit's new positions are in them.
  *                   root is the app root as [w, h], [] when the file has no uifigure.
@@ -118,6 +129,7 @@ export function createSession() {
     const pending = new Map();
     let selection = [];
     let saveTime = null;
+    let zoom = 1;
     let currentModel = null;
     let currentVersion = -1;
     let layoutVersion = -1;
@@ -162,7 +174,7 @@ export function createSession() {
 
         current,
 
-        open(file) {
+        open(file, { viewWidth, viewHeight } = {}) {
             const bytes = bytesOf(file.bytes);
             const source = readAppSource(bytes, file.name ?? '');
             const model = parseComponents(source);
@@ -181,6 +193,12 @@ export function createSession() {
             currentVersion = version;
             layout = layoutOf(model);
             layoutVersion = version;
+            // The zoom the file opens at: the fitting step of the app root in the view the page
+            // measured, 1 without a view or without an app root.
+            zoom = layout.root.length === 2
+                && Number.isFinite(viewWidth) && Number.isFinite(viewHeight)
+                ? fittingStep(layout.root[0], layout.root[1], viewWidth, viewHeight)
+                : 1;
             notify();
             return opened;
         },
@@ -309,6 +327,13 @@ export function createSession() {
             notify();
         },
 
+        setZoom(value) {
+            const next = typeof value === 'number' && Number.isFinite(value) ? value : zoom;
+            if (next === zoom) return;     // the same step: nothing announced, nothing redrawn
+            zoom = next;
+            notify();                      // the view changed, the model did not: no version
+        },
+
         state() {
             const placed = placement();
             return {
@@ -317,7 +342,7 @@ export function createSession() {
                 version,
                 dirty: pending.size > 0,
                 selection: selection.slice(),
-                zoom: 1,
+                zoom,
                 saveTime,
                 root: placed.root.slice(),
                 controls: placed.controls.map((control) => ({

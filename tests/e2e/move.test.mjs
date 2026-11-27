@@ -197,7 +197,8 @@ test('a control on a tab that is not shown is not hit', async (t) => {
     assert.ok(hidden, 'BApp.m has a control on the tab that is not shown');
 
     const root = await tool.page.box('#appRoot');
-    const at = centreOf(root, hidden.rect);
+    const at = centreOf(root, hidden.rect, state.zoom);   // BApp.m opens at 75 %: the point goes
+                                                          // through the zoom
     await tool.page.click(at.x, at.y);
 
     const after = await stateOf(tool);

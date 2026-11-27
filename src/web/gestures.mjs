@@ -9,6 +9,12 @@ import { controlRects } from '../core/controlRects.mjs';
 import { selectAt } from '../core/selectAt.mjs';
 import { dragDelta } from '../core/snapMove.mjs';
 import { METRICS } from '../core/metrics.mjs';
+import { stepFrom } from './zoom.mjs';
+
+// The wheel's own step: a deltaY of 100 or more in size is a step by itself, smaller deltas are
+// summed until they reach it, and a sum is dropped when half a second passes without an event.
+const WHEEL_STEP = 100;
+const WHEEL_DROP_MS = 500;
 
 /**
  * BIND = bindGestures(ROOT, SESSION, OPTIONS = {}) binds the pointer gestures of the canvas.
@@ -63,6 +69,24 @@ import { METRICS } from '../core/metrics.mjs';
  *                  field (an input, a textarea, a select, anything contentEditable), and a key
  *                  that comes while a dialog is open (#dlgSave in the document) are left to the
  *                  page, as is every key the canvas does not use.
+ *   - wheel        with Ctrl held, one step of ZOOM_STEPS per gesture of the wheel, taken around
+ *                  the pointer: the file point under the pointer is read before the step and put
+ *                  back under it after, the canvas scrolling by the difference, each way, as far
+ *                  as it can scroll - the browser clamps - and when the app fits the canvas
+ *                  nothing can scroll, and the app root stays where it is, at its margin. The
+ *                  listener stands on ROOT with passive: false, and the event is prevented -
+ *                  without it the default would be the browser's own zoom of the page. While a
+ *                  gesture is live - a drag or a resize - the wheel takes no step, the default
+ *                  still prevented and the sum left as it was: the press and the release of a
+ *                  gesture are read as file points with the zoom of their moment, so a step
+ *                  between them would write a delta other than the one the owner dragged. An
+ *                  event whose deltaY is 100 or more in size is one step; smaller deltas are
+ *                  summed until they reach 100, and a sum is dropped when half a second passes
+ *                  without an event. A negative deltaY is a step up. At an end of the steps
+ *                  stepFrom answers the same step: nothing is announced and nothing is redrawn.
+ *                  The zoom is for the eye alone - setZoom announces and does not grow
+ *                  version - so the rectangles and the deltas of the gestures stay in file
+ *                  pixels.
  *
  * OPTIONS is { snapOn, gridOn }: two functions without arguments, which the page binds to the
  * switches #swSnap and #swGrid. Without it the defaults of the page hold - 吸附 on and 网格
@@ -88,6 +112,11 @@ import { METRICS } from '../core/metrics.mjs';
  * the lead and its correction, signed, in file pixels - and an empty detail when nothing moved
  * the lead or the gesture ends, so the bar's default comes back. The page keeps the text and
  * writes it through the status bar's snapText, the way it keeps the status line's sentence.
+ *
+ * translate writes file pixels and no zoom: the dragged element stands inside the scaled
+ * #appRoot, where a pixel of the element's own transform is a pixel of the file - the pointer's
+ * delta comes in file pixels already (filePoint divides it by the zoom), so the element moves
+ * on the screen exactly as far as the pointer does, at 50 % as at 200 %.
  *
  * A resize the ROUNDED delta refuses - only a control of a fractional size can meet that, where
  * Math.round crosses the ten by ten the clamp keeps by construction - is answered again on the
@@ -406,6 +435,72 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         if (failure !== '') say(root, failure);
     }
 
+    // The wheel: the sum of the small deltas since the last step, and the timer that drops it.
+    let wheelSum = 0;
+    let wheelDrop = null;
+
+    function dropWheelSum() {
+        if (wheelDrop !== null) {
+            clearTimeout(wheelDrop);
+            wheelDrop = null;
+        }
+    }
+
+    // One wheel event on ROOT: Ctrl held takes a step of the zoom - one step per gesture, an
+    // event whose deltaY is 100 or more in size by itself, smaller deltas summed until they
+    // reach it, a sum dropped half a second after its last event - and the default, the
+    // browser's own zoom of the page, is prevented. Without Ctrl the canvas scrolls as it does.
+    // While a gesture is live the wheel takes no step, the sum left as it was: the press and
+    // the release of a gesture are read as file points with the zoom of their moment, so a
+    // step between them would write a delta other than the one the owner dragged.
+    function onWheel(event) {
+        if (stopped || !event.ctrlKey) return;
+        event.preventDefault();
+        if (gesture !== null) return;
+        if (Math.abs(event.deltaY) >= WHEEL_STEP) {
+            wheelSum = 0;
+            dropWheelSum();
+            zoomStep(event.deltaY < 0 ? 1 : -1, event.clientX, event.clientY);
+            return;
+        }
+        wheelSum += event.deltaY;
+        if (Math.abs(wheelSum) >= WHEEL_STEP) {
+            const direction = wheelSum < 0 ? 1 : -1;
+            wheelSum = 0;
+            dropWheelSum();
+            zoomStep(direction, event.clientX, event.clientY);
+            return;
+        }
+        dropWheelSum();
+        wheelDrop = setTimeout(() => {
+            wheelSum = 0;
+            wheelDrop = null;
+        }, WHEEL_DROP_MS);
+    }
+
+    // One step of the zoom around the pointer: the file point under the pointer is read before
+    // the step and put back under it after - the canvas scrolls by the difference, each way, as
+    // far as it can scroll, the browser clamping. At an end of the steps stepFrom answers the
+    // same step: nothing is announced and nothing is redrawn.
+    function zoomStep(direction, clientX, clientY) {
+        const view = session.state();
+        const zoom = stepFrom(view.zoom, direction);
+        if (zoom === view.zoom) return;
+        const before = root.querySelector('#appRoot');
+        if (before === null) return;
+        const caught = before.getBoundingClientRect();
+        const fileX = (clientX - caught.left) / view.zoom;
+        const fileY = (clientY - caught.top) / view.zoom;
+
+        session.setZoom(zoom);
+
+        const after = root.querySelector('#appRoot');
+        if (after === null) return;
+        const scaled = after.getBoundingClientRect();
+        root.scrollLeft += scaled.left + fileX * zoom - clientX;
+        root.scrollTop += scaled.top + fileY * zoom - clientY;
+    }
+
     // True when TARGET is a field the keys belong to: an input, a textarea, a select, or anything
     // contentEditable. The keyboard of the canvas leaves such a key to the page.
     function isField(target) {
@@ -442,6 +537,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
 
     root.addEventListener('pointerdown', onPointerDown);
     root.addEventListener('pointermove', onPointerMove);
+    root.addEventListener('wheel', onWheel, { passive: false });
     doc.addEventListener('keydown', onKeyDown);
 
     return {
@@ -450,8 +546,10 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             stopped = true;
             root.removeEventListener('pointerdown', onPointerDown);
             root.removeEventListener('pointermove', onPointerMove);
+            root.removeEventListener('wheel', onWheel);
             doc.removeEventListener('keydown', onKeyDown);
             listenForEnd(false);
+            dropWheelSum();
             if (gesture !== null) {
                 const ended = gesture;
                 gesture = null;
@@ -625,12 +723,14 @@ function saySnap(root, text) {
 // ===========================================================================
 // The sentence of a snap: the rule that moved the lead and its correction, signed, in file
 // pixels - 吸附 x -2 px · y 0 px or 网格 x +4 px · y +3 px; '' when nothing moved the lead. A
-// zero is written 0, without a sign.
+// zero is written 0, without a sign. The two numbers are rounded: raw goes fractional at a zoom
+// other than 100 %, and the sentence is for the bar - a snapped delta itself is exact at any
+// zoom, being a target less an edge.
 function snapSentence(drag) {
     if (drag.by === '') return '';
     const word = drag.by === 'snap' ? '吸附' : '网格';
     const signed = (n) => (n > 0 ? `+${n}` : String(n));
-    return `${word} x ${signed(drag.correction[0])} px · y ${signed(drag.correction[1])} px`;
+    return `${word} x ${signed(Math.round(drag.correction[0]))} px · y ${signed(Math.round(drag.correction[1]))} px`;
 }
 
 // ===========================================================================

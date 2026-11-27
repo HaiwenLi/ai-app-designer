@@ -59,6 +59,8 @@ const NAMED_KEYS = {
  *   box(selector): Promise<{ x, y, w, h }>      getBoundingClientRect, in viewport CSS pixels
  *   text(selector): Promise<string>             textContent, trimmed
  *   click(x, y, { modifiers = [] })             a trusted left click; 'ctrl', 'shift', 'alt'
+ *   wheel(x, y, deltaY, { modifiers = [] })     a trusted wheel event - Input.dispatchMouseEvent
+ *                                               of type mouseWheel - with the modifiers of click
  *   drag(x0, y0, x1, y1, { steps = 8 })          a trusted left drag in STEPS moves
  *   key(key, { modifiers = [] })                'ArrowLeft', 'Escape', 's', ...
  *   screenshot(): Promise<Uint8Array>           a PNG of the viewport
@@ -199,6 +201,15 @@ export async function launchEdge({ width = 1600, height = 1000, env = process.en
         });
     }
 
+    // A trusted wheel event at X, Y, as click's modifiers name them. A deltaY of -120 is one
+    // step of the wheel up, 120 one step down, as the page's Ctrl handler reads them. deltaX
+    // goes with it: the protocol refuses a mouseWheel event without both.
+    async function wheel(x, y, deltaY, { modifiers = [] } = {}) {
+        await send('Input.dispatchMouseEvent', {
+            type: 'mouseWheel', x, y, deltaX: 0, deltaY, modifiers: modifierBits(modifiers),
+        });
+    }
+
     async function drag(x0, y0, x1, y1, { steps = 8 } = {}) {
         const count = Math.max(1, Math.trunc(steps));
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0 });
@@ -323,7 +334,7 @@ export async function launchEdge({ width = 1600, height = 1000, env = process.en
         await send('Emulation.setDeviceMetricsOverride', {
             width, height, deviceScaleFactor: 1, mobile: false,
         });
-        return { viewport, navigate, waitFor, evaluate, box, text, click, drag, key, screenshot, close };
+        return { viewport, navigate, waitFor, evaluate, box, text, click, wheel, drag, key, screenshot, close };
     } catch (err) {
         await close();
         throw err;

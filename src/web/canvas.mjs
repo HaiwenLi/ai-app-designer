@@ -8,7 +8,13 @@ import { canMove } from '../core/rectsOf.mjs';
  * VIEW = renderCanvas(ROOT, SESSION) draws the app the session holds into ROOT - the page's
  * scroll container, #canvas - and keeps it current:
  *
- *   - one #appRoot div, exactly the app root in size (state().root), drawn 1:1 at 100 %;
+ *   - one #appSizer div between ROOT and the app root: it carries the margin the stylesheet
+ *     gives it (132 px above and 34 px to the left, where the rulers begin) and the scaled size
+ *     of the drawing, so ROOT scrolls by the zoom;
+ *   - inside it, one #appRoot div, exactly the app root in size (state().root) in file pixels,
+ *     scaled for the eye alone by a transform: scale(zoom) with its origin at the top-left
+ *     corner, and a custom property --zoom that the stylesheet's one-pixel rules are divided by
+ *     (design 9.4: every number the tool shows or writes stays in file pixels);
  *   - one div.ctl per entry of state().controls whose onCanvas is true, in file order, with
  *     data-name="<name>" and left = x, top = <root height> - (y + h), width = w,
  *     height = h. The rectangle is the file's ([x y w h], y up from the app root's bottom); the
@@ -22,7 +28,8 @@ import { canMove } from '../core/rectsOf.mjs';
  *   - the primary selection, when it is the only one and the control can be moved (canMove -
  *     a tab, a grid child and the figure never show them: they cannot be resized, design 9.7),
  *     carries the eight resize handles - an overlay of one .hh per corner and edge midpoint,
- *     each with its data-handle and the cursor of its direction;
+ *     each anchored on its corner or midpoint, centred there by the stylesheet, and divided by
+ *     the zoom with it, so a handle stays 6 px on the screen at every zoom;
  *   - while a gesture is live the overlay is taken out of the page, and it is put back when the
  *     gesture ends: bindGestures says so with a 'designer-handles' CustomEvent on ROOT (detail
  *     'hide' or 'show'), because the review of Task 14 found the handles standing at the
@@ -32,9 +39,9 @@ import { canMove } from '../core/rectsOf.mjs';
  *     first (the session decides, and the canvas follows onCanvas);
  *   - a type with no spec is drawn as a frame that carries the type's name.
  *
- * The drawing is made again after every change of the session - an open, an edit, a selection:
- * renderCanvas subscribes with session.subscribe and draws once at once. destroy() stops the
- * subscription and empties ROOT; it is idempotent. The zoom, 1 here, is Task 19's.
+ * The drawing is made again after every change of the session - an open, an edit, a selection,
+ * a zoom: renderCanvas subscribes with session.subscribe and draws once at once. destroy()
+ * stops the subscription and empties ROOT; it is idempotent.
  */
 export function renderCanvas(root, session) {
     let stopped = false;
@@ -44,47 +51,54 @@ export function renderCanvas(root, session) {
         if (stopped) return;
         const view = session.state();
         const model = session.current();
-        if (model === null || view.root.length !== 2) {
+        // The sizer stands even when nothing is drawn: the page reads the margin from its
+        // style, to fit a file into the view the margin leaves.
+        const sizer = document.createElement('div');
+        sizer.id = 'appSizer';
+        if (model !== null && view.root.length === 2) {
+            const [width, height] = view.root;
+            const zoom = view.zoom;
+            sizer.style.width = `${width * zoom}px`;
+            sizer.style.height = `${height * zoom}px`;
+
+            const appRoot = document.createElement('div');
+            appRoot.id = 'appRoot';
+            appRoot.style.width = `${width}px`;
+            appRoot.style.height = `${height}px`;
+            appRoot.style.setProperty('--zoom', String(zoom));
+            if (zoom !== 1) appRoot.style.transform = `scale(${zoom})`;
+
+            const byName = new Map(model.controls.map((control) => [control.name, control]));
+            const stateByName = new Map(view.controls.map((entry) => [entry.name, entry]));
+            const selected = new Set(view.selection);
+
+            for (const entry of view.controls) {
+                if (!entry.onCanvas) continue;
+                const control = byName.get(entry.name);
+                if (control === undefined) continue;
+                const element = controlElement(control, entry, height, byName, stateByName, model);
+                if (selected.has(entry.name)) {
+                    element.classList.add('sel');
+                    element.style.outline = '1px solid var(--sel)';
+                }
+                appRoot.append(element);
+            }
+
             overlay = null;
-            root.replaceChildren();
-            return;
-        }
-
-        const [width, height] = view.root;
-        const appRoot = document.createElement('div');
-        appRoot.id = 'appRoot';
-        appRoot.style.width = `${width}px`;
-        appRoot.style.height = `${height}px`;
-
-        const byName = new Map(model.controls.map((control) => [control.name, control]));
-        const stateByName = new Map(view.controls.map((entry) => [entry.name, entry]));
-        const selected = new Set(view.selection);
-
-        for (const entry of view.controls) {
-            if (!entry.onCanvas) continue;
-            const control = byName.get(entry.name);
-            if (control === undefined) continue;
-            const element = controlElement(control, entry, height, byName, stateByName, model);
-            if (selected.has(entry.name)) {
-                element.classList.add('sel');
-                element.style.outline = '1px solid var(--sel)';
+            if (view.selection.length === 1) {
+                const name = view.selection[0];
+                const primary = stateByName.get(name);
+                const control = byName.get(name);
+                if (primary !== undefined && control !== undefined && canMove(control)
+                        && primary.onCanvas === true && primary.rect !== null) {
+                    overlay = handlesOf(primary.rect, height);
+                    appRoot.append(overlay);
+                }
             }
-            appRoot.append(element);
-        }
 
-        overlay = null;
-        if (view.selection.length === 1) {
-            const name = view.selection[0];
-            const primary = stateByName.get(name);
-            const control = byName.get(name);
-            if (primary !== undefined && control !== undefined && canMove(control)
-                    && primary.onCanvas === true && primary.rect !== null) {
-                overlay = handlesOf(primary.rect, height);
-                appRoot.append(overlay);
-            }
+            sizer.append(appRoot);
         }
-
-        root.replaceChildren(appRoot);
+        root.replaceChildren(sizer);
     }
 
     // The gestures hide the overlay while they are live and ask for it back when they end. Out
@@ -120,9 +134,11 @@ export function renderCanvas(root, session) {
 
 // ===========================================================================
 // The eight resize handles of the primary selection, in an overlay that lets the pointer through
-// everywhere but on a handle: one .hh at each corner and at each edge midpoint, 6 px square,
-// centred on the rectangle, each with its data-handle - nw, n, ne, w, e, sw, s, se, in the order
-// they are drawn - and the cursor of its direction (app.css).
+// everywhere but on a handle: one .hh at each corner and at each edge midpoint, centred on the
+// rectangle, each with its data-handle - nw, n, ne, w, e, sw, s, se, in the order they are
+// drawn - and the cursor of its direction (app.css). The script writes only the point a handle
+// is anchored on: the stylesheet centres the handle on it with translate(-50%, -50%) and keeps
+// its 6 px on the screen at every zoom, dividing its size and its border by --zoom.
 function handlesOf(rect, rootHeight) {
     const [x, y, w, h] = rect;
     const left = x;
@@ -131,7 +147,6 @@ function handlesOf(rect, rootHeight) {
     const bottom = rootHeight - y;
     const middleX = x + w / 2;
     const middleY = rootHeight - (y + h / 2);
-    const size = 6;
 
     const overlay = document.createElement('div');
     overlay.className = 'ov';
@@ -144,8 +159,8 @@ function handlesOf(rect, rootHeight) {
         const element = document.createElement('div');
         element.className = 'hh';
         element.dataset.handle = handle;
-        element.style.left = `${px - size / 2}px`;
-        element.style.top = `${py - size / 2}px`;
+        element.style.left = `${px}px`;
+        element.style.top = `${py}px`;
         overlay.append(element);
     }
     return overlay;

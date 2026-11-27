@@ -133,17 +133,21 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
       background:linear-gradient(135deg,transparent 0 7px,#9a9a9a 7px 8.5px,transparent 8.5px 10px,#9a9a9a 10px 11.5px,transparent 11.5px)}
 .ov{position:absolute;inset:0;pointer-events:none}
 .sbox{position:absolute;border:1px solid var(--sel)}
-/* The resize handles: 6 px square as the stylesheet has always had, but each one takes the
-   pointer (the overlay around them still lets it through) and shows the cursor of its direction. */
-.hh{position:absolute;width:6px;height:6px;background:#fff;border:1px solid var(--sel);pointer-events:auto}
+/* The resize handles: 6 px square on the screen at every zoom - the stylesheet divides the
+   size and the border by --zoom and centres each handle on the point the canvas wrote with
+   translate (the canvas sets --zoom on #appRoot). Each one takes the pointer (the overlay
+   around them still lets it through) and shows the cursor of its direction. */
+.hh{position:absolute;width:calc(6px / var(--zoom, 1));height:calc(6px / var(--zoom, 1));background:#fff;
+    border:calc(1px / var(--zoom, 1)) solid var(--sel);transform:translate(-50%, -50%);pointer-events:auto}
 .hh[data-handle="nw"],.hh[data-handle="se"]{cursor:nwse-resize}
 .hh[data-handle="ne"],.hh[data-handle="sw"]{cursor:nesw-resize}
 .hh[data-handle="n"],.hh[data-handle="s"]{cursor:ns-resize}
 .hh[data-handle="w"],.hh[data-handle="e"]{cursor:ew-resize}
-/* The guides of a snap, drawn inside the app root while a drag holds: they take no pointer. */
+/* The guides of a snap, drawn inside the app root while a drag holds: they take no pointer,
+   and they stay 1 px on the screen at every zoom. */
 .gd{position:absolute;background:var(--guide);pointer-events:none}
-.gd.v{width:1px}
-.gd.h{height:1px}
+.gd.v{width:calc(1px / var(--zoom, 1))}
+.gd.h{height:calc(1px / var(--zoom, 1))}
 
 /* ---------- 画布里的控件 ---------- */
 /* 控件的画法在 controls.css：本任务把示例 app 的那一套规则移了过去，改成按种类画。 */

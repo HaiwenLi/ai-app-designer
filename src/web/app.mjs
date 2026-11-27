@@ -1,7 +1,10 @@
 /**
  * The page (Task 12, extended by Tasks 13 and 14): the shell of the approved mock, opened on the
  * file the URL names. It reads the token from location.search and the file id from location.hash,
- * asks /api/file/<id>, hands the answer to the session, and installs the page's one global:
+ * asks /api/file/<id>, hands the answer to the session with the canvas's client size less the
+ * sizer's margin - so a file larger than the canvas opens at the largest zoom step that fits,
+ * for the eye alone, and the status bar shows the zoom (Task 19) - and installs the page's one
+ * global:
  *
  *   window.designer = { ready: Promise, state(): object }
  *
@@ -165,12 +168,28 @@ function describe(err, saving = false) {
 }
 
 // ===========================================================================
+// The view a file is fitted in at open: the canvas's client size less the margin the sizer
+// keeps above the app root and to its left. The margin is read from the sizer's own style -
+// the number is the stylesheet's, never this script's.
+function viewOf() {
+    const canvas = document.getElementById('canvas');
+    const sizer = canvas.querySelector('#appSizer');
+    const style = sizer === null ? null : getComputedStyle(sizer);
+    const left = style === null ? 0 : parseFloat(style.marginLeft) || 0;
+    const top = style === null ? 0 : parseFloat(style.marginTop) || 0;
+    return {
+        viewWidth: canvas.clientWidth - left,
+        viewHeight: canvas.clientHeight - top,
+    };
+}
+
+// ===========================================================================
 // Opening the file the URL names.
 async function boot() {
     if (fileId !== null) {
         try {
             const file = await client.file(fileId);
-            session.open(file);
+            session.open(file, viewOf());
             const controls = session.opened.model.controls;
             if (!controls.some((control) => control.type === 'uifigure')) {
                 fileDiagnostics = [NO_APP];
