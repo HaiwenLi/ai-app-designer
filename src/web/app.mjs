@@ -52,6 +52,7 @@ import { bindGestures, isField } from './gestures.mjs';
 import { bindCommands } from './commands.mjs';
 import { bindInspector } from './inspector.mjs';
 import { confirmSave } from './dialogs.mjs';
+import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
 import { positionOf } from '../core/rectsOf.mjs';
 
 const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App Designer 导出风格的 app';
@@ -76,14 +77,18 @@ bindGestures(document.getElementById('canvas'), session, {
 bindCommands(document.querySelector('.toolbar'), session);
 
 const diagnosticsElement = document.getElementById('diag');
+let fileDiagnostics = [];
+let saveDiagnostics = [];
+const diagExtras = {
+    get load() { return fileDiagnostics; },
+    get save() { return saveDiagnostics; },
+};
+const diagView = bindDiagnostics(diagnosticsElement, session, diagExtras);
 const docName = document.getElementById('docName');
 const docDot = document.querySelector('.doctab .dot');
 const paletteCount = document.getElementById('palCount');
 const undoButton = document.getElementById('btnUndo');
 const redoButton = document.getElementById('btnRedo');
-
-let fileDiagnostics = [];
-let saveDiagnostics = [];
 let status = '';
 let snapText = '';
 
@@ -98,7 +103,7 @@ function state() {
         zoom: view.zoom,
         saveTime: view.saveTime,
         status,
-        diagnostics: view.diagnostics.concat(fileDiagnostics, saveDiagnostics),
+        diagnostics: diagnosticsOf(session, { load: fileDiagnostics, save: saveDiagnostics }),
         root: view.root,
         controls: view.controls,
     };
@@ -129,7 +134,7 @@ function render() {
         status,
         snapText: snapText === '' ? undefined : snapText,
     });
-    renderDiagnostics(view.diagnostics.concat(fileDiagnostics, saveDiagnostics));
+    diagView.refresh();
 }
 
 // ===========================================================================
@@ -157,19 +162,6 @@ function primaryFields(view) {
     const placed = view.controls.find((entry) => entry.name === name);
     if (placed !== undefined && placed.rect !== null) return placed.rect.slice();
     return null;
-}
-
-function renderDiagnostics(messages) {
-    diagnosticsElement.replaceChildren();
-    if (messages.length === 0) return;
-    const caption = document.createElement('b');
-    caption.textContent = `▸ 诊断 (${messages.length})`;
-    diagnosticsElement.append(caption);
-    for (const message of messages) {
-        const line = document.createElement('span');
-        line.textContent = message;
-        diagnosticsElement.append(line);
-    }
 }
 
 // The message a failed call shows: the answer's own, with the line of a syntax error. SAVING is

@@ -57,13 +57,18 @@ const ICONS = Object.freeze({
  */
 export function renderTree(root, session) {
     let stopped = false;
+    const cmpCount = root.ownerDocument.getElementById('cmpCount');
 
     function draw() {
         if (stopped) return;
         const model = session.current();
         if (model === null) {
+            if (cmpCount !== null) cmpCount.textContent = '';
             root.replaceChildren();
             return;
+        }
+        if (cmpCount !== null) {
+            cmpCount.textContent = `${model.controls.length} 个`;
         }
         const view = session.state();
         const selected = new Set(view.selection);

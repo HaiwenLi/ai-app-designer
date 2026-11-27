@@ -182,8 +182,14 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 /* ---------- 底部：诊断 + 状态栏 ---------- */
 .diag{height:26px;flex:none;display:flex;align-items:center;gap:14px;padding:0 12px;background:#fbf6ea;border-top:1px solid #e6dcc4;
       font-size:var(--fs9);color:#6b5620;white-space:nowrap;overflow:hidden}
-.diag b{font-weight:700}
+.diag b{font-weight:700;cursor:pointer;flex:none}
 .diag .lm{font-family:Consolas,ui-monospace,monospace;color:#8a6d1f}
+.diaglist{flex:none;display:flex;flex-direction:column;gap:4px;max-height:180px;overflow:auto;padding:6px 12px;
+          background:#fbf6ea;border-top:1px solid #e6dcc4;font-size:var(--fs9);color:#6b5620}
+.diaglist[hidden]{display:none}
+.diag-row{display:flex;align-items:baseline;gap:8px;white-space:normal}
+.diag-row .lm{width:36px;flex:none;text-align:right}
+.diag-row .dm{flex:1;min-width:0}
 .status{height:26px;flex:none;display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--win);border-top:1px solid var(--hair);
         font-size:var(--fs9);white-space:nowrap}
 .status .file{font-weight:700}
