@@ -163,13 +163,13 @@ export function rectsOf(model) {
  *     drawX, drawY, drawW and drawH, or the row's own rectangle when it has none.
  *
  * Errors:
- *   none. A table that is not an array, or a delta that is not two numbers, answers [0, 0].
+ *   none. A table that is not an array, or a delta that is not two finite numbers, answers [0, 0].
  *
- * See also rectsOf, controlRects.
+ * See also rectsOf, controlRects, clampResizeDelta.
  */
 export function clampDelta(rows, names, delta) {
     const d = Array.isArray(delta) && delta.length >= 2
-        && typeof delta[0] === 'number' && typeof delta[1] === 'number'
+        && Number.isFinite(delta[0]) && Number.isFinite(delta[1])
         ? [delta[0], delta[1]]
         : [0, 0];
     if (!Array.isArray(rows) || !Array.isArray(names)) return d;
@@ -240,6 +240,22 @@ function applyDrawArea(row, byName) {
 export function positionOf(control) {
     const numbers = numbersOf(literalOf(control, 'Position'));
     return numbers !== null && numbers.length === 4 ? numbers : null;
+}
+
+/**
+ * MOVE = canMove(CONTROL) answers whether a gesture may move or resize the control: the file
+ * gives it a literal Position (positionOf answers four numbers), a uigridlayout does not place
+ * it, and it is neither a uitab nor a uifigure. What a drag may move, a handle may resize -
+ * gestures.mjs and canvas.mjs both ask this function, so that the drag and the handles the
+ * canvas draws never drift apart (design 9.7: a tab, a grid child and the figure are never
+ * moved or resized).
+ *
+ * Nothing is evaluated; the reading of the Position is positionOf's.
+ */
+export function canMove(control) {
+    if (control.type === 'uitab' || control.type === 'uifigure') return false;
+    if (control.gridPlaced === true) return false;
+    return positionOf(control) !== null;
 }
 
 // ===========================================================================

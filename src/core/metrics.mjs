@@ -4,6 +4,8 @@
  * design 9.4 and 9.7).
  *
  *   controlHeight   22. The height MATLAB gives a control of one row.
+ *   minSize          10. The smallest a control may be resized to, each way: v1's rule, not
+ *                       MATLAB's.
  *   panelBorder      1. The border of a uipanel or uibuttongroup - and the inset a uitab's
  *                       frame keeps on each side inside its tab group.
  *   panelTitleBand  20. The title band of a titled uipanel, below the panel's top border.
@@ -21,6 +23,7 @@
  */
 export const METRICS = Object.freeze({
     controlHeight: 22,
+    minSize: 10,
     panelBorder: 1,
     panelTitleBand: 20,
     tabStrip: 24,

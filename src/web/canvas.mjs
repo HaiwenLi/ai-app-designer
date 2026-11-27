@@ -2,6 +2,7 @@
 // them. No node: import and no file access - the page loads this module, and the texts of the
 // file go in as text.
 import { kindOf } from '../core/kinds.mjs';
+import { canMove } from '../core/rectsOf.mjs';
 
 /**
  * VIEW = renderCanvas(ROOT, SESSION) draws the app the session holds into ROOT - the page's
@@ -18,8 +19,14 @@ import { kindOf } from '../core/kinds.mjs';
  *     HTML;
  *   - a control whose visible is false carries the class hidden and is drawn faint;
  *   - a selected control carries the class sel and an outline in the selection colour;
- *   - the primary selection, when it is the only one, carries the eight resize handles - an
- *     overlay of one .hh per corner and edge midpoint; they resize from Task 16 on;
+ *   - the primary selection, when it is the only one and the control can be moved (canMove -
+ *     a tab, a grid child and the figure never show them: they cannot be resized, design 9.7),
+ *     carries the eight resize handles - an overlay of one .hh per corner and edge midpoint,
+ *     each with its data-handle and the cursor of its direction;
+ *   - while a gesture is live the overlay is taken out of the page, and it is put back when the
+ *     gesture ends: bindGestures says so with a 'designer-handles' CustomEvent on ROOT (detail
+ *     'hide' or 'show'), because the review of Task 14 found the handles standing at the
+ *     rectangle of before a drag;
  *   - a uitabgroup draws its strip of every tab's title; of its tabs only the one whose
  *     onCanvas is true is drawn - the one the group's literal SelectedTab names, else the
  *     first (the session decides, and the canvas follows onCanvas);
@@ -31,12 +38,14 @@ import { kindOf } from '../core/kinds.mjs';
  */
 export function renderCanvas(root, session) {
     let stopped = false;
+    let overlay = null;      // the handles overlay as the last draw made it
 
     function draw() {
         if (stopped) return;
         const view = session.state();
         const model = session.current();
         if (model === null || view.root.length !== 2) {
+            overlay = null;
             root.replaceChildren();
             return;
         }
@@ -63,15 +72,37 @@ export function renderCanvas(root, session) {
             appRoot.append(element);
         }
 
+        overlay = null;
         if (view.selection.length === 1) {
-            const primary = stateByName.get(view.selection[0]);
-            if (primary !== undefined && primary.onCanvas === true && primary.rect !== null) {
-                appRoot.append(handlesOf(primary.rect, height));
+            const name = view.selection[0];
+            const primary = stateByName.get(name);
+            const control = byName.get(name);
+            if (primary !== undefined && control !== undefined && canMove(control)
+                    && primary.onCanvas === true && primary.rect !== null) {
+                overlay = handlesOf(primary.rect, height);
+                appRoot.append(overlay);
             }
         }
 
         root.replaceChildren(appRoot);
     }
+
+    // The gestures hide the overlay while they are live and ask for it back when they end. Out
+    // of the page while hidden - a count of the .hh elements goes to 0; back into the app root
+    // when shown, which is the app root as the last draw made it: an edit's redraw replaces the
+    // overlay anyway, so a stale re-append cannot happen.
+    function onHandles(event) {
+        if (overlay === null) return;
+        if (event.detail === 'hide') {
+            overlay.remove();
+            return;
+        }
+        if (!overlay.isConnected) {
+            const appRoot = root.querySelector('#appRoot');
+            if (appRoot !== null) appRoot.append(overlay);
+        }
+    }
+    root.addEventListener('designer-handles', onHandles);
 
     const unsubscribe = session.subscribe(draw);
     draw();
@@ -81,14 +112,17 @@ export function renderCanvas(root, session) {
             if (stopped) return;
             stopped = true;
             unsubscribe();
+            root.removeEventListener('designer-handles', onHandles);
             root.replaceChildren();
         },
     };
 }
 
 // ===========================================================================
-// The eight resize handles of the primary selection, in an overlay that does not take the
-// pointer: one .hh at each corner and at each edge midpoint, 6 px square, centred on the rectangle.
+// The eight resize handles of the primary selection, in an overlay that lets the pointer through
+// everywhere but on a handle: one .hh at each corner and at each edge midpoint, 6 px square,
+// centred on the rectangle, each with its data-handle - nw, n, ne, w, e, sw, s, se, in the order
+// they are drawn - and the cursor of its direction (app.css).
 function handlesOf(rect, rootHeight) {
     const [x, y, w, h] = rect;
     const left = x;
@@ -102,16 +136,17 @@ function handlesOf(rect, rootHeight) {
     const overlay = document.createElement('div');
     overlay.className = 'ov';
     const points = [
-        [left, top], [middleX, top], [right, top],
-        [left, middleY], [right, middleY],
-        [left, bottom], [middleX, bottom], [right, bottom],
+        ['nw', left, top], ['n', middleX, top], ['ne', right, top],
+        ['w', left, middleY], ['e', right, middleY],
+        ['sw', left, bottom], ['s', middleX, bottom], ['se', right, bottom],
     ];
-    for (const [px, py] of points) {
-        const handle = document.createElement('div');
-        handle.className = 'hh';
-        handle.style.left = `${px - size / 2}px`;
-        handle.style.top = `${py - size / 2}px`;
-        overlay.append(handle);
+    for (const [handle, px, py] of points) {
+        const element = document.createElement('div');
+        element.className = 'hh';
+        element.dataset.handle = handle;
+        element.style.left = `${px - size / 2}px`;
+        element.style.top = `${py - size / 2}px`;
+        overlay.append(element);
     }
     return overlay;
 }

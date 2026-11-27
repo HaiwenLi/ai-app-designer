@@ -7,40 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { startTool, writeTempFile } from '../helpers/tool.mjs';
-
-// The screen point of a file point: the app root's box, y counted down here and up in the file.
-function screenPoint(root, x, y) {
-    return { x: root.x + x, y: root.y + root.h - y };
-}
-
-// The screen point of the centre of a file rectangle.
-function centreOf(root, rect) {
-    return screenPoint(root, rect[0] + rect[2] / 2, rect[1] + rect[3] / 2);
-}
-
-function rectOf(state, name) {
-    return state.controls.find((control) => control.name === name).rect;
-}
-
-async function stateOf(tool) {
-    return tool.page.evaluate('window.designer.state()');
-}
-
-// ===========================================================================
-// One pointer event, dispatched on the element SELECTOR names - the control itself or the body -
-// because the driver's drag has no step between a press and its release. The place is taken from
-// the control's box, as the page's own pointer events would carry it.
-async function pointerEvent(tool, selector, type, x, y, pointerId = 7) {
-    const buttons = type === 'pointerup' || type === 'pointercancel' ? 0 : 1;
-    await tool.page.evaluate(`(() => {
-        const target = document.querySelector(${JSON.stringify(selector)});
-        target.dispatchEvent(new PointerEvent(${JSON.stringify(type)}, {
-            pointerId: ${pointerId}, clientX: ${x}, clientY: ${y}, bubbles: true, cancelable: true,
-            button: 0, buttons: ${buttons},
-        }));
-        return true;
-    })()`);
-}
+import { stateOf, rectOf, screenPoint, centreOf, pointerEvent } from '../helpers/page.mjs';
 
 test('a click selects the smallest control under the point', async (t) => {
     const tool = await startTool({ fixture: 'canvas_app.m' });

@@ -130,3 +130,14 @@ test, and the reason when the status is not `ported`.
 | selectAt_test.m > testTheBandReturnsOnlyTheFullyEnclosed | ported | the band returns only the fully enclosed | |
 | selectAt_test.m > testTheBandNeverSelectsTheRootOrTheFigure | ported | the band never selects the root or the figure | |
 | selectAt_test.m > testABandThatEnclosesNothingGivesNoNames | ported | a band that encloses nothing gives no names | |
+| resizeRect_test.m > testSouthEastKeepsTheTopLeftFixed | ported | south east keeps the top left fixed | |
+| resizeRect_test.m > testNorthWestKeepsTheBottomRightFixed | ported | north west keeps the bottom right fixed | |
+| resizeRect_test.m > testNorthChangesOnlyTheHeight | ported | north changes only the height | |
+| resizeRect_test.m > testEastChangesOnlyTheWidth | ported | east changes only the width | |
+| resizeRect_test.m > testSouthWestAndTheCornersKeepTheirOppositesFixed | ported | south west and the corners keep their opposites fixed | |
+| resizeRect_test.m > testAResultBelowTenByTenIsRefused | ported | a result below ten by ten is refused | |
+| resizeRect_test.m > testExactlyTenByTenIsAllowed | ported | exactly ten by ten is allowed | |
+| resizeRect_test.m > testAGridPlacedRectIsRefusedWithTheExactReason | ported | a grid placed rect is refused with the exact reason | |
+| resizeRect_test.m > testAnUnknownHandleIsRefused | ported | an unknown handle is refused | |
+| resizeRect_test.m > testAWrongDeltaShapeIsRefused | ported | a wrong delta shape is refused | |
+| resizeRect_test.m > testAZeroDeltaReturnsTheInputWithAnEmptyReason | ported | a zero delta returns the input with an empty reason | |

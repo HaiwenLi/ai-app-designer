@@ -21,3 +21,8 @@ test('a control stops where it touches the edge of its parent', () => {
     assert.deepEqual(clampDelta(rows, ['B', 'C'], [500, 500]), [170, 128]);   // a whole selection: the shortest allowed move - here B's, at the app root
     assert.deepEqual(clampDelta(rows, ['A'], [10, -5]), [10, -5]);       // nothing to shorten
 });
+
+test('a delta that is not two finite numbers answers zero', () => {
+    assert.deepEqual(clampDelta(rows, ['A'], [Number.NaN, 1]), [0, 0]);
+    assert.deepEqual(clampDelta(rows, ['A'], [1]), [0, 0]);
+});
