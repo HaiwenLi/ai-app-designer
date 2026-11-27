@@ -63,6 +63,14 @@ import { fittingStep } from './zoom.mjs';
  *                   replay that skips the operation is answered { ok: false, why } and changes
  *                   nothing.
  *                   A position's value is [x y w h] in the parent's frame, as the file has it.
+ *   applyEdits(edits) { ok: true } | { ok: false, why: string }.
+ *                   EDITS is a list of edits of the kind applyEdit takes. They are applied in
+ *                   their order, as applyEdit would apply them each, and the first refusal is the
+ *                   answer: the edits before it stay, the ones after it are not applied. One
+ *                   call is one step: the page is announced once and the version grows by one,
+ *                   whatever the number of edits - so a command that moves three controls is one
+ *                   redraw and one step of the history (Task 22). A call that applies no edit at
+ *                   all announces nothing and grows no version.
  *   async planSave(diskSha256)
  *                   the save as it would be, computed without writing anything: a Plan, plain
  *                   object with ok, problems, changes and bytes.
@@ -162,6 +170,54 @@ export function createSession() {
         return layout;
     }
 
+    // One edit, applied as applyEdit applies it: the operation is planned on the file as opened,
+    // replayed over the pending records, and stored under the control's own key. The caller grows
+    // the version and announces the page - once for a call of applyEdits, whatever its number of
+    // edits.
+    function applyOne(edit) {
+        if (opened === null) return { ok: false, why: 'no file is open' };
+        if (edit === null || typeof edit !== 'object') {
+            return { ok: false, why: 'the edit must be an object' };
+        }
+
+        let arg = null;
+        let valueText = '';
+        let prop = '';
+        if (edit.kind === 'setPosition') {
+            prop = 'Position';
+            arg = edit.value;
+        } else if (edit.kind === 'setProperty') {
+            if (typeof edit.prop !== 'string' || edit.prop === '') {
+                return { ok: false, why: 'a setProperty edit must name the property' };
+            }
+            prop = edit.prop;
+            arg = edit.prop;
+            valueText = edit.value;
+        } else {
+            return { ok: false, why: `the edit kind ${String(edit.kind)} is not setPosition or setProperty` };
+        }
+
+        // Always anchored on the file as opened: op.expect is the text of the line there.
+        const [op, reason] = makeOp(opened.model, edit.kind, edit.control, arg, valueText);
+        if (Array.isArray(op)) return { ok: false, why: reason };
+
+        const ops = [...pending.values(), op];
+        const [model, report] = applyOps(opened.model, ops);
+        if (report.applied[ops.length - 1] !== true) {
+            const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
+            return { ok: false, why: skipped === undefined ? 'the operation was not applied' : skipped.reason };
+        }
+
+        const key = `${edit.control}:${prop}`;
+        if (leavesPropertyAsOpened(opened.model, edit, prop)) {
+            // The property's value is the opened model's again: there is nothing to save.
+            pending.delete(key);
+        } else {
+            pending.set(key, op);
+        }
+        return { ok: true };
+    }
+
     const session = {
         get opened() {
             return opened;
@@ -215,48 +271,36 @@ export function createSession() {
         },
 
         applyEdit(edit) {
-            if (opened === null) return { ok: false, why: 'no file is open' };
-            if (edit === null || typeof edit !== 'object') {
-                return { ok: false, why: 'the edit must be an object' };
+            const answer = applyOne(edit);
+            if (answer.ok === true) {
+                version += 1;
+                notify();
             }
+            return answer;
+        },
 
-            let arg = null;
-            let valueText = '';
-            let prop = '';
-            if (edit.kind === 'setPosition') {
-                prop = 'Position';
-                arg = edit.value;
-            } else if (edit.kind === 'setProperty') {
-                if (typeof edit.prop !== 'string' || edit.prop === '') {
-                    return { ok: false, why: 'a setProperty edit must name the property' };
+        // The edits of one command, applied in their order as applyEdit would apply them each.
+        // One call is one step of the history: the page is announced once and the version grows by
+        // one, whatever the number of edits. The first refusal is the answer, and the edits before
+        // it stay - a call that applies nothing announces nothing and grows no version.
+        applyEdits(edits) {
+            const list = Array.isArray(edits) ? edits : [];
+            let applied = 0;
+            for (const edit of list) {
+                const answer = applyOne(edit);
+                if (answer.ok !== true) {
+                    if (applied > 0) {
+                        version += 1;
+                        notify();
+                    }
+                    return answer;
                 }
-                prop = edit.prop;
-                arg = edit.prop;
-                valueText = edit.value;
-            } else {
-                return { ok: false, why: `the edit kind ${String(edit.kind)} is not setPosition or setProperty` };
+                applied += 1;
             }
-
-            // Always anchored on the file as opened: op.expect is the text of the line there.
-            const [op, reason] = makeOp(opened.model, edit.kind, edit.control, arg, valueText);
-            if (Array.isArray(op)) return { ok: false, why: reason };
-
-            const ops = [...pending.values(), op];
-            const [model, report] = applyOps(opened.model, ops);
-            if (report.applied[ops.length - 1] !== true) {
-                const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
-                return { ok: false, why: skipped === undefined ? 'the operation was not applied' : skipped.reason };
+            if (applied > 0) {
+                version += 1;
+                notify();
             }
-
-            const key = `${edit.control}:${prop}`;
-            if (leavesPropertyAsOpened(opened.model, edit, prop)) {
-                // The property's value is the opened model's again: there is nothing to save.
-                pending.delete(key);
-            } else {
-                pending.set(key, op);
-            }
-            version += 1;
-            notify();
             return { ok: true };
         },
 

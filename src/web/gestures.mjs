@@ -644,7 +644,8 @@ function filePoint(event, box, zoom) {
 // ===========================================================================
 // The table of the placed controls, absolute: controlRects' rows, cut down to what the page draws,
 // with the '$root' row kept for selectAt's exclusion rule and for the parents' drawable areas.
-function placementRows(model, view) {
+// Exported for the commands of Task 20, which place a selection on the same table.
+export function placementRows(model, view) {
     const onCanvas = new Set(view.controls.filter((control) => control.onCanvas).map((control) => control.name));
     if (view.root.length !== 2) return null;
     const absoluteRows = controlRects(rectsOf(model));
@@ -677,7 +678,9 @@ function resizedRect(row, handle, rounded, clamped) {
 
 // ===========================================================================
 // The sentence a selection that cannot be dragged says on the status line.
-function refusalFor(controls) {
+// Exported for the commands of Task 20, which refuse a selection that cannot be moved with the
+// same sentence.
+export function refusalFor(controls) {
     if (controls.some((control) => control.type === 'uitab')) return '选项卡不能拖动';
     if (controls.some((control) => control.gridPlaced === true)) return '此控件由网格布局放置';
     return '此控件没有 Position 行，不能拖动';
@@ -712,7 +715,8 @@ function filePositionOf(row, delta, absolute) {
 // ===========================================================================
 // The position the file gets for a resized control: OUT's own rectangle, less the drawable origin
 // of its parent, in the parent's frame.
-function fileRectOf(row, rect, absolute) {
+// Exported for the commands of Task 20, which write the rectangle a command moved a control to.
+export function fileRectOf(row, rect, absolute) {
     const [originX, originY] = originOf(row, absolute);
     return [Math.round(rect.x - originX), Math.round(rect.y - originY), rect.w, rect.h];
 }
@@ -769,7 +773,8 @@ function elementOf(root, name) {
 // ===========================================================================
 // Tells the page the sentence; the page's status bar shows it. A CustomEvent, so nothing else is
 // global and the gesture layer needs no second argument.
-function say(root, text) {
+// Exported for the commands of Task 20, which say their refusals the same way.
+export function say(root, text) {
     root.dispatchEvent(new CustomEvent('designer-status', { bubbles: true, detail: String(text) }));
 }
 

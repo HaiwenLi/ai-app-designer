@@ -151,3 +151,23 @@ test, and the reason when the status is not `ported`.
 | snapMove_test.m > testAZeroDeltaIsAllowedAndDrawsNoGuide | ported | a zero delta is allowed and draws no guide | |
 | snapMove_test.m > testAMoveFarFromAnyTargetReturnsTheInputDelta | ported | a move far from any target returns the input delta | |
 | snapMove_test.m > testAControlOfAnotherParentIsNoSnapTarget | ported | a control of another parent is no snap target | |
+| alignRects_test.m > testLeftPutsEveryLeftEdgeOnTheLeftmost | ported | left puts every left edge on the leftmost | |
+| alignRects_test.m > testHcenterCentresEachOnTheGroupsCentreLine | ported | hcenter centres each on the groups centre line | |
+| alignRects_test.m > testRightPutsEveryRightEdgeOnTheGreatest | ported | right puts every right edge on the greatest | |
+| alignRects_test.m > testBottomPutsEveryBottomEdgeOnTheLowest | ported | bottom puts every bottom edge on the lowest | |
+| alignRects_test.m > testVcenterCentresEachOnTheGroupsCentreLine | ported | vcenter centres each on the groups centre line | |
+| alignRects_test.m > testTopPutsEveryTopEdgeOnTheHighest | ported | top puts every top edge on the highest | |
+| alignRects_test.m > testUnselectedRowsComeBackUnchanged | ported | unselected rows come back unchanged | |
+| alignRects_test.m > testOneSelectedControlAlignsAgainstItsParent | ported | one selected control aligns against its parent | |
+| alignRects_test.m > testDifferentParentsAreRefusedWithTheExactReason | ported | different parents are refused with the exact reason | |
+| alignRects_test.m > testAGridPlacedSelectionIsRefused | ported | a grid placed selection is refused | |
+| alignRects_test.m > testAnUnknownCommandIsRefused | ported | an unknown command is refused | |
+| alignRects_test.m > testAnUnknownSelectedNameIsRefused | ported | an unknown selected name is refused | |
+| alignRects_test.m > testAnEmptySelectionIsRefused | ported | an empty selection is refused | |
+| distributeRects_test.m > testHorizontalEqualisesTheGaps | ported | horizontal equalises the gaps | |
+| distributeRects_test.m > testVerticalEqualisesTheGaps | ported | vertical equalises the gaps | |
+| distributeRects_test.m > testTwoSelectedAreRefused | ported | two selected are refused | |
+| distributeRects_test.m > testDifferentParentsAreRefusedWithTheExactReason | ported | different parents are refused with the exact reason | |
+| distributeRects_test.m > testAGridPlacedSelectionIsRefused | ported | a grid placed selection is refused | |
+| distributeRects_test.m > testUnselectedRowsComeBackUnchanged | ported | unselected rows come back unchanged | |
+| distributeRects_test.m > testAnUnknownAxisAndAnEmptySelectionAreRefused | ported | an unknown axis and an empty selection are refused | |

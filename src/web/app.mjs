@@ -16,9 +16,10 @@
  * the diagnostics line and draws nothing; a click on a leaf of the palette marks that leaf and the
  * status line says that this version cannot place a control, and a press anywhere on the canvas
  * takes the mark off. renderCanvas draws the controls,
- * renderTree fills the component tree, and bindGestures gives the canvas its click and drag; all
- * three read the session, and render() writes the shell from the same state, so the document
- * tab's dot, the status bar and the canvas always agree.
+ * renderTree fills the component tree, bindGestures gives the canvas its click and drag, and
+ * bindCommands gives the toolbar its alignment commands; all four read the session, and render()
+ * writes the shell from the same state, so the document tab's dot, the status bar and the canvas
+ * always agree.
  *
  * The status line's message is written by render() alone: the gestures announce theirs with a
  * 'designer-status' event on the canvas, the palette sets its own, and a change of the session
@@ -40,6 +41,7 @@ import { createStatusBar } from './statusbar.mjs';
 import { renderCanvas } from './canvas.mjs';
 import { renderTree } from './tree.mjs';
 import { bindGestures } from './gestures.mjs';
+import { bindCommands } from './commands.mjs';
 import { confirmSave } from './dialogs.mjs';
 import { positionOf } from '../core/rectsOf.mjs';
 
@@ -60,6 +62,7 @@ bindGestures(document.getElementById('canvas'), session, {
     snapOn: () => swSnap === null || swSnap.checked,
     gridOn: () => swGrid !== null && swGrid.checked,
 });
+bindCommands(document.querySelector('.toolbar'), session);
 
 const diagnosticsElement = document.getElementById('diag');
 const docName = document.getElementById('docName');
