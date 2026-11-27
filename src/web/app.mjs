@@ -16,8 +16,9 @@
  * the diagnostics line and draws nothing; a click on a leaf of the palette marks that leaf and the
  * status line says that this version cannot place a control, and a press anywhere on the canvas
  * takes the mark off. renderCanvas draws the controls,
- * renderTree fills the component tree, bindGestures gives the canvas its click and drag, and
- * bindCommands gives the toolbar its alignment commands; all four read the session, and render()
+ * renderTree fills the component tree, bindInspector fills the property pane, bindGestures gives
+ * the canvas its click and drag, and bindCommands gives the toolbar its alignment commands; all
+ * five read the session, and render()
  * writes the shell from the same state, so the document tab's dot, the status bar and the canvas
  * always agree.
  *
@@ -49,6 +50,7 @@ import { renderCanvas } from './canvas.mjs';
 import { renderTree } from './tree.mjs';
 import { bindGestures, isField } from './gestures.mjs';
 import { bindCommands } from './commands.mjs';
+import { bindInspector } from './inspector.mjs';
 import { confirmSave } from './dialogs.mjs';
 import { positionOf } from '../core/rectsOf.mjs';
 
@@ -63,6 +65,7 @@ const session = createSession();
 const bar = createStatusBar(document);
 renderCanvas(document.getElementById('canvas'), session);
 renderTree(document.getElementById('tree'), session);
+bindInspector(document.getElementById('inspector'), session);
 const swSnap = document.getElementById('swSnap');
 const swGrid = document.getElementById('swGrid');
 bindGestures(document.getElementById('canvas'), session, {

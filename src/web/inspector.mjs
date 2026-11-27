@@ -1,0 +1,580 @@
+// The property inspector (Task 24): rows from propertyTable, grouped as the mock. No node: import in
+// the core path; the page loads this module.
+import { propertyTable } from '../core/propertyTable.mjs';
+import { literalInfo } from '../core/literalInfo.mjs';
+import { positionOf } from '../core/rectsOf.mjs';
+
+const GROUP_ORDER = ['位置和大小', '值', '文本和字体', '颜色', '交互', '回调'];
+
+const LABELS = new Map([
+    ['Row', '行'],
+    ['Column', '列'],
+    ['Text', '文本'],
+    ['FontSize', '字号'],
+    ['FontWeight', '字重'],
+    ['FontColor', '字色'],
+    ['BackgroundColor', '背景色'],
+    ['HorizontalAlignment', '水平对齐'],
+    ['Visible', '可见'],
+    ['Tooltip', '工具提示'],
+    ['Value', '值'],
+    ['Style', '样式'],
+    ['Title', '标题'],
+    ['Name', '名称'],
+    ['Items', '条目'],
+    ['Editable', '可编辑'],
+    ['Placeholder', '占位符'],
+    ['Interpreter', '解释器'],
+    ['Scrollable', '可滚动'],
+    ['Multiselect', '多选'],
+    ['RowHeight', '行高'],
+    ['ColumnWidth', '列宽'],
+]);
+
+const ENUM_ZH = new Map([
+    ['left', '左'],
+    ['center', '居中'],
+    ['right', '右'],
+    ['normal', '正常'],
+    ['bold', '粗体'],
+    ['light', '细'],
+    ['demi', '半粗'],
+    ['push', '普通'],
+    ['state', '状态'],
+    ['none', '无'],
+    ['tex', 'TeX'],
+    ['latex', 'LaTeX'],
+]);
+
+const REFUSALS_ZH = new Map([
+    ['the value is not a literal', '值不是字面量'],
+    ['the property', '属性'],
+    ['needs a value of kind', '需要'],
+    ['has no line that assigns', '没有可编辑的行'],
+    ['is placed by a grid', '由网格布局放置'],
+    ['could be overridden at run time', '运行时会由别的语句覆盖'],
+    ['is not a finite number', '不是有效数字'],
+]);
+
+/**
+ * BIND = bindInspector(ROOT, SESSION) fills ROOT (#inspector) from the primary selection (the last
+ * name in selection). Groups: 位置和大小, 值, 文本和字体, 颜色, 交互, 回调. Commits call
+ * session.applyEdit({ kind: 'setProperty', control, prop, value }) with a MATLAB literal string.
+ *
+ * Deviations from v1 (buildWindow refreshInspector):
+ *   - no live uifigure: refusal uses literalInfo, kindAccepts and makeOp instead of
+ *     applyValueToComponent.
+ *   - 添加回调 is disabled until Task 26 serves addCallback.
+ *   - X/Y/宽/高 are read-only until Task 25; they still show the primary control's Position.
+ *   - multi-select shows a short message, not v1's nudge row.
+ */
+export function bindInspector(root, session) {
+    let stopped = false;
+    const cap = root.querySelector('.cap');
+    let body = root.querySelector('.insp-body');
+    if (body === null) {
+        body = document.createElement('div');
+        body.className = 'insp-body';
+        body.style.flex = '1';
+        body.style.minHeight = '0';
+        body.style.overflow = 'auto';
+        root.append(body);
+    }
+
+    function draw() {
+        if (stopped) return;
+        body.replaceChildren();
+        const view = session.state();
+        const model = session.current();
+        if (cap !== null) {
+            const cnt = cap.querySelector('.cnt');
+            if (cnt !== null) cnt.textContent = '';
+        }
+        if (model === null || view.selection.length === 0) return;
+
+        const name = view.selection[view.selection.length - 1];
+        const control = model.controls.find((entry) => entry.name === name);
+        if (control === undefined) return;
+
+        if (view.selection.length > 1) {
+            const msg = document.createElement('div');
+            msg.className = 'ibc';
+            msg.textContent = `已选 ${view.selection.length} 个控件`;
+            body.append(msg);
+            return;
+        }
+
+        if (cap !== null) {
+            const cnt = cap.querySelector('.cnt');
+            if (cnt !== null) cnt.textContent = ` · ${control.type}`;
+        }
+
+        const bc = document.createElement('div');
+        bc.className = 'ibc';
+        const parent = control.parent === '' || control.parent === control.type
+            ? '应用根' : control.parent;
+        bc.innerHTML = `${parent}&nbsp; › &nbsp;<b>${name}</b>`;
+        body.append(bc);
+
+        const variant = variantOf(control);
+        const rows = propertyTable(control.type, control.gridPlaced, variant);
+        const grouped = groupRows(rows);
+        for (const group of GROUP_ORDER) {
+            if (!grouped.has(group)) continue;
+            const sec = document.createElement('div');
+            sec.className = 'psec';
+            sec.textContent = group;
+            body.append(sec);
+            for (const row of grouped.get(group)) {
+                if (row.name === 'Position' && group === '位置和大小') {
+                    appendPositionRows(body, control, row, model, name, session);
+                } else {
+                    appendRow(body, control, row, model, name, session);
+                }
+            }
+        }
+    }
+
+    const stop = session.subscribe(draw);
+    draw();
+
+    return {
+        destroy() {
+            if (stopped) return;
+            stopped = true;
+            stop();
+            body.replaceChildren();
+            if (cap !== null) {
+                const cnt = cap.querySelector('.cnt');
+                if (cnt !== null) cnt.textContent = '';
+            }
+        },
+    };
+}
+
+// ===========================================================================
+function groupRows(rows) {
+    const map = new Map();
+    const add = (group, row) => {
+        if (!map.has(group)) map.set(group, []);
+        map.get(group).push(row);
+    };
+    for (const row of rows) {
+        if (row.kind === 'callback') {
+            add('回调', row);
+            continue;
+        }
+        if (row.name === 'Position' || row.name === 'Row' || row.name === 'Column') {
+            add('位置和大小', row);
+            continue;
+        }
+        const g = valueGroupOf(row.name);
+        add(g, row);
+    }
+    return map;
+}
+
+function valueGroupOf(name) {
+    if (['Value', 'Items', 'Style', 'RowHeight', 'ColumnWidth', 'Editable', 'Scrollable', 'Multiselect'].includes(name)) {
+        return '值';
+    }
+    if (['FontColor', 'BackgroundColor'].includes(name)) return '颜色';
+    if (['Visible', 'Tooltip'].includes(name)) return '交互';
+    if (['Text', 'Title', 'Name', 'FontSize', 'FontWeight', 'HorizontalAlignment', 'Interpreter', 'Placeholder'].includes(name)) {
+        return '文本和字体';
+    }
+    return '值';
+}
+
+// ===========================================================================
+function appendPositionRows(parent, control, row, model, controlName, session) {
+    if (row.name === 'Row' || row.name === 'Column') {
+        appendRow(parent, control, row, model, controlName, session);
+        return;
+    }
+    const pos = positionOf(control);
+    const fields = pos === null ? ['', '', '', ''] : pos.map((n) => String(n));
+    const keys = ['X', 'Y', 'W', 'H'];
+    const labels = ['X', 'Y', '宽', '高'];
+    for (let i = 0; i < 4; i += 1) {
+        const arow = document.createElement('div');
+        arow.className = 'arow attr';
+        const pl = document.createElement('span');
+        pl.className = 'pl';
+        pl.textContent = labels[i];
+        const pv = document.createElement('span');
+        pv.className = 'pv';
+        const input = document.createElement('input');
+        input.className = 'pf';
+        input.readOnly = true;
+        input.value = fields[i];
+        input.dataset.inspField = keys[i];
+        pv.append(input);
+        arow.append(pl, pv);
+        parent.append(arow);
+    }
+}
+
+// ===========================================================================
+function appendRow(parent, control, row, model, controlName, session) {
+    const arow = document.createElement('div');
+    arow.className = 'arow attr';
+    arow.dataset.inspProp = row.name;
+
+    const pl = document.createElement('span');
+    pl.className = 'pl';
+    pl.textContent = labelOf(row);
+
+    const pv = document.createElement('span');
+    pv.className = 'pv';
+
+    const { valueText, assigned, readOnly, reason } = rowState(control, row, model);
+
+    if (row.kind === 'callback') {
+        const bound = boundMethod(control, row.name);
+        const text = document.createElement('span');
+        text.className = 'ro';
+        text.textContent = bound === '' ? '未设置' : bound;
+        pv.append(text);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pf w';
+        btn.textContent = '添加回调';
+        btn.disabled = true;
+        pv.append(btn);
+    } else if (!assigned) {
+        pv.append(readOnlyNote('(not set)', '文件没有对应行，无法在此编辑'));
+    } else if (!row.editable) {
+        const note = control.type === 'uifigure' && row.name === 'Position'
+            ? '应用窗口的位置由文件决定，画布大小由此处显示'
+            : reasonToChinese(row.readOnlyReason || reason);
+        pv.append(readOnlyNote(displayValue(row, valueText), note));
+    } else if (!propIsLiteral(control, row.name)) {
+        pv.append(readOnlyNote(valueText, reasonToChinese('the value is not a literal, so it is read-only')));
+    } else if (row.kind === 'bool') {
+        pv.append(boolEditor(controlName, row, valueText, session, pv));
+    } else if (row.kind === 'enum') {
+        pv.append(enumEditor(controlName, row, valueText, session, pv));
+    } else if (row.kind === 'color') {
+        pv.append(colorEditor(controlName, row, valueText, session, pv));
+    } else {
+        pv.append(textEditor(controlName, row, valueText, session, pv));
+    }
+
+    arow.append(pl, pv);
+    parent.append(arow);
+}
+
+// ===========================================================================
+function textEditor(controlName, row, valueText, session, pv) {
+    const wrap = document.createElement('span');
+    wrap.style.display = 'contents';
+    const input = document.createElement('input');
+    input.className = row.kind === 'number' ? 'pf w' : 'pf';
+    input.value = displayValue(row, valueText);
+    input.dataset.inspEditor = row.name;
+    const commit = () => {
+        const raw = input.value;
+        const matlab = matlabTextFor(row, raw);
+        const fail = validateMatlab(row, matlab);
+        if (fail !== '') {
+            input.value = displayValue(row, valueText);
+            input.title = fail;
+            showFieldError(input, fail);
+            return;
+        }
+        const answer = session.applyEdit({
+            kind: 'setProperty',
+            control: controlName,
+            prop: row.name,
+            value: matlab,
+        });
+        if (answer.ok !== true) {
+            const msg = reasonToChinese(answer.why);
+            input.value = displayValue(row, valueText);
+            showFieldError(input, msg);
+            return;
+        }
+        input.title = '';
+        input.classList.remove('err');
+    };
+    input.addEventListener('change', commit);
+    input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            input.blur();
+            commit();
+        }
+    });
+    wrap.append(input);
+    return wrap;
+}
+
+function boolEditor(controlName, row, valueText, session, pv) {
+    const wrap = document.createElement('label');
+    wrap.className = 'chk';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    const lit = literalInfo(valueText);
+    input.checked = lit.isLiteral && lit.value === true;
+    input.addEventListener('change', () => {
+        const matlab = input.checked ? 'true' : 'false';
+        const answer = session.applyEdit({
+            kind: 'setProperty',
+            control: controlName,
+            prop: row.name,
+            value: matlab,
+        });
+        if (answer.ok !== true) {
+            input.checked = !input.checked;
+            showFieldError(input, reasonToChinese(answer.why));
+        }
+    });
+    wrap.append(input, document.createTextNode('开'));
+    return wrap;
+}
+
+function enumEditor(controlName, row, valueText, session, pv) {
+    const wrap = document.createElement('div');
+    wrap.className = 'dd pdd w';
+    wrap.tabIndex = 0;
+    const items = row.values;
+    let cur = stripQuotes(valueText);
+    if (cur === '' || !items.includes(cur)) cur = items[0];
+    wrap.textContent = ENUM_ZH.get(cur) ?? cur;
+    wrap.dataset.inspValue = cur;
+    wrap.dataset.inspEditor = row.name;
+    wrap.addEventListener('click', () => {
+        const now = wrap.dataset.inspValue ?? cur;
+        const idx = items.indexOf(now);
+        const next = items[(idx + 1) % items.length];
+        const matlab = `'${next}'`;
+        const answer = session.applyEdit({
+            kind: 'setProperty',
+            control: controlName,
+            prop: row.name,
+            value: matlab,
+        });
+        if (answer.ok === true) {
+            wrap.dataset.inspValue = next;
+            wrap.textContent = ENUM_ZH.get(next) ?? next;
+        } else {
+            showFieldError(wrap, reasonToChinese(answer.why));
+        }
+    });
+    return wrap;
+}
+
+function colorEditor(controlName, row, valueText, session, pv) {
+    const wrap = document.createElement('span');
+    wrap.style.display = 'flex';
+    wrap.style.alignItems = 'center';
+    wrap.style.gap = '6px';
+    wrap.style.flex = '1';
+    wrap.style.minWidth = '0';
+    const sw = document.createElement('i');
+    sw.className = 'sw';
+    sw.style.background = colorSwatch(valueText);
+    const input = document.createElement('input');
+    input.className = 'pf';
+    input.value = displayValue(row, valueText);
+    const commit = () => {
+        const matlab = input.value.trim();
+        const fail = validateMatlab(row, matlab);
+        if (fail !== '') {
+            input.value = displayValue(row, valueText);
+            showFieldError(input, fail);
+            return;
+        }
+        const answer = session.applyEdit({
+            kind: 'setProperty',
+            control: controlName,
+            prop: row.name,
+            value: matlab,
+        });
+        if (answer.ok !== true) {
+            input.value = displayValue(row, valueText);
+            showFieldError(input, reasonToChinese(answer.why));
+            return;
+        }
+        sw.style.background = colorSwatch(matlab);
+    };
+    input.addEventListener('change', commit);
+    wrap.append(sw, input);
+    return wrap;
+}
+
+function readOnlyNote(value, reason) {
+    const wrap = document.createElement('span');
+    wrap.style.display = 'contents';
+    const v = document.createElement('span');
+    v.className = 'ro';
+    v.textContent = value;
+    v.dataset.inspReadonly = '1';
+    wrap.append(v);
+    if (reason !== '') {
+        const n = document.createElement('span');
+        n.className = 'inote';
+        n.style.fontSize = 'var(--fs9)';
+        n.style.color = 'var(--mut)';
+        n.textContent = reason;
+        wrap.append(n);
+    }
+    return wrap;
+}
+
+function showFieldError(el, message) {
+    el.classList.add('err');
+    el.title = message;
+    const note = document.createElement('span');
+    note.className = 'inote';
+    note.style.color = '#a33';
+    note.style.fontSize = 'var(--fs9)';
+    note.textContent = message;
+    const row = el.closest('.arow.attr');
+    if (row !== null) {
+        const old = row.querySelector('.inote.err');
+        if (old !== null) old.remove();
+        note.classList.add('err');
+        row.append(note);
+    }
+}
+
+// ===========================================================================
+function rowState(control, row, model) {
+    if (row.name === 'Style') {
+        const v = variantOf(control) || 'push';
+        return { valueText: `'${v}'`, assigned: true, readOnly: !row.editable, reason: row.readOnlyReason };
+    }
+    if (row.name === 'Row' || row.name === 'Column') {
+        const text = row.name === 'Row' ? spanText(control.row) : spanText(control.column);
+        return { valueText: text, assigned: true, readOnly: true, reason: row.readOnlyReason };
+    }
+    const props = control.props.filter((p) => p.name === row.name);
+    if (props.length === 0) {
+        return { valueText: '', assigned: false, readOnly: true, reason: '' };
+    }
+    const valueText = props[props.length - 1].valueText;
+    const readOnly = !row.editable;
+    return { valueText, assigned: true, readOnly, reason: row.readOnlyReason };
+}
+
+function propIsLiteral(control, propName) {
+    const props = control.props.filter((p) => p.name === propName);
+    if (props.length === 0) return false;
+    return props[props.length - 1].isLiteral === true;
+}
+
+function boundMethod(control, propName) {
+    const hit = control.callbacks.find((cb) => cb.prop === propName);
+    return hit === undefined ? '' : hit.method;
+}
+
+function variantOf(control) {
+    if (control === undefined || !Array.isArray(control.args)) return '';
+    const words = control.type === 'uibutton'
+        ? ['push', 'state']
+        : control.type === 'uieditfield'
+            ? ['text', 'numeric']
+            : [];
+    for (const word of words) {
+        if (control.args.some((arg) => arg.name === word)) return word;
+    }
+    return '';
+}
+
+// ===========================================================================
+function labelOf(row) {
+    if (row.name === 'Row') return '行';
+    if (row.name === 'Column') return '列';
+    return LABELS.get(row.name) ?? row.name;
+}
+
+function displayValue(row, valueText) {
+    if (row.kind === 'text' || row.kind === 'enum' || row.kind === 'bool') {
+        return stripQuotes(valueText);
+    }
+    if (row.kind === 'number' && valueText !== '') {
+        const info = literalInfo(valueText);
+        if (info.isLiteral && typeof info.value === 'number') return String(info.value);
+    }
+    return valueText;
+}
+
+function stripQuotes(text) {
+    let s = text;
+    while (s.startsWith("'")) s = s.slice(1);
+    while (s.endsWith("'")) s = s.slice(0, -1);
+    return s.replace(/''/g, "'");
+}
+
+function spanText(value) {
+    if (value === undefined || value === null || value === '') return '';
+    return String(value);
+}
+
+function colorSwatch(valueText) {
+    const info = literalInfo(valueText);
+    if (info.isLiteral && typeof info.value === 'string' && info.value.startsWith('#')) {
+        return info.value;
+    }
+    if (info.isLiteral && Array.isArray(info.value) && info.value.length === 3) {
+        const [r, g, b] = info.value;
+        return `rgb(${r * 255},${g * 255},${b * 255})`;
+    }
+    return '#cccccc';
+}
+
+// ===========================================================================
+function matlabTextFor(row, raw) {
+    const text = raw.trim();
+    if (row.kind === 'number') return text;
+    if (row.kind === 'text') return quoteMatlab(text);
+    if (row.kind === 'textlist') return text;
+    if (row.kind === 'color') return text;
+    return text;
+}
+
+function quoteMatlab(text) {
+    return `'${text.replace(/'/g, "''")}'`;
+}
+
+function validateMatlab(row, valueText) {
+    const info = literalInfo(valueText);
+    if (!info.isLiteral) {
+        return reasonToChinese(`the value is not a literal: ${info.reason}`);
+    }
+    if (!kindAccepts(row.kind, info.value)) {
+        return `属性 ${row.name} 需要 ${row.kind} 类型的值`;
+    }
+    return '';
+}
+
+function kindAccepts(kind, value) {
+    switch (kind) {
+        case 'number':
+            return typeof value === 'number' && Number.isFinite(value);
+        case 'text':
+            return typeof value === 'string';
+        case 'textlist':
+            return Array.isArray(value) && value.every((v) => typeof v === 'string');
+        case 'color':
+            return typeof value === 'string'
+                || (Array.isArray(value) && value.length === 3);
+        default:
+            return true;
+    }
+}
+
+function reasonToChinese(reason) {
+    if (reason === '') return '';
+    let out = reason;
+    for (const [en, zh] of REFUSALS_ZH) {
+        if (out.includes(en)) out = out.replaceAll(en, zh);
+    }
+    if (out === reason) {
+        if (reason.includes('not a literal')) return '值不是字面量';
+        if (reason.includes('not one of setProperty')) return '无法保存该修改';
+    }
+    return out;
+}

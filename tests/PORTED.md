@@ -171,3 +171,17 @@ test, and the reason when the status is not `ported`.
 | distributeRects_test.m > testAGridPlacedSelectionIsRefused | ported | a grid placed selection is refused | |
 | distributeRects_test.m > testUnselectedRowsComeBackUnchanged | ported | unselected rows come back unchanged | |
 | distributeRects_test.m > testAnUnknownAxisAndAnEmptySelectionAreRefused | ported | an unknown axis and an empty selection are refused | |
+| propertyTable_test.m > testEveryKindHasATable | ported | every kind has a table | |
+| propertyTable_test.m > testCallbackRowsMatchTheMeasuredMatrix | ported | callback rows match the measured matrix | |
+| propertyTable_test.m > testMakeOpRefusesACallbackTheKindDoesNotHave | deferred to task 26 | - | needs live makeOp addCallback |
+| propertyTable_test.m > testMakeOpResolvesTheStyleFromTheCreationArgs | deferred to task 26 | - | needs live makeOp addCallback |
+| propertyTable_test.m > testStyleRowIsReadOnlyAndSynthetic | ported | style row is read only and synthetic | |
+| propertyTable_test.m > testHorizontalAlignmentOffersTheThreeWords | ported | horizontal alignment offers the three words | |
+| propertyTable_test.m > testGridPlacingSwapsPositionForReadOnlyGridRows | ported | grid placing swaps position for read only grid rows | |
+| propertyTable_test.m > testEveryPropertyTheRealAppSetsIsInTheTable | ported | every property the real app sets is in the table | |
+| propertyTable_test.m > testApplyValueToComponentSetsAndRefuses | changed | apply value to component sets and refuses | no live MATLAB uifigure; literalInfo and kindAccepts pin refusals in the inspector path |
+| propertyTable_test.m > testEditFieldVariantsDiffer | ported | edit field variants differ | |
+| propertyTable_test.m > testButtonValueRowOnlyForTheStateStyle | ported | button value row only for the state style | |
+| propertyTable_test.m > testMakeOpRefusesAValueCallbackOnADefaultButton | deferred to task 26 | - | needs live makeOp addCallback |
+| propertyTable_test.m > testUnknownKindHasNoRows | ported | unknown kind has no rows | |
+| propertyTable_test.m > testTheTabPositionRowIsReadOnly | ported | the tab position row is read only | |
