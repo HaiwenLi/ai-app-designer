@@ -6,7 +6,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTool } from '../helpers/tool.mjs';
-import { stateOf, rectOf, centreOf, pointerEvent } from '../helpers/page.mjs';
+import { stateOf, rectOf, centreOf, pointerEvent, clickElement, pressMove } from '../helpers/page.mjs';
+
+// The name this file's tests call the shared click: the tests give it the id of a check box.
+async function clickSwitch(tool, id) {
+    await clickElement(tool, `#${id}`);
+}
 
 // The centre of A, [350 300 80 22] in canvas_app.m, as a screen point.
 async function centreOfA(tool) {
@@ -17,9 +22,9 @@ async function centreOfA(tool) {
 // Presses A at its centre, moves the pointer by [dx, dy] on the screen, and answers the look
 // of the page in the middle of the drag: the guides and the snap text.
 async function midDragLook(tool, dx, dy) {
-    const start = await centreOfA(tool);
-    await pointerEvent(tool, '[data-name="A"]', 'pointerdown', start.x, start.y);
-    await pointerEvent(tool, '[data-name="A"]', 'pointermove', start.x + dx, start.y + dy);
+    const root = await tool.page.box('#appRoot');
+    const from = [390, 311];                       // the centre of A, [350 300 80 22]
+    await pressMove(tool, root, '[data-name="A"]', from, [from[0] + dx, from[1] - dy]);
     return tool.page.evaluate(`(() => {
         const root = document.getElementById('appRoot');
         const box = root.getBoundingClientRect();
@@ -31,12 +36,6 @@ async function midDragLook(tool, dx, dy) {
             snap: document.getElementById('statusSnap').textContent,
         };
     })()`);
-}
-
-// Clicks a check box of the toolbar with a trusted click, as the owner would.
-async function clickSwitch(tool, id) {
-    const box = await tool.page.box(`#${id}`);
-    await tool.page.click(box.x + box.w / 2, box.y + box.h / 2);
 }
 
 test('an edge within 4 px snaps, a guide is drawn, and the status bar says the distance', async (t) => {

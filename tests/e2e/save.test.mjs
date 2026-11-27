@@ -8,53 +8,20 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startTool } from '../helpers/tool.mjs';
+import { stateOf, linesOf, terminatorsOf, clickElement, dragRect,
+    waitForSaveDialog, saveDialogChanges } from '../helpers/page.mjs';
 
 const OLD_LINE = '            app.A.Position = [350 300 80 22];';
 const NEW_LINE = '            app.A.Position = [360 310 80 22];';
 
-// The lines of TEXT, without their terminators, split as readAppSource splits them.
-function linesOf(text) {
-    const lines = text.split(/\r\n|\n/);
-    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-    return lines;
-}
+// The names this file's tests call the helpers every page test shares.
+const clickButton = clickElement;
+const waitForDialog = waitForSaveDialog;
+const dialogChanges = saveDialogChanges;
 
-// The terminators of TEXT, in order: two lines are byte-identical when their texts and their
-// endings are.
-function terminatorsOf(text) {
-    return text.match(/\r\n|\n/g) ?? [];
-}
-
-async function stateOf(tool) {
-    return tool.page.evaluate('window.designer.state()');
-}
-
-// Drags A ten points right and ten points up on the screen, which is 10 px right and 10 px up in
-// the file: [350 300 80 22] becomes [360 310 80 22].
+// Drags A ten points right and ten points up: [350 300 80 22] becomes [360 310 80 22].
 async function dragA(tool) {
-    const root = await tool.page.box('#appRoot');
-    const x = root.x + 350 + 80 / 2;
-    const y = root.y + root.h - (300 + 22 / 2);
-    await tool.page.drag(x, y, x + 10, y - 10);
-}
-
-async function clickButton(tool, selector) {
-    const box = await tool.page.box(selector);
-    await tool.page.click(box.x + box.w / 2, box.y + box.h / 2);
-}
-
-async function waitForDialog(tool) {
-    await tool.page.waitFor("document.querySelector('#dlgSave') !== null");
-}
-
-// The changes the save dialog lists, as the dialog itself shows them.
-async function dialogChanges(tool) {
-    return tool.page.evaluate(`(() => [...document.querySelectorAll('#dlgSave .dlg-change')].map((row) => ({
-        line: Number(row.dataset.line),
-        kind: row.dataset.kind,
-        old: row.querySelector('.dlg-old').textContent,
-        new: row.querySelector('.dlg-new').textContent,
-    })))()`);
+    await dragRect(tool, await tool.page.box('#appRoot'), [350, 300, 80, 22], 10, 10);
 }
 
 test('a save writes the moved control and nothing else', async (t) => {

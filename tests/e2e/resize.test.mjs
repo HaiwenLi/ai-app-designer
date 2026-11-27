@@ -8,26 +8,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { startTool, writeTempFile } from '../helpers/tool.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
-import { stateOf, rectOf, screenPoint, centreOf, pointerEvent } from '../helpers/page.mjs';
+import { stateOf, rectOf, screenPoint, centreOf, pointerEvent, clickElement,
+    linesOf, terminatorsOf } from '../helpers/page.mjs';
 
-// The lines of TEXT, without their terminators, split as readAppSource splits them.
-function linesOf(text) {
-    const lines = text.split(/\r\n|\n/);
-    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
-    return lines;
-}
-
-// The terminators of TEXT, in order: two files are the same when their lines and their endings
-// are.
-function terminatorsOf(text) {
-    return text.match(/\r\n|\n/g) ?? [];
-}
-
-// Clicks the button SELECTOR names, at the centre of its box.
-async function clickButton(tool, selector) {
-    const box = await tool.page.box(selector);
-    await tool.page.click(box.x + box.w / 2, box.y + box.h / 2);
-}
+// The name this file's tests call the shared click.
+const clickButton = clickElement;
 
 // Selects the control NAME at the centre of RECT, then presses its .hh HANDLE at the file point
 // [x y] of ROOT, moves it to the file point [x + dx, y + dy] and releases there - dy counted up
