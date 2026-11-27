@@ -1,6 +1,6 @@
-// The page's save dialog (Task 15): the lines a save would change, shown before anything is
-// written. It only builds DOM and answers a boolean; nothing here reads a file or calls a server.
-// The text of the file's lines is set through textContent, never as HTML.
+// The page's shared dialogs (Task 15 save, Task 28 reload): confirmation layers only build DOM
+// and answer a choice; nothing here reads a file or calls a server. Line text uses textContent,
+// never HTML. At most one dialog is live at a time; Tab cycles within the open dialog.
 
 /**
  * SAVED = await confirmSave(ROOT, PLAN) shows the confirmation of a save and answers whether the
@@ -26,8 +26,125 @@
  *
  * The styles are the page's own and are added once, under the root's document, in `#dlgSaveStyle`.
  */
+let liveDialog = null;
+
+/** True while a save or reload dialog is on screen (Task 28 guard). */
+export function isDialogLive() {
+    return liveDialog !== null;
+}
+
+/**
+ * CHOICE = await confirmReload(ROOT) asks what to do when the file on disk changed while edits are
+ * pending. CHOICE is 'reapply', 'discard' or 'cancel'. Esc is 取消. The dialog is `#dlgReload`
+ * with 重新应用 `#dlgReloadReapply`, 放弃 `#dlgReloadDiscard`, 取消 `#dlgReloadCancel`.
+ */
+export function confirmReload(root) {
+    const doc = root.ownerDocument ?? document;
+    if (liveDialog !== null) return Promise.resolve('cancel');
+    installStyles(doc);
+
+    const layer = doc.createElement('div');
+    layer.id = 'dlgReload';
+    layer.className = 'dlg-layer';
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+    layer.setAttribute('aria-label', '重新加载文件');
+
+    const box = doc.createElement('div');
+    box.className = 'dlg-box dlg-reload-box';
+
+    const head = doc.createElement('div');
+    head.className = 'dlg-head';
+    const title = doc.createElement('span');
+    title.className = 'dlg-title';
+    title.textContent = '文件已在磁盘上更改';
+    head.append(title);
+
+    const msgBox = doc.createElement('div');
+    msgBox.className = 'dlg-reload-msg';
+    msgBox.textContent = '磁盘上的文件已更新。重新应用会保留仍能匹配的未保存修改；放弃会丢弃未保存的修改并从磁盘重新加载。';
+
+    const actions = doc.createElement('div');
+    actions.className = 'dlg-actions';
+    const cancel = doc.createElement('button');
+    cancel.type = 'button';
+    cancel.id = 'dlgReloadCancel';
+    cancel.className = 'dlg-btn';
+    cancel.textContent = '取消';
+    const discard = doc.createElement('button');
+    discard.type = 'button';
+    discard.id = 'dlgReloadDiscard';
+    discard.className = 'dlg-btn';
+    discard.textContent = '放弃';
+    const reapply = doc.createElement('button');
+    reapply.type = 'button';
+    reapply.id = 'dlgReloadReapply';
+    reapply.className = 'dlg-btn dlg-primary';
+    reapply.textContent = '重新应用';
+    actions.append(reapply, discard, cancel);
+
+    box.append(head, msgBox, actions);
+    layer.append(box);
+    root.append(layer);
+    liveDialog = layer;
+
+    const focusable = [reapply, discard, cancel];
+
+    return new Promise((resolve) => {
+        let done = false;
+
+        function finish(answer) {
+            if (done) return;
+            done = true;
+            doc.removeEventListener('keydown', onKeyDown, true);
+            cancel.removeEventListener('click', onCancel);
+            discard.removeEventListener('click', onDiscard);
+            reapply.removeEventListener('click', onReapply);
+            liveDialog = null;
+            layer.remove();
+            resolve(answer);
+        }
+
+        function onCancel() {
+            finish('cancel');
+        }
+
+        function onDiscard() {
+            finish('discard');
+        }
+
+        function onReapply() {
+            finish('reapply');
+        }
+
+        function onKeyDown(event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                finish('cancel');
+                return;
+            }
+            if (event.key !== 'Tab') return;
+            const index = focusable.indexOf(doc.activeElement);
+            if (index < 0) return;
+            event.preventDefault();
+            const next = event.shiftKey
+                ? focusable[(index + focusable.length - 1) % focusable.length]
+                : focusable[(index + 1) % focusable.length];
+            next.focus();
+        }
+
+        cancel.addEventListener('click', onCancel);
+        discard.addEventListener('click', onDiscard);
+        reapply.addEventListener('click', onReapply);
+        doc.addEventListener('keydown', onKeyDown, true);
+        reapply.focus();
+    });
+}
+
 export function confirmSave(root, plan) {
     const doc = root.ownerDocument ?? document;
+    if (liveDialog !== null) return Promise.resolve(false);
     installStyles(doc);
 
     const changes = Array.isArray(plan.changes) ? plan.changes : [];
@@ -75,6 +192,9 @@ export function confirmSave(root, plan) {
     box.append(head, list, actions);
     layer.append(box);
     root.append(layer);
+    liveDialog = layer;
+
+    const focusables = [ok, cancel];
 
     return new Promise((resolve) => {
         let done = false;
@@ -85,6 +205,7 @@ export function confirmSave(root, plan) {
             doc.removeEventListener('keydown', onKeyDown, true);
             cancel.removeEventListener('click', onCancel);
             ok.removeEventListener('click', onOk);
+            liveDialog = null;
             layer.remove();
             resolve(answer);
         }
@@ -97,12 +218,21 @@ export function confirmSave(root, plan) {
             finish(true);
         }
 
-        // Esc is 取消, wherever the focus is while the dialog is up.
         function onKeyDown(event) {
-            if (event.key !== 'Escape') return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                finish(false);
+                return;
+            }
+            if (event.key !== 'Tab') return;
+            const index = focusables.indexOf(doc.activeElement);
+            if (index < 0) return;
             event.preventDefault();
-            event.stopPropagation();
-            finish(false);
+            const next = event.shiftKey
+                ? focusables[(index + focusables.length - 1) % focusables.length]
+                : focusables[(index + 1) % focusables.length];
+            next.focus();
         }
 
         cancel.addEventListener('click', onCancel);
@@ -189,6 +319,8 @@ function installStyles(doc) {
 .dlg-btn:hover{background:#e6e6e6}
 .dlg-primary{border-color:#0072bd;background:#0072bd;color:#fff}
 .dlg-primary:hover{background:#0063a4}
+.dlg-reload-box{height:auto;max-height:calc(100vh - 120px)}
+.dlg-reload-msg{padding:12px 16px;line-height:20px;color:#444}
 `;
     doc.head.append(style);
 }

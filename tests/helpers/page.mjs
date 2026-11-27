@@ -102,3 +102,8 @@ export async function saveDialogChanges(tool) {
         new: row.querySelector('.dlg-new').textContent,
     })))()`);
 }
+
+// Waits until `#dlgReload` is in the document.
+export async function waitForReloadDialog(tool) {
+    await tool.page.waitFor("document.querySelector('#dlgReload') !== null", 6000);
+}

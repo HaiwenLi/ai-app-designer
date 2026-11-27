@@ -83,6 +83,13 @@ import { fittingStep } from './zoom.mjs';
  *                   made. Nothing to redo is answered { ok: false, why }.
  *   revert()        every record is thrown away, and the history with them: the file is shown as
  *                   it was opened, and there is nothing to undo or to redo.
+ *   reapplyReload(file, { viewWidth, viewHeight } = {})
+ *                   the file on disk changed while edits are pending: FILE is the server's open
+ *                   answer with the new bytes and sha256. The pending records are replayed on the
+ *                   text just read with applyOps; records whose anchored line no longer matches
+ *                   expect are dropped. The answer is { skipped: string[] } with one Chinese
+ *                   sentence per dropped record. opened becomes the disk text; kept records stay
+ *                   in pending; the selection and the history are cleared; the zoom is refit.
  *   THE HISTORY. A step is made by applyEdit and by applyEdits - one call is one step, so a drag
  *                   of three controls, an alignment and a resize are each one step:
  *                     { edits: [{ key, kind, control, prop, before, after }] }
@@ -498,6 +505,57 @@ function valueBefore(key, edit, prop) {
             notify();
         },
 
+        reapplyReload(file, { viewWidth, viewHeight } = {}) {
+            if (opened === null) {
+                return { skipped: [] };
+            }
+            const oldValues = new Map(recordValues);
+            const ops = [...pending.values()];
+            const bytes = bytesOf(file.bytes);
+            const name = typeof file.name === 'string' ? file.name : opened.name;
+            const source = readAppSource(bytes, name);
+            const diskModel = parseComponents(source);
+            const [, report] = applyOps(diskModel, ops);
+            const skipped = [];
+            pending.clear();
+            recordValues.clear();
+            for (let index = 0; index < ops.length; index += 1) {
+                const op = ops[index];
+                if (report.applied[index] !== true) {
+                    const entry = report.skipped.find((row) => row.opIndex === index + 1);
+                    skipped.push(skippedReloadMessage(op, entry?.reason ?? ''));
+                    continue;
+                }
+                const key = `${op.control}:${op.prop}`;
+                pending.set(key, op);
+                if (oldValues.has(key)) recordValues.set(key, oldValues.get(key));
+            }
+            opened = {
+                id: typeof file.id === 'string' ? file.id : opened.id,
+                name,
+                sha256: file.sha256,
+                bytes,
+                source,
+                model: diskModel,
+            };
+            undoStack.length = 0;
+            redoStack.length = 0;
+            selection = [];
+            saveTime = null;
+            version += 1;
+            const [replayed] = applyOps(diskModel, [...pending.values()]);
+            currentModel = parseComponents(replayed.src);
+            currentVersion = version;
+            layout = layoutOf(currentModel, shownTabs);
+            layoutVersion = version;
+            zoom = layout.root.length === 2
+                && Number.isFinite(viewWidth) && Number.isFinite(viewHeight)
+                ? fittingStep(layout.root[0], layout.root[1], viewWidth, viewHeight)
+                : zoom;
+            notify();
+            return { skipped };
+        },
+
         async planSave(diskSha256) {
             if (opened === null) {
                 return { ok: false, problems: ['没有打开的文件'], changes: [], bytes: null };
@@ -867,6 +925,29 @@ function clockOf(time) {
     const date = time instanceof Date && !Number.isNaN(time.getTime()) ? time : new Date();
     const pad = (value) => String(value).padStart(2, '0');
     return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+// ===========================================================================
+// One sentence for a record the reload dropped because its line no longer matched.
+function skippedReloadMessage(op, reason) {
+    const prop = typeof op.prop === 'string' ? op.prop : 'Position';
+    const line = Number.isInteger(op.line) ? `第 ${op.line} 行` : '';
+    const detail = reloadSkipReason(reason);
+    const where = line === '' ? '' : `${line}：`;
+    return `操作 ${op.control}.${prop} 已跳过：${where}${detail}`;
+}
+
+function reloadSkipReason(reason) {
+    if (typeof reason !== 'string' || reason === '') return '磁盘上的内容与预期不符';
+    if (reason.includes('no longer matches what the operation expects at line')) {
+        const match = reason.match(/line (\d+)/);
+        return match === null
+            ? '磁盘上的内容与预期不符'
+            : `磁盘上第 ${match[1]} 行的内容与预期不符`;
+    }
+    if (reason.includes('outside the file')) return '行号已不在文件中';
+    if (reason.includes('no methods block')) return '文件没有 methods 代码块';
+    return '磁盘上的内容与预期不符';
 }
 
 // ===========================================================================

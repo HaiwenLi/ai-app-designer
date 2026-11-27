@@ -51,8 +51,9 @@ import { renderTree } from './tree.mjs';
 import { bindGestures, isField } from './gestures.mjs';
 import { bindCommands } from './commands.mjs';
 import { bindInspector } from './inspector.mjs';
-import { confirmSave } from './dialogs.mjs';
+import { confirmSave, confirmReload } from './dialogs.mjs';
 import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
+import { bindReload } from './reload.mjs';
 import { positionOf } from '../core/rectsOf.mjs';
 
 const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App Designer 导出风格的 app';
@@ -79,9 +80,11 @@ bindCommands(document.querySelector('.toolbar'), session);
 const diagnosticsElement = document.getElementById('diag');
 let fileDiagnostics = [];
 let saveDiagnostics = [];
+let reloadDiagnostics = [];
 const diagExtras = {
     get load() { return fileDiagnostics; },
     get save() { return saveDiagnostics; },
+    get reload() { return reloadDiagnostics; },
 };
 const diagView = bindDiagnostics(diagnosticsElement, session, diagExtras);
 const docName = document.getElementById('docName');
@@ -103,7 +106,11 @@ function state() {
         zoom: view.zoom,
         saveTime: view.saveTime,
         status,
-        diagnostics: diagnosticsOf(session, { load: fileDiagnostics, save: saveDiagnostics }),
+        diagnostics: diagnosticsOf(session, {
+            load: fileDiagnostics,
+            save: saveDiagnostics,
+            reload: reloadDiagnostics,
+        }),
         root: view.root,
         controls: view.controls,
     };
@@ -210,6 +217,24 @@ function viewOf() {
         viewHeight: canvas.clientHeight - top,
     };
 }
+
+// ===========================================================================
+// Reload: stat poll and F5 ask the same question when edits are pending (Task 28).
+const reloadCtl = bindReload({
+    root: document.body,
+    client,
+    session,
+    viewOf,
+    confirmReload,
+    setReloadDiagnostics(messages) {
+        reloadDiagnostics = messages.slice();
+    },
+    setStatus(value) {
+        status = value;
+    },
+    render,
+    describe,
+});
 
 // ===========================================================================
 // Opening the file the URL names.
@@ -399,6 +424,20 @@ document.addEventListener('keydown', (event) => {
     if (key === 'y') {
         event.preventDefault();
         redoStep();
+    }
+});
+
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'F5') {
+        event.preventDefault();
+        void reloadCtl.askReload();
+    }
+});
+
+window.addEventListener('beforeunload', (event) => {
+    if (session.pending.size > 0) {
+        event.preventDefault();
+        event.returnValue = '';
     }
 });
 

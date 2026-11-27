@@ -40,9 +40,10 @@ export function diagnosticsOf(session, extra = {}) {
     const view = session.state();
     const load = Array.isArray(extra.load) ? extra.load : [];
     const save = Array.isArray(extra.save) ? extra.save : [];
+    const reload = Array.isArray(extra.reload) ? extra.reload : [];
     const model = session.current();
     const notes = model === null ? [] : fileNotesOf(model);
-    return view.diagnostics.concat(notes.map((note) => note.text), load, save);
+    return view.diagnostics.concat(notes.map((note) => note.text), load, save, reload);
 }
 
 /**

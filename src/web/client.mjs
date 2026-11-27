@@ -5,6 +5,9 @@
 // The ten seconds a call that waits on a file gets before it is given up on.
 const TIMEOUT_MS = 10000;
 
+// How often the page polls stat for an open file (Task 28 reload).
+export const STAT_POLL_MS = 2000;
+
 /**
  * CLIENT = createClient({ token, fetchImpl = fetch, timeoutMs = 10000 }) answers the page's calls
  * of the local server, as the page makes them from its own origin:

@@ -1,0 +1,162 @@
+// Polls the open file's hash and reloads when the disk changes (Task 28). Client poll every
+// STAT_POLL_MS; the server does not push. One reload dialog at a time; 取消 remembers the disk
+// hash so the same hash does not ask again until it changes once more.
+
+import { STAT_POLL_MS } from './client.mjs';
+import { isDialogLive } from './dialogs.mjs';
+
+/**
+ * RELOAD = bindReload({ root, client, session, viewOf, confirmReload, setReloadDiagnostics,
+ *   setStatus, render, describe, pollMs = STAT_POLL_MS }) starts a poll while a file is open.
+ *
+ *   askReload()   the owner's F5 path: with pending edits, the same 重新应用 / 放弃 / 取消 dialog;
+ *                 with nothing pending, reads the file again and shows the disk bytes.
+ *
+ * Hash unchanged: nothing. Hash changed, no pending: session.open with the new bytes (selection
+ * cleared). Hash changed, pending: dialog; 放弃 is revert then open; 重新应用 is reapplyReload;
+ * 取消 leaves pending and remembers the disk hash.
+ */
+export function bindReload({
+    root,
+    client,
+    session,
+    viewOf,
+    confirmReload,
+    setReloadDiagnostics,
+    setStatus,
+    render,
+    describe,
+    pollMs = STAT_POLL_MS,
+} = {}) {
+    let dismissedHash = null;
+    let timer = null;
+    let busy = false;
+
+    async function readOpenFile() {
+        const opened = session.opened;
+        if (opened === null) return null;
+        return client.file(opened.id);
+    }
+
+    async function loadFromDisk(file, { clearDismissed = true } = {}) {
+        if (clearDismissed) dismissedHash = null;
+        session.open(file, viewOf());
+        setReloadDiagnostics([]);
+        render();
+    }
+
+    async function finishChoice(choice, file) {
+        const view = viewOf();
+        if (choice === 'cancel') {
+            dismissedHash = typeof file.sha256 === 'string' ? file.sha256 : dismissedHash;
+            setStatus('已取消重新加载');
+            render();
+            return;
+        }
+        dismissedHash = null;
+        if (choice === 'discard') {
+            session.revert();
+            session.open(file, view);
+            setReloadDiagnostics([]);
+            setStatus('已重新加载');
+            render();
+            return;
+        }
+        const { skipped } = session.reapplyReload(file, view);
+        setReloadDiagnostics(skipped);
+        const kept = session.pending.size;
+        setStatus(`已重新加载并重新应用：保留 ${kept} 项，跳过 ${skipped.length} 项`);
+        render();
+    }
+
+    async function askPending(file) {
+        const choice = await confirmReload(root);
+        await finishChoice(choice, file);
+    }
+
+    async function onHashChanged(stat) {
+        if (busy || isDialogLive() || session.opened === null) return;
+        if (stat.sha256 === session.opened.sha256) return;
+        if (dismissedHash === stat.sha256) return;
+
+        busy = true;
+        try {
+            const file = await readOpenFile();
+            if (file === null) return;
+            if (session.pending.size === 0) {
+                await loadFromDisk(file);
+                return;
+            }
+            await askPending(file);
+        } catch (err) {
+            setReloadDiagnostics([describe(err)]);
+            setStatus(describe(err));
+            render();
+        } finally {
+            busy = false;
+        }
+    }
+
+    async function pollOnce() {
+        if (session.opened === null || (typeof document !== 'undefined' && document.hidden)) {
+            return;
+        }
+        try {
+            const stat = await client.stat(session.opened.id);
+            await onHashChanged(stat);
+        } catch (err) {
+            setReloadDiagnostics([describe(err)]);
+            setStatus(describe(err));
+            render();
+        }
+    }
+
+    async function askReload() {
+        if (busy || isDialogLive() || session.opened === null) return;
+        busy = true;
+        try {
+            const file = await readOpenFile();
+            if (file === null) return;
+            if (session.pending.size === 0) {
+                await loadFromDisk(file);
+                setStatus('已重新加载');
+                render();
+                return;
+            }
+            await askPending(file);
+        } catch (err) {
+            setReloadDiagnostics([describe(err)]);
+            setStatus(describe(err));
+            render();
+        } finally {
+            busy = false;
+        }
+    }
+
+    function start() {
+        stop();
+        timer = setInterval(() => {
+            void pollOnce();
+        }, pollMs);
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', onVisible);
+        }
+    }
+
+    function stop() {
+        if (timer !== null) {
+            clearInterval(timer);
+            timer = null;
+        }
+        if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', onVisible);
+        }
+    }
+
+    function onVisible() {
+        if (!document.hidden) void pollOnce();
+    }
+
+    start();
+    return { askReload, stop, pollOnce };
+}
