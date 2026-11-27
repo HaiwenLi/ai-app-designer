@@ -71,6 +71,36 @@ import { fittingStep } from './zoom.mjs';
  *                   whatever the number of edits - so a command that moves three controls is one
  *                   redraw and one step of the history (Task 22). A call that applies no edit at
  *                   all announces nothing and grows no version.
+ *   undo()          { ok: true } | { ok: false, why: string }.
+ *                   The last step of the history is taken back: every edit of the step is set
+ *                   back to the value the property had before the edit, through the path
+ *                   applyEdit takes. The step moves to the redo stack and no step is made.
+ *                   Nothing to undo is answered { ok: false, why }.
+ *   redo()          { ok: true } | { ok: false, why: string }.
+ *                   A step that was taken back is made again: every edit of the step is set to
+ *                   the value the edit wrote. The step moves to the undo stack and no step is
+ *                   made. Nothing to redo is answered { ok: false, why }.
+ *   revert()        every record is thrown away, and the history with them: the file is shown as
+ *                   it was opened, and there is nothing to undo or to redo.
+ *   THE HISTORY. A step is made by applyEdit and by applyEdits - one call is one step, so a drag
+ *                   of three controls, an alignment and a resize are each one step:
+ *                     { edits: [{ key, kind, control, prop, before, after }] }
+ *                   before is the value the property had - the pending record's, or the opened
+ *                   model's when there was no record - and after is the value written; both are
+ *                   concrete values, never null. A new step empties the redo stack. An edit that
+ *                   is refused, and an edit that changes nothing, make no step. A value the
+ *                   opened model cannot read - a Position that does not hold four numbers -
+ *                   leaves the edit out of the history: there is no value to write back.
+ *                   undo sets every edit of the last step back to its before, and redo sets
+ *                   after, through the path applyEdit takes: the operation is made from
+ *                   opened.model, and a value the opened model already has removes the record
+ *                   (the rule of Task 14). Neither pushes a step: the step moves from one stack
+ *                   to the other.
+ *                   markSaved forgets the records and KEEPS the history - its steps hold values,
+ *                   not operations. An undo after a save therefore writes a value the saved file
+ *                   no longer has, which is a new record to be saved again (design 9.10).
+ *                   open() clears the history, the records, the selection and saveTime; until
+ *                   now it left the time of the last save standing.
  *   async planSave(diskSha256)
  *                   the save as it would be, computed without writing anything: a Plan, plain
  *                   object with ok, problems, changes and bytes.
@@ -102,12 +132,13 @@ import { fittingStep } from './zoom.mjs';
  *                   in at its end, which makes it the primary; a name in it goes out; the others
  *                   keep their order. It announces through subscribe, does not grow version, and
  *                   answers the selection.
- *   state()         { id, name, version, dirty, selection, zoom, saveTime, root, controls,
- *                   diagnostics } - the part of the page's state the session alone knows. dirty is
- *                   pending being non-empty, selection a copy of selection, zoom a number of
- *                   ZOOM_STEPS - 1 until a file is opened, the fitting step of the canvas at open,
- *                   what setZoom last set after - saveTime the clock of the last save as
- *                   'HH:MM:SS' or null.
+ *   state()         { id, name, version, dirty, selection, zoom, saveTime, canUndo, canRedo,
+ *                   root, controls, diagnostics } - the part of the page's state the session alone
+ *                   knows. dirty is pending being non-empty, selection a copy of selection, zoom
+ *                   a number of ZOOM_STEPS - 1 until a file is opened, the fitting step of the
+ *                   canvas at open, what setZoom last set after - saveTime the clock of the last
+ *                   save as 'HH:MM:SS' or null. canUndo says that the history holds a step to
+ *                   take back, canRedo that it holds one to make again.
  *                   root, controls and diagnostics are the placement of current(), computed once
  *                   per version, so an edit's new positions are in them.
  *                   root is the app root as [w, h], [] when the file has no uifigure.
@@ -139,6 +170,12 @@ export function createSession() {
     let layout = emptyLayout();
     const listeners = new Set();
     const pending = new Map();
+    // The value each pending record holds, by the record's key: the value the property has now,
+    // which is what the history writes back when a step is taken back.
+    const recordValues = new Map();
+    // The history: the steps that were made, and the steps that were taken back.
+    const undoStack = [];
+    const redoStack = [];
     let selection = [];
     let saveTime = null;
     let zoom = 1;
@@ -173,11 +210,13 @@ export function createSession() {
     // One edit, applied as applyEdit applies it: the operation is planned on the file as opened,
     // replayed over the pending records, and stored under the control's own key. The caller grows
     // the version and announces the page - once for a call of applyEdits, whatever its number of
-    // edits.
+    // edits. The answer carries the change the edit made - the value the property had and the
+    // value it has now - which is the step the history takes, and null when the edit changed
+    // nothing.
     function applyOne(edit) {
-        if (opened === null) return { ok: false, why: 'no file is open' };
+        if (opened === null) return { ok: false, why: 'no file is open', change: null };
         if (edit === null || typeof edit !== 'object') {
-            return { ok: false, why: 'the edit must be an object' };
+            return { ok: false, why: 'the edit must be an object', change: null };
         }
 
         let arg = null;
@@ -188,34 +227,80 @@ export function createSession() {
             arg = edit.value;
         } else if (edit.kind === 'setProperty') {
             if (typeof edit.prop !== 'string' || edit.prop === '') {
-                return { ok: false, why: 'a setProperty edit must name the property' };
+                return { ok: false, why: 'a setProperty edit must name the property', change: null };
             }
             prop = edit.prop;
             arg = edit.prop;
             valueText = edit.value;
         } else {
-            return { ok: false, why: `the edit kind ${String(edit.kind)} is not setPosition or setProperty` };
+            return {
+                ok: false,
+                why: `the edit kind ${String(edit.kind)} is not setPosition or setProperty`,
+                change: null,
+            };
         }
+
+        // The value the property has now, before this edit: the pending record's, or the opened
+        // model's when there was no record.
+        const key = `${edit.control}:${prop}`;
+        const after = valueWritten(edit, prop);
+        const before = valueBefore(key, edit, prop) ?? after;
 
         // Always anchored on the file as opened: op.expect is the text of the line there.
         const [op, reason] = makeOp(opened.model, edit.kind, edit.control, arg, valueText);
-        if (Array.isArray(op)) return { ok: false, why: reason };
+        if (Array.isArray(op)) return { ok: false, why: reason, change: null };
 
         const ops = [...pending.values(), op];
         const [model, report] = applyOps(opened.model, ops);
         if (report.applied[ops.length - 1] !== true) {
             const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
-            return { ok: false, why: skipped === undefined ? 'the operation was not applied' : skipped.reason };
+            return {
+                ok: false,
+                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
+                change: null,
+            };
         }
 
-        const key = `${edit.control}:${prop}`;
         if (leavesPropertyAsOpened(opened.model, edit, prop)) {
             // The property's value is the opened model's again: there is nothing to save.
             pending.delete(key);
+            recordValues.delete(key);
         } else {
             pending.set(key, op);
+            recordValues.set(key, after);
+        }
+
+        const change = sameValue(before, after)
+            ? null
+            : { key, kind: edit.kind, control: edit.control, prop, before, after };
+        return { ok: true, why: '', change };
+    }
+
+    // The step of the history a call of edits makes: one step, with the changes the edits made.
+    // A new step empties the redo stack - the steps that were taken back are gone for good.
+    function pushStep(changes) {
+        if (changes.length === 0) return;
+        undoStack.push({ edits: changes });
+        redoStack.length = 0;
+    }
+
+    // A step of the history applied again - taken back with 'before', made again with 'after' -
+    // through the path applyEdit takes. It makes no step of its own.
+    function applyStep(step, field) {
+        for (const entry of step.edits) {
+            const edit = { kind: entry.kind, control: entry.control, value: entry[field] };
+            if (entry.kind === 'setProperty') edit.prop = entry.prop;
+            const answer = applyOne(edit);
+            if (answer.ok !== true) return { ok: false, why: answer.why };
         }
         return { ok: true };
+    }
+
+    // The value a property has now, before an edit: the pending record's, or the opened model's
+    // when there was no record.
+    function valueBefore(key, edit, prop) {
+        if (recordValues.has(key)) return recordValues.get(key);
+        return openedValue(opened.model, edit, prop);
     }
 
     const session = {
@@ -247,7 +332,11 @@ export function createSession() {
                 model,
             };
             pending.clear();
+            recordValues.clear();
+            undoStack.length = 0;
+            redoStack.length = 0;
             selection = [];
+            saveTime = null;
             version += 1;
             currentModel = model;          // the file as opened is the current model
             currentVersion = version;
@@ -270,13 +359,17 @@ export function createSession() {
             };
         },
 
+        // One edit is one step of the history: the change it made is the step, and the step
+        // empties the redo stack. An edit that changed nothing makes no step.
         applyEdit(edit) {
             const answer = applyOne(edit);
             if (answer.ok === true) {
+                pushStep(answer.change === null ? [] : [answer.change]);
                 version += 1;
                 notify();
+                return { ok: true };
             }
-            return answer;
+            return { ok: false, why: answer.why };
         },
 
         // The edits of one command, applied in their order as applyEdit would apply them each.
@@ -285,23 +378,68 @@ export function createSession() {
         // it stay - a call that applies nothing announces nothing and grows no version.
         applyEdits(edits) {
             const list = Array.isArray(edits) ? edits : [];
+            const changes = [];
             let applied = 0;
             for (const edit of list) {
                 const answer = applyOne(edit);
                 if (answer.ok !== true) {
                     if (applied > 0) {
+                        pushStep(changes);
                         version += 1;
                         notify();
                     }
-                    return answer;
+                    return { ok: false, why: answer.why };
                 }
                 applied += 1;
+                if (answer.change !== null) changes.push(answer.change);
             }
             if (applied > 0) {
+                pushStep(changes);
                 version += 1;
                 notify();
             }
             return { ok: true };
+        },
+
+        // The last step of the history is taken back: every edit of the step is set to the value
+        // the property had before it, through the path applyEdit takes. The step moves to the
+        // redo stack, and no step is made.
+        undo() {
+            if (undoStack.length === 0) return { ok: false, why: 'there is nothing to undo' };
+            const step = undoStack[undoStack.length - 1];
+            const answer = applyStep(step, 'before');
+            if (answer.ok !== true) return answer;
+            undoStack.pop();
+            redoStack.push(step);
+            version += 1;
+            notify();
+            return { ok: true };
+        },
+
+        // A step that was taken back is made again: every edit of the step is set to the value it
+        // wrote. The step moves to the undo stack, and no step is made.
+        redo() {
+            if (redoStack.length === 0) return { ok: false, why: 'there is nothing to redo' };
+            const step = redoStack[redoStack.length - 1];
+            const answer = applyStep(step, 'after');
+            if (answer.ok !== true) return answer;
+            redoStack.pop();
+            undoStack.push(step);
+            version += 1;
+            notify();
+            return { ok: true };
+        },
+
+        // Every record is thrown away, and the history with them: the file is shown as it was
+        // opened, and there is nothing to undo or to redo.
+        revert() {
+            if (opened === null) return;
+            pending.clear();
+            recordValues.clear();
+            undoStack.length = 0;
+            redoStack.length = 0;
+            version += 1;
+            notify();
         },
 
         async planSave(diskSha256) {
@@ -354,6 +492,7 @@ export function createSession() {
                 model,
             };
             pending.clear();
+            recordValues.clear();
             saveTime = clockOf(time);
             version += 1;
             currentModel = model;
@@ -405,6 +544,8 @@ export function createSession() {
                 selection: selection.slice(),
                 zoom,
                 saveTime,
+                canUndo: undoStack.length > 0,
+                canRedo: redoStack.length > 0,
                 root: placed.root.slice(),
                 controls: placed.controls.map((control) => ({
                     ...control,
@@ -583,6 +724,42 @@ function leavesPropertyAsOpened(model, edit, prop) {
     const opened = valueTextOf(control, prop);
     return opened !== null && typeof edit.value === 'string'
         && opened.trim() === edit.value.trim();
+}
+
+// ===========================================================================
+// The value the opened model holds for the property an edit names: the four numbers of a
+// Position, the value text of a property. null when the model holds none - a control the file
+// does not create, a Position that is not four numbers, a property the file never assigns.
+function openedValue(model, edit, prop) {
+    const control = model.controls.find((entry) => entry.name === edit.control);
+    if (control === undefined) return null;
+    if (prop === 'Position') {
+        const position = positionOf(control);
+        return position === null ? null : position.slice();
+    }
+    const text = valueTextOf(control, prop);
+    return text === null ? null : text.trim();
+}
+
+// ===========================================================================
+// The value an edit writes: the four numbers of a Position, the text of a property. A copy of
+// the array, so that the history holds its own value.
+function valueWritten(edit, prop) {
+    if (prop === 'Position') {
+        return Array.isArray(edit.value) ? edit.value.slice() : null;
+    }
+    return typeof edit.value === 'string' ? edit.value.trim() : null;
+}
+
+// ===========================================================================
+// Whether two values are the same: the four numbers of a position, one by one, and the text of
+// a property.
+function sameValue(a, b) {
+    if (Array.isArray(a) || Array.isArray(b)) {
+        if (!Array.isArray(a) || !Array.isArray(b)) return false;
+        return a.length === b.length && a.every((value, index) => value === b[index]);
+    }
+    return a === b;
 }
 
 // ===========================================================================

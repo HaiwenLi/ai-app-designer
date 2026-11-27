@@ -154,6 +154,27 @@ test('a second save of the same open file writes the second line and keeps two b
     assert.deepEqual(await readFile(join(tool.folder, first)), beforeFirst);
 });
 
+test('a save after the server has gone is said in Chinese', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+
+    await dragRect(tool, root, [350, 300, 80, 22], 10, 0);
+    assert.equal((await stateOf(tool)).dirty, true);
+
+    await tool.server.close();
+
+    await clickButton(tool, '#btnSave');
+    await tool.page.waitFor('window.designer.state().status === "保存失败：无法连接到服务器"');
+
+    const state = await stateOf(tool);
+    assert.equal(state.status, '保存失败：无法连接到服务器');
+    assert.ok(state.diagnostics.includes('保存失败：无法连接到服务器'),
+        state.diagnostics.join(' / '));
+    assert.equal(state.dirty, true);
+    assert.equal(await tool.page.evaluate("document.querySelector('#dlgSave') === null"), true);
+});
+
 test('Ctrl+S is 保存', async (t) => {
     const tool = await startTool({ fixture: 'canvas_app.m' });
     t.after(() => tool.close());

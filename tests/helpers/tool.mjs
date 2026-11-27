@@ -42,13 +42,14 @@ export async function writeTempFile(name, text) {
  *   4. launchEdge({ width, height }) starts one headless Edge, which navigates to
  *      `${origin}/?token=e2e-token#file=<id>` and waits for window.designer.ready.
  *
- * TOOL is `{ page, origin, token, id, filePath, folder, close() }`: the Page of the harness, the
- * server's origin, its token, the id the server registered, the copy's path (the file the server
- * reads and saves), the temp folder, and close(), which kills Edge, closes the server and removes
- * the folder - including the folder writeTempFile made for filePath. close() is idempotent and is
- * run on every way out, including a failure while starting; every step of its cleanup runs even
- * when an earlier step throws, and the first error, if there is one, is thrown after the last step
- * has run.
+ * TOOL is `{ page, origin, token, id, filePath, folder, server, close() }`: the Page of the
+ * harness, the server's origin, its token, the id the server registered, the copy's path (the
+ * file the server reads and saves), the temp folder, the server itself - so that a test can
+ * close it and see what the page says when the server is gone - and close(), which kills Edge,
+ * closes the server and removes the folder - including the folder writeTempFile made for
+ * filePath. close() is idempotent and is run on every way out, including a failure while
+ * starting; every step of its cleanup runs even when an earlier step throws, and the first
+ * error, if there is one, is thrown after the last step has run.
  */
 export async function startTool({ fixture = 'mini_app.m', filePath = null,
     width = 1600, height = 1000 } = {}) {
@@ -120,6 +121,7 @@ export async function startTool({ fixture = 'mini_app.m', filePath = null,
             id: opened.id,
             filePath: target,
             folder,
+            server,
             close,
         };
     } catch (err) {

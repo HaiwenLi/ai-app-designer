@@ -6,8 +6,8 @@
 const TIMEOUT_MS = 10000;
 
 /**
- * CLIENT = createClient({ token }) answers the page's calls of the local server, as the page makes
- * them from its own origin:
+ * CLIENT = createClient({ token, fetchImpl = fetch, timeoutMs = 10000 }) answers the page's calls
+ * of the local server, as the page makes them from its own origin:
  *
  *   health()                            GET  /api/health
  *   open(path)                          POST /api/open   { path }
@@ -26,13 +26,17 @@ const TIMEOUT_MS = 10000;
  * an error whose code is 'Timeout', so the page can say that the server did not answer instead of
  * waiting for ever.
  *
+ * The two options are for the tests in Node, which need a fetch of their own and a time of their
+ * own: the page passes neither, and gets the browser's fetch and the ten seconds. A fetch that
+ * never answers is given up on whatever the time is - the call is given up on, not the fetch.
+ *
  * fetch is the page's own: nothing is imported from node:, and nothing is written anywhere.
  */
-export function createClient({ token } = {}) {
+export function createClient({ token, fetchImpl = fetch, timeoutMs = TIMEOUT_MS } = {}) {
     const tokenHeaders = { 'x-designer-token': token ?? '' };
 
     async function request(route, options = {}) {
-        const answer = await fetch(route, {
+        const answer = await fetchImpl(route, {
             ...options,
             headers: { ...tokenHeaders, ...(options.headers ?? {}) },
         });
@@ -59,22 +63,36 @@ export function createClient({ token } = {}) {
         return body;
     }
 
-    // The ten seconds a call that waits on a file gets; after that it is given up on.
+    // The time a call that waits on a file gets; after that it is given up on. The call is given
+    // up on, not the fetch: a fetch that never answers - or that answers nothing the browser can
+    // see - is left behind, and the error the caller gets is the timeout's.
     async function requestInTime(route, options) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+        let timer = null;
+        let timedOut = false;
+        const guard = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+                timedOut = true;
+                controller.abort();
+                reject(timeoutError(route));
+            }, timeoutMs);
+        });
         try {
-            return await request(route, { ...options, signal: controller.signal });
+            return await Promise.race([request(route, { ...options, signal: controller.signal }), guard]);
         } catch (err) {
-            if (controller.signal.aborted) {
-                throw Object.assign(
-                    new Error(`the server did not answer ${route} within ${TIMEOUT_MS / 1000} seconds`),
-                    { code: 'Timeout' });
-            }
+            if (timedOut) throw timeoutError(route);
             throw err;
         } finally {
             clearTimeout(timer);
         }
+    }
+
+    // The error of a call that was given up on: the code is 'Timeout', so the page can say that
+    // the server did not answer.
+    function timeoutError(route) {
+        return Object.assign(
+            new Error(`the server did not answer ${route} within ${timeoutMs / 1000} seconds`),
+            { code: 'Timeout' });
     }
 
     return {

@@ -1,10 +1,10 @@
-// The gestures of the page (Tasks 14, 16, 17, 18 and 21): a press selects the smallest control
+// The gestures of the page (Tasks 14, 16, 17, 18, 21 and 22): a press selects the smallest control
 // under the point - with Ctrl or Shift it toggles the control in or out of the selection - a
 // press on the empty canvas draws a rubber band that selects what it fully encloses, a drag
 // moves the selection inside its parents and snaps it, a press on a resize handle resizes the
 // single selection, the arrow keys nudge the selection and Esc ends a gesture in progress, and
-// the release records one operation per control. No node: import and no file access - the page
-// loads this module.
+// the release records one call of edits - one step of the history. No node: import and no file
+// access - the page loads this module.
 import { rectsOf, canMove, clampDelta } from '../core/rectsOf.mjs';
 import { resizeRect, clampResizeDelta } from '../core/resizeRect.mjs';
 import { controlRects } from '../core/controlRects.mjs';
@@ -54,10 +54,11 @@ const WHEEL_DROP_MS = 500;
  *   - pointerup    the gesture ends; the delta it records is the place of THIS event against the
  *                  place of the press through dragDelta - never the last move's, so a release
  *                  away from the last move lands the control where the pointer was let go. A
- *                  drag's delta other than [0, 0] becomes one session.applyEdit({ kind:
- *                  'setPosition', control, value }) per control moved, the value [x y w h] in
- *                  the parent's frame; a resize's rectangle other than the caught row's becomes
- *                  one such applyEdit too. A drag or a resize that ends where it started
+ *                  drag's delta other than [0, 0] becomes one session.applyEdits call with one
+ *                  edit per control moved - { kind: 'setPosition', control, value }, the value
+ *                  [x y w h] in the parent's frame - so a drag of three controls is one step of
+ *                  the history (Task 22); a resize's rectangle other than the caught row's
+ *                  becomes one such call too. A drag or a resize that ends where it started
  *                  records nothing and leaves the file unchanged (design 9.7). A refused
  *                  operation's reason is said on the status line.
  *   - pointercancel, lostpointercapture
@@ -68,8 +69,9 @@ const WHEEL_DROP_MS = 500;
  *                  counts up - each keydown one move, so a key held down repeats. The delta is
  *                  clampDelta's alone: a nudge is never snapped and the grid does not catch it,
  *                  it is worth exactly its pixels, and a delta clamped to [0, 0] records nothing.
- *                  Otherwise the move becomes one applyEdit per control, a setPosition in the
- *                  parent's frame, as a drag's release does. Esc ends a gesture that is live - a
+ *                  Otherwise the move becomes one applyEdits call with one edit per control, a
+ *                  setPosition in the parent's frame, as a drag's release does - so a nudge is
+ *                  one step of the history. Esc ends a gesture that is live - a
  *                  drag, a resize - as a cancelled pointer does: the elements go back and nothing
  *                  is recorded, and the pointerup that follows finds no gesture. A key with Ctrl,
  *                  Alt or Meta held - the page's shortcuts are Ctrl's - a key whose target is a
@@ -352,13 +354,16 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         const delta = recordedDelta(ended, point, snapOptions());
         if (delta[0] === 0 && delta[1] === 0) return;
 
-        let failure = '';
+        const edits = [];
         for (const item of ended.movable) {
-            const value = filePositionOf(item.row, delta, ended.absolute);
-            const answer = session.applyEdit({ kind: 'setPosition', control: item.name, value });
-            if (answer.ok !== true && failure === '') failure = answer.why;
+            edits.push({
+                kind: 'setPosition',
+                control: item.name,
+                value: filePositionOf(item.row, delta, ended.absolute),
+            });
         }
-        if (failure !== '') say(root, failure);
+        const answer = session.applyEdits(edits);
+        if (answer.ok !== true) say(root, answer.why);
     }
 
     // The end of a resize: the delta is taken from the place of the release against the place of
@@ -381,11 +386,11 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         if (out.x === ended.row.x && out.y === ended.row.y
                 && out.w === ended.row.w && out.h === ended.row.h) return;
 
-        const answer = session.applyEdit({
+        const answer = session.applyEdits([{
             kind: 'setPosition',
             control: ended.name,
             value: fileRectOf(ended.row, out, ended.absolute),
-        });
+        }]);
         if (answer.ok !== true) say(root, answer.why);
     }
 
@@ -485,13 +490,16 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
 
         const clamped = clampDelta(table.rows, names, delta);
         if (clamped[0] === 0 && clamped[1] === 0) return;
-        let failure = '';
+        const edits = [];
         for (const name of names) {
-            const value = filePositionOf(table.absolute.get(name), clamped, table.absolute);
-            const answer = session.applyEdit({ kind: 'setPosition', control: name, value });
-            if (answer.ok !== true && failure === '') failure = answer.why;
+            edits.push({
+                kind: 'setPosition',
+                control: name,
+                value: filePositionOf(table.absolute.get(name), clamped, table.absolute),
+            });
         }
-        if (failure !== '') say(root, failure);
+        const answer = session.applyEdits(edits);
+        if (answer.ok !== true) say(root, answer.why);
     }
 
     // The wheel: the sum of the small deltas since the last step, and the timer that drops it.
@@ -560,14 +568,6 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         root.scrollTop += scaled.top + fileY * zoom - clientY;
     }
 
-    // True when TARGET is a field the keys belong to: an input, a textarea, a select, or anything
-    // contentEditable. The keyboard of the canvas leaves such a key to the page.
-    function isField(target) {
-        if (!(target instanceof Element)) return false;
-        const tag = target.tagName;
-        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
-    }
-
     // The end of a gesture, every way it ends: the guides come down and the snap text is said
     // empty, so the bar's default comes back - beside the handles, which are shown again.
     function endSnap() {
@@ -620,6 +620,17 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             }
         },
     };
+}
+
+// ===========================================================================
+// True when TARGET is a field the keys belong to: an input, a textarea, a select, or anything
+// contentEditable. The keyboard of the canvas leaves such a key to the page, and the page's own
+// keys - the undo and the redo - leave it to the field as well.
+// Exported for the page of Task 22, which asks the same question of a key.
+export function isField(target) {
+    if (!(target instanceof Element)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 // ===========================================================================

@@ -32,6 +32,13 @@
  * one that is confirmed but refused leaves the page's edits as they are. A stat or a save the
  * server does not answer within ten seconds is said as 「服务器没有应答」; a save written whose
  * re-read fails is said as well, so a throw after the file was written is never left unheard.
+ * A call that never reached the server at all - the fetch could not connect - is said as
+ * 「无法连接到服务器」, and 「保存失败：无法连接到服务器」 for a save.
+ *
+ * 撤销 (#btnUndo, and Ctrl+Z) and 重做 (#btnRedo, and Ctrl+Y or Ctrl+Shift+Z) are the two
+ * buttons of the history: they are enabled as the session's canUndo and canRedo say - the
+ * disabled property and the grey of the mock come and go together - and a click on them is an
+ * undo or a redo. The status line says 已撤销 and 已重做.
  *
  * Nothing else is written anywhere; an open only reads the file.
  */
@@ -40,7 +47,7 @@ import { createSession } from './session.mjs';
 import { createStatusBar } from './statusbar.mjs';
 import { renderCanvas } from './canvas.mjs';
 import { renderTree } from './tree.mjs';
-import { bindGestures } from './gestures.mjs';
+import { bindGestures, isField } from './gestures.mjs';
 import { bindCommands } from './commands.mjs';
 import { confirmSave } from './dialogs.mjs';
 import { positionOf } from '../core/rectsOf.mjs';
@@ -68,6 +75,8 @@ const diagnosticsElement = document.getElementById('diag');
 const docName = document.getElementById('docName');
 const docDot = document.querySelector('.doctab .dot');
 const paletteCount = document.getElementById('palCount');
+const undoButton = document.getElementById('btnUndo');
+const redoButton = document.getElementById('btnRedo');
 
 let fileDiagnostics = [];
 let saveDiagnostics = [];
@@ -98,6 +107,11 @@ function render() {
     docName.textContent = view.name ?? '';
     if (docDot !== null) docDot.hidden = view.dirty !== true;
 
+    // The two buttons of the history say what there is to do: they are disabled, and grey, when
+    // there is nothing to undo or to redo.
+    setEnabled(undoButton, view.canUndo === true);
+    setEnabled(redoButton, view.canRedo === true);
+
     const fields = primaryFields(view);
     bar.update({
         name: view.name,
@@ -112,6 +126,15 @@ function render() {
         snapText: snapText === '' ? undefined : snapText,
     });
     renderDiagnostics(view.diagnostics.concat(fileDiagnostics, saveDiagnostics));
+}
+
+// ===========================================================================
+// A button of the toolbar and what it can do: the disabled property and the grey of the mock -
+// the class 'off' - come and go together.
+function setEnabled(button, enabled) {
+    if (button === null) return;
+    button.disabled = !enabled;
+    button.classList.toggle('off', !enabled);
 }
 
 // ===========================================================================
@@ -147,7 +170,9 @@ function renderDiagnostics(messages) {
 
 // The message a failed call shows: the answer's own, with the line of a syntax error. SAVING is
 // true for a save: a call that never reached the server - no answer, so no status - is a save
-// that failed, and is said so with its message.
+// that failed, and is said so with its message. A call that never reached the server at all - the
+// fetch could not connect, and the error carries neither a code nor a status - is said in
+// Chinese, the way the page says everything.
 function describe(err, saving = false) {
     if (err !== null && typeof err === 'object') {
         if (err.code === 'Timeout') return '服务器没有应答';
@@ -161,6 +186,9 @@ function describe(err, saving = false) {
             return typeof err.message === 'string' && err.message !== ''
                 ? `保存失败：${err.message}`
                 : '保存失败';
+        }
+        if (err.code === undefined && err.status === undefined) {
+            return saving ? '保存失败：无法连接到服务器' : '无法连接到服务器';
         }
         if (saving && !Number.isInteger(err.status)) {
             const message = typeof err.message === 'string' && err.message !== '' ? err.message : String(err);
@@ -326,11 +354,56 @@ document.addEventListener('designer-snap', (event) => {
 document.getElementById('btnSave').addEventListener('click', () => {
     void saveFile();
 });
+
+// 撤销 and 重做, and the three keys that are them: Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo.
+if (undoButton !== null) {
+    undoButton.addEventListener('click', () => {
+        undoStep();
+    });
+}
+if (redoButton !== null) {
+    redoButton.addEventListener('click', () => {
+        redoStep();
+    });
+}
+
+// One step of the history taken back, or made again: the session answers whether there was one,
+// and the status line says which of the two it was.
+function undoStep() {
+    const answer = session.undo();
+    if (answer.ok !== true) return;
+    status = '已撤销';
+    render();
+}
+
+function redoStep() {
+    const answer = session.redo();
+    if (answer.ok !== true) return;
+    status = '已重做';
+    render();
+}
+
 document.addEventListener('keydown', (event) => {
     const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
-    if (key !== 's' || !(event.ctrlKey || event.metaKey) || event.altKey) return;
-    event.preventDefault();
-    void saveFile();
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if (key === 's') {
+        event.preventDefault();
+        void saveFile();
+        return;
+    }
+    // The undo and the redo are the field's own keys when a field of the page has the focus: the
+    // field undoes its own text, the way the keyboard of the canvas leaves a key to a field.
+    if (isField(event.target)) return;
+    if (key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redoStep();
+        else undoStep();
+        return;
+    }
+    if (key === 'y') {
+        event.preventDefault();
+        redoStep();
+    }
 });
 
 // The shell is written from the session after every change: an open, an edit, a selection. A

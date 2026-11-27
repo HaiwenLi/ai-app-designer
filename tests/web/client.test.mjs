@@ -1,0 +1,41 @@
+// The client in Node (Task 22): the calls that wait on a file give up after their time, and an
+// answer that is not 2xx becomes an error with the answer's own code and status. client.mjs
+// touches no DOM and imports nothing from node:, so the conventions test it here, in Node, with
+// a fetch of its own.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createClient } from '../../src/web/client.mjs';
+
+test('stat gives up after the timeout', async () => {
+    const client = createClient({
+        token: 'test-token',
+        timeoutMs: 20,
+        fetchImpl: () => new Promise(() => {}),        // never answers
+    });
+
+    await assert.rejects(client.stat('f1'), { code: 'Timeout' });
+});
+
+test('save gives up after the timeout too', async () => {
+    const client = createClient({
+        token: 'test-token',
+        timeoutMs: 20,
+        fetchImpl: () => new Promise(() => {}),        // never answers
+    });
+
+    await assert.rejects(
+        client.save('f1', new Uint8Array([1, 2, 3]), 'abc'), { code: 'Timeout' });
+});
+
+test('an answer that is not 2xx throws the code and the status of the answer', async () => {
+    const client = createClient({
+        token: 'test-token',
+        fetchImpl: async () => ({
+            ok: false,
+            status: 409,
+            json: async () => ({ code: 'FileChanged' }),
+        }),
+    });
+
+    await assert.rejects(client.stat('f1'), { code: 'FileChanged', status: 409 });
+});
