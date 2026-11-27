@@ -22,6 +22,18 @@
  * writes the shell from the same state, so the document tab's dot, the status bar and the canvas
  * always agree.
  *
+ * With no file in the URL the page stands empty (Task 30, design 9.1): the layer #emptyState -
+ * the centred message 没有打开的文件, the 打开 button and the files opened earlier in this
+ * session, names only, one button each. 打开 asks the server for the native dialog through
+ * client.dialog() (POST /api/dialog); the page never names a path of its own - a path reaches it
+ * only inside an answer the server gave, and a file the dialog answers is opened the way boot
+ * opens one, through the same path of openFileAnswer. The files opened in this session stand in
+ * the browser's session storage, id and name only; a click on one asks the server for it by the
+ * id the server already registered. While a dialog ask is live a further ask of 打开 is turned
+ * away: the native dialog is asked for once, not once per click. The empty state takes part in
+ * the one dialog at a time of dialogs.mjs, and a state() answers `empty` for whether it stands
+ * and `recents` for the names of the session's files.
+ *
  * The status line's message is written by render() alone: the gestures announce theirs with a
  * 'designer-status' event on the canvas, the palette sets its own, and a change of the session
  * keeps the last message. The snap's sentence on the bar's own field is kept the same way, from
@@ -51,7 +63,7 @@ import { renderTree } from './tree.mjs';
 import { bindGestures, isField } from './gestures.mjs';
 import { bindCommands } from './commands.mjs';
 import { bindInspector } from './inspector.mjs';
-import { confirmSave, confirmReload, confirmJournal } from './dialogs.mjs';
+import { confirmSave, confirmReload, confirmJournal, showEmptyState } from './dialogs.mjs';
 import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
 import { bindReload } from './reload.mjs';
 import { journalKey, readJournal, writeJournal, clearJournal } from './journal.mjs';
@@ -63,7 +75,10 @@ const PALETTE_ONLY = '此版本还不能放置控件';
 const token = new URLSearchParams(location.search).get('token') ?? '';
 const fileId = new URLSearchParams(location.hash.replace(/^#/, '')).get('file');
 
-const client = createClient({ token });
+// The page's fetch is read at call time, not kept from the load of the module: 打开's call of
+// /api/dialog then goes through whatever window.fetch stands there when the click comes, which
+// is how a test answers the seam without ever opening the real dialog (Task 30).
+const client = createClient({ token, fetchImpl: (input, init) => fetch(input, init) });
 const session = createSession();
 const bar = createStatusBar(document);
 bindPositionFields(document, session);
@@ -95,6 +110,7 @@ const undoButton = document.getElementById('btnUndo');
 const redoButton = document.getElementById('btnRedo');
 let status = '';
 let snapText = '';
+let empty = null;               // the empty state's layer (Task 30), or null once a file opened
 
 // ===========================================================================
 // What the tests read: the page's one global.
@@ -114,6 +130,8 @@ function state() {
         }),
         root: view.root,
         controls: view.controls,
+        empty: empty !== null,
+        recents: readRecents().map((entry) => entry.name),
     };
 }
 
@@ -294,28 +312,160 @@ const reloadCtl = bindReload({
 });
 
 // ===========================================================================
+// The files opened earlier in this session (Task 30, design 9.1). The empty state lists their
+// names, and a click on one opens it again by the id the server already registered - the page
+// keeps the id and the name of an answer, never a path of its own. The list stands in the
+// browser's session storage, which lives as long as the tab does: that is the session the spec
+// means, and a page reopened in the same tab reads it. A storage that refuses the write leaves
+// the list as it stands, the way the journal's storage does.
+const recentsStorage = typeof sessionStorage !== 'undefined' ? window.sessionStorage : null;
+const RECENTS_KEY = 'designer.recents';
+
+// The files opened in this session, most recent first: [{ id, name }] of well-formed entries.
+function readRecents() {
+    if (recentsStorage === null) return [];
+    let text = null;
+    try {
+        text = recentsStorage.getItem(RECENTS_KEY);
+    } catch {
+        return [];
+    }
+    if (typeof text !== 'string' || text === '') return [];
+    try {
+        const list = JSON.parse(text);
+        if (!Array.isArray(list)) return [];
+        return list.filter((entry) => entry !== null && typeof entry === 'object'
+            && typeof entry.id === 'string' && typeof entry.name === 'string');
+    } catch {
+        return [];
+    }
+}
+
+// FILE counts as opened in this session from now on: its entry goes to the front, and an entry
+// of the same id - the same registration of the server - does not stand twice.
+function rememberRecent(file) {
+    if (recentsStorage === null || typeof file?.id !== 'string' || typeof file?.name !== 'string') {
+        return;
+    }
+    const rest = readRecents().filter((entry) => entry.id !== file.id);
+    try {
+        recentsStorage.setItem(RECENTS_KEY, JSON.stringify([{ id: file.id, name: file.name }, ...rest]));
+    } catch {
+        // a storage that refuses the write leaves the list as it stands
+    }
+}
+
+// ===========================================================================
 // Opening the file the URL names. A journal of the same bytes offered on the way: read before
 // the open (the open's own announce would clear it), offered while the page stands open, and
-// replayed - or thrown away - through the paths the page itself uses.
+// replayed - or thrown away - through the paths the page itself uses. With no file in the URL
+// the page stands empty instead: the empty state of design 9.1, closed by the first file that
+// opens - the dialog's or a recent's, through openFileAnswer, the one path an open takes.
 async function boot() {
     if (fileId !== null) {
         try {
-            const file = await client.file(fileId);
-            const records = journalOfOpen(file);
-            if (records !== null) journalOfferLive = true;
-            session.open(file, viewOf());
-            const controls = session.opened.model.controls;
-            if (!controls.some((control) => control.type === 'uifigure')) {
-                fileDiagnostics = [NO_APP];
-            }
-            if (records !== null) await offerJournal(file, records);
+            await openFileAnswer(await client.file(fileId));
         } catch (err) {
             journalOfferLive = false;      // a failed open offers nothing; the sync works on
             fileDiagnostics = [describe(err)];
         }
+    } else {
+        empty = showEmptyState(document.body, {
+            recents: readRecents(),
+            onOpen: () => {
+                void openFromDialog();
+            },
+            onRecent: (id) => {
+                void openRecent(id);
+            },
+        });
     }
     render();
     return state();
+}
+
+// The one path a file answer takes once the page has it, whichever way it came - the URL's id at
+// boot, the dialog's answer, a recent's id read again: the journal of the same bytes read before
+// the open, the open itself, the message for a file without a uifigure, the file counted as
+// opened in this session, and the journal offered while the page stands open. The caller closes
+// the empty state BEFORE this runs, so a journal offer is never turned away by the guard.
+async function openFileAnswer(file) {
+    const records = journalOfOpen(file);
+    if (records !== null) journalOfferLive = true;
+    session.open(file, viewOf());
+    const controls = session.opened.model.controls;
+    if (!controls.some((control) => control.type === 'uifigure')) {
+        fileDiagnostics = [NO_APP];
+    }
+    rememberRecent(file);
+    if (records !== null) await offerJournal(file, records);
+}
+
+// ===========================================================================
+// 打开 (Task 30, design 9.1): the native dialog through the server. The answer is
+// { path: null } when the owner cancelled, { path, error } when the chosen file failed the
+// server's gate, or { path, file } - and the file goes through openFileAnswer like a boot open.
+// While one ask is live a further ask is turned away: the native dialog is asked for once, not
+// once per click. An ask that fails leaves the page as it stands and says why on the diagnostics
+// line, describe's way.
+let opening = false;
+
+async function openFromDialog() {
+    if (opening) return;
+    opening = true;
+    try {
+        const answer = await client.dialog();
+        if (answer === null || typeof answer !== 'object' || typeof answer.path !== 'string') {
+            return;                    // { path: null } - the owner cancelled the dialog
+        }
+        if (answer.error !== null && typeof answer.error === 'object') {
+            fileDiagnostics = [describe(errorOfBody(answer.error))];
+            render();
+            return;
+        }
+        if (answer.file === null || typeof answer.file !== 'object') return;
+        closeEmpty();
+        await openFileAnswer(answer.file);
+        render();
+    } catch (err) {
+        fileDiagnostics = [describe(err)];
+        render();
+    } finally {
+        opening = false;
+    }
+}
+
+// A click on a file of the empty state's list: the server reads it again, by the id it already
+// registered, and the answer goes through openFileAnswer. The guard of openFromDialog applies
+// here too, so that a second open cannot start while one is on its way.
+async function openRecent(id) {
+    if (opening) return;
+    opening = true;
+    try {
+        const file = await client.file(id);
+        closeEmpty();
+        await openFileAnswer(file);
+        render();
+    } catch (err) {
+        fileDiagnostics = [describe(err)];
+        render();
+    } finally {
+        opening = false;
+    }
+}
+
+// The empty state's layer, when it stands. Taken down before a file opens, never after: while
+// the layer holds the one dialog of dialogs.mjs, a journal offer on the way would be refused.
+function closeEmpty() {
+    if (empty === null) return;
+    empty.close();
+    empty = null;
+}
+
+// The error describe() reads out of a /api/dialog error body - the server's
+// { code, message?, line? } as a thrown error would carry it.
+function errorOfBody(body) {
+    return Object.assign(new Error(typeof body.message === 'string' ? body.message : ''), body);
 }
 
 // The journal of the file an open answer names, when there is one: the records read under the
@@ -472,6 +622,12 @@ document.addEventListener('designer-snap', (event) => {
 // 保存, and Ctrl+S as the same command.
 document.getElementById('btnSave').addEventListener('click', () => {
     void saveFile();
+});
+
+// 打开 (#btnOpen): the native dialog through the server - the same ask the empty state's own
+// 打开 button makes, with its one-ask-at-a-time guard. openRecent guards the same way.
+document.getElementById('btnOpen').addEventListener('click', () => {
+    void openFromDialog();
 });
 
 // 撤销 and 重做, and the three keys that are them: Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo.

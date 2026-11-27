@@ -1,7 +1,7 @@
-// The page's shared dialogs (Task 15 save, Task 28 reload, Task 29 journal): confirmation layers
-// only build DOM and answer a choice; nothing here reads a file or calls a server. Line text uses
-// textContent, never HTML. At most one dialog is live at a time; Tab cycles within the open
-// dialog.
+// The page's shared dialogs (Task 15 save, Task 28 reload, Task 29 journal) and the page's
+// empty state (Task 30): confirmation layers only build DOM and answer a choice; nothing here
+// reads a file or calls a server. Line text uses textContent, never HTML. At most one dialog is
+// live at a time; Tab cycles within the open dialog.
 
 /**
  * SAVED = await confirmSave(ROOT, PLAN) shows the confirmation of a save and answers whether the
@@ -347,6 +347,117 @@ export function confirmSave(root, plan) {
     });
 }
 
+/**
+ * HANDLE = showEmptyState(ROOT, { onOpen, onRecent, recents = [] }) shows the page's empty state
+ * (Task 30, design 9.1): the page opened with no file in the URL, and the layer stands until a
+ * file opens. It is `#emptyState`, in the shape of the confirm dialogs - a box centred over a
+ * backdrop that covers the window - with the title 没有打开的文件, one sentence, the 打开 button
+ * `#emptyOpen`, and, when RECENTS carries entries, one button per entry under `#emptyRecents`:
+ * the entry's name as its text and the entry's id in dataset.id, as the page's session storage
+ * holds them. A click on 打开 calls ONOPEN; a click on a recent calls ONRECENT with the entry's
+ * id. The empty state takes part in the one-dialog guard: while it is live no confirm dialog
+ * opens beside it, and a second showEmptyState answers null. Tab cycles among the 打开 button
+ * and the recents, and the 打开 button starts with the focus; Esc is not bound - there is no
+ * answer to give while no file is open. HANDLE is `{ close() }`: it takes the listeners and the
+ * layer away and frees the guard; app.mjs closes it when a file has opened.
+ */
+export function showEmptyState(root, { onOpen, onRecent, recents = [] } = {}) {
+    const doc = root.ownerDocument ?? document;
+    if (liveDialog !== null) return null;
+    installStyles(doc);
+
+    const entries = Array.isArray(recents)
+        ? recents.filter((entry) => entry !== null && typeof entry === 'object'
+            && typeof entry.id === 'string' && typeof entry.name === 'string')
+        : [];
+
+    const layer = doc.createElement('div');
+    layer.id = 'emptyState';
+    layer.className = 'dlg-layer';
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+    layer.setAttribute('aria-label', '没有打开的文件');
+
+    const box = doc.createElement('div');
+    box.className = 'dlg-box dlg-empty-box';
+
+    const head = doc.createElement('div');
+    head.className = 'dlg-head';
+    const title = doc.createElement('span');
+    title.className = 'dlg-title';
+    title.textContent = '没有打开的文件';
+    head.append(title);
+
+    const msgBox = doc.createElement('div');
+    msgBox.className = 'dlg-empty-msg';
+    msgBox.textContent = '打开一个 app 的 .m 文件，或选择这个会话里打开过的文件。';
+
+    const list = doc.createElement('div');
+    list.id = 'emptyRecents';
+    const recentButtons = [];
+    for (const entry of entries) {
+        const button = doc.createElement('button');
+        button.type = 'button';
+        button.className = 'dlg-btn dlg-empty-recent';
+        button.textContent = entry.name;
+        button.dataset.id = entry.id;
+        list.append(button);
+        recentButtons.push(button);
+    }
+
+    const actions = doc.createElement('div');
+    actions.className = 'dlg-actions';
+    const open = doc.createElement('button');
+    open.type = 'button';
+    open.id = 'emptyOpen';
+    open.className = 'dlg-btn dlg-primary';
+    open.textContent = '打开';
+    actions.append(open);
+
+    box.append(head, msgBox);
+    if (recentButtons.length > 0) box.append(list);
+    box.append(actions);
+    layer.append(box);
+    root.append(layer);
+    liveDialog = layer;
+
+    const focusable = [open, ...recentButtons];
+
+    function onKeyDown(event) {
+        if (event.key !== 'Tab') return;
+        const index = focusable.indexOf(doc.activeElement);
+        if (index < 0) return;
+        event.preventDefault();
+        const next = event.shiftKey
+            ? focusable[(index + focusable.length - 1) % focusable.length]
+            : focusable[(index + 1) % focusable.length];
+        next.focus();
+    }
+
+    const recentClicks = recentButtons.map((button) => () => {
+        if (typeof onRecent === 'function') onRecent(button.dataset.id);
+    });
+    recentButtons.forEach((button, index) => button.addEventListener('click', recentClicks[index]));
+    const onOpenClick = () => {
+        if (typeof onOpen === 'function') onOpen();
+    };
+    open.addEventListener('click', onOpenClick);
+    doc.addEventListener('keydown', onKeyDown, true);
+    open.focus();
+
+    return {
+        close() {
+            if (liveDialog === layer) liveDialog = null;
+            doc.removeEventListener('keydown', onKeyDown, true);
+            open.removeEventListener('click', onOpenClick);
+            recentButtons.forEach((button, index) => {
+                button.removeEventListener('click', recentClicks[index]);
+            });
+            layer.remove();
+        },
+    };
+}
+
 // ===========================================================================
 // One change of the dialog: its line number, the old line and the new line.
 function changeBlock(doc, change) {
@@ -426,6 +537,10 @@ function installStyles(doc) {
 .dlg-primary:hover{background:#0063a4}
 .dlg-reload-box{height:auto;max-height:calc(100vh - 120px)}
 .dlg-reload-msg{padding:12px 16px;line-height:20px;color:#444}
+.dlg-empty-box{width:420px;height:auto}
+.dlg-empty-msg{padding:14px 16px;line-height:20px;color:#444;text-align:center}
+#emptyRecents{display:flex;flex-direction:column;gap:6px;padding:2px 16px 10px;max-height:240px;overflow:auto}
+.dlg-empty-recent{display:block;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 `;
     doc.head.append(style);
 }
