@@ -1,5 +1,5 @@
-// The component tree of the page (Task 14): every control of the open file, nested under its
-// parent, in file order, with its kind's icon. No node: import and no file access - the page
+// The component tree of the page (Tasks 14 and 21): every control of the open file, nested under
+// its parent, in file order, with its kind's icon. No node: import and no file access - the page
 // loads this module, and the names of the file go in as text.
 import { kindOf } from '../core/kinds.mjs';
 
@@ -44,8 +44,9 @@ const ICONS = Object.freeze({
  * through textContent, never as HTML. A selected row carries the class on.
  *
  * It binds one click on ROOT: a click on a row selects that control (session.select([name])) and
- * scrolls the canvas to the control when the page draws it. The tree and the canvas read the same
- * session, so they always select the same control.
+ * scrolls the canvas to the control when the page draws it; with Ctrl, or with Shift, held, the
+ * click toggles the control in or out of the selection instead (session.toggle(name)). The tree
+ * and the canvas read the same session, so they always select the same controls.
  *
  * The tree is drawn again after every change of the session: renderTree subscribes with
  * session.subscribe and draws once at once. destroy() removes the click listener, stops the
@@ -92,7 +93,8 @@ export function renderTree(root, session) {
         const row = event.target.closest('.trow');
         if (row === null || !root.contains(row)) return;
         const name = row.dataset.tree;
-        session.select([name]);
+        if (event.ctrlKey || event.shiftKey) session.toggle(name);
+        else session.select([name]);
         scrollToControl(root.ownerDocument, name);
     }
 

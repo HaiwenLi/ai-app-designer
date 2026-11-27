@@ -1,8 +1,9 @@
 // What every end-to-end test of the page needs (Task 16, lifted out of move.test.mjs; Step 0 of
 // Task 18 takes in what three tests had copied): the state, a control's rectangle, a file point
-// on the screen, one dispatched pointer event, a trusted click, a trusted drag from a file
-// rectangle, a press and a move left live, the lines and the terminators of a text, and the save
-// dialog's wait and changes. A test of the page imports these and writes none of its own.
+// on the screen, a trusted click at a file point, one dispatched pointer event, a trusted click
+// of an element, a trusted drag from a file rectangle, a press and a move left live, the lines
+// and the terminators of a text, and the save dialog's wait and changes. A test of the page
+// imports these and writes none of its own.
 
 // The page's state, as window.designer.state() holds it.
 export async function stateOf(tool) {
@@ -26,6 +27,14 @@ export function centreOf(root, rect, zoom = 1) {
     return screenPoint(root, rect[0] + rect[2] / 2, rect[1] + rect[3] / 2, zoom);
 }
 
+// A trusted click at the file point POINT ([x, y]), as the owner would click it, with the keys
+// of MODIFIERS ('ctrl', 'shift') held. ZOOM is the page's zoom (1 until Task 19), passed to
+// screenPoint as the other helpers pass it.
+export async function clickPoint(tool, root, point, { modifiers = [], zoom = 1 } = {}) {
+    const at = screenPoint(root, point[0], point[1], zoom);
+    await tool.page.click(at.x, at.y, { modifiers });
+}
+
 // One pointer event, dispatched on the element SELECTOR names - the control itself, a handle, or
 // the body - because the driver's drag has no step between a press and its release. The place is
 // taken from the control's box, as the page's own pointer events would carry it.
@@ -42,10 +51,11 @@ export async function pointerEvent(tool, selector, type, x, y, pointerId = 7) {
 }
 
 // A trusted click at the centre of the box of the element SELECTOR names, as the owner would
-// click it.
-export async function clickElement(tool, selector) {
+// click it, with the keys of MODIFIERS held. An empty list clicks with none, as the driver's
+// click takes an empty list for the bits of none.
+export async function clickElement(tool, selector, modifiers = []) {
     const box = await tool.page.box(selector);
-    await tool.page.click(box.x + box.w / 2, box.y + box.h / 2);
+    await tool.page.click(box.x + box.w / 2, box.y + box.h / 2, { modifiers });
 }
 
 // A trusted drag from the centre of the file rectangle RECT by [dx, dy], in file pixels - y up in

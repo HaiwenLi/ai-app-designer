@@ -14,7 +14,8 @@
  * edits and selection, and diagnostics holds the layout's messages first and the file's own after
  * them. A file that is not 2xx, and an app with no uifigure in createComponents, puts a message on
  * the diagnostics line and draws nothing; a click on a leaf of the palette marks that leaf and the
- * status line says that this version cannot place a control. renderCanvas draws the controls,
+ * status line says that this version cannot place a control, and a press anywhere on the canvas
+ * takes the mark off. renderCanvas draws the controls,
  * renderTree fills the component tree, and bindGestures gives the canvas its click and drag; all
  * three read the session, and render() writes the shell from the same state, so the document
  * tab's dot, the status bar and the canvas always agree.
@@ -297,6 +298,12 @@ palette.addEventListener('click', (event) => {
     markPaletteLeaf(leaf);
     status = PALETTE_ONLY;
     render();
+});
+
+// A press anywhere on the canvas - a control or the empty canvas - takes the palette's mark off
+// (the review of slice 1 found a click on the empty canvas leaving a leaf marked).
+document.getElementById('canvas').addEventListener('pointerdown', () => {
+    markPaletteLeaf(null);
 });
 
 // A gesture's own sentence on the status line, from bindGestures.

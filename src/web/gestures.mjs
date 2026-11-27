@@ -1,12 +1,15 @@
-// The gestures of the page (Tasks 14, 16, 17 and 18): a press selects the smallest control under
-// the point, a drag moves the selection inside its parents and snaps it, a press on a resize
-// handle resizes the single selection, the arrow keys nudge the selection and Esc ends a gesture
-// in progress, and the release records one operation per control. No node: import and no file
-// access - the page loads this module.
+// The gestures of the page (Tasks 14, 16, 17, 18 and 21): a press selects the smallest control
+// under the point - with Ctrl or Shift it toggles the control in or out of the selection - a
+// press on the empty canvas draws a rubber band that selects what it fully encloses, a drag
+// moves the selection inside its parents and snaps it, a press on a resize handle resizes the
+// single selection, the arrow keys nudge the selection and Esc ends a gesture in progress, and
+// the release records one operation per control. No node: import and no file access - the page
+// loads this module.
 import { rectsOf, canMove, clampDelta } from '../core/rectsOf.mjs';
 import { resizeRect, clampResizeDelta } from '../core/resizeRect.mjs';
 import { controlRects } from '../core/controlRects.mjs';
 import { selectAt } from '../core/selectAt.mjs';
+import { selectInBand } from '../core/selectInBand.mjs';
 import { dragDelta } from '../core/snapMove.mjs';
 import { METRICS } from '../core/metrics.mjs';
 import { stepFrom } from './zoom.mjs';
@@ -22,16 +25,20 @@ const WHEEL_DROP_MS = 500;
  *
  *   - pointerdown  the event's place relative to #appRoot, divided by the zoom and with y flipped,
  *                  is a point of the app-root frame and goes to selectAt over the rectangles of
- *                  the controls the page draws. A control under the point becomes the selection
- *                  (session.select([name])) - a hit on empty canvas clears it (session.select([])).
- *                  A press that lands on a control already selected keeps the whole selection.
- *                  A press whose target is a resize handle (a .hh with data-handle) starts a
- *                  resize of the single selected control instead of a drag: the selection stays
- *                  as it is, and the gesture holds the handle and the control's row as the press
- *                  caught it. A press on a handle changes no selection. Every press is
- *                  cancelled - preventDefault - and the cancel keeps the browser from taking the
- *                  focus out of a field, so the press blurs first whatever holds the focus
- *                  outside ROOT: a press on the canvas gives the canvas its keys back.
+ *                  the controls the page draws. A press without Ctrl or Shift selects the control
+ *                  under the point alone (session.select([name])) - unless that control is already
+ *                  one of the selection, which is kept whole, so a group is dragged from any of
+ *                  its members. A press with Ctrl, or with Shift, on a control toggles it in or
+ *                  out of the selection (session.toggle(name)), and a drag that follows moves
+ *                  whatever the toggle left selected. A hit on empty canvas - with a modifier or
+ *                  without - starts a rubber band instead of selecting. A press whose target is a
+ *                  resize handle (a .hh with data-handle) starts a resize of the single selected
+ *                  control instead of a drag: the selection stays as it is, and the gesture holds
+ *                  the handle and the control's row as the press caught it. A press on a handle
+ *                  changes no selection. Every press is cancelled - preventDefault - and the
+ *                  cancel keeps the browser from taking the focus out of a field, so the press
+ *                  blurs first whatever holds the focus outside ROOT: a press on the canvas gives
+ *                  the canvas its keys back.
  *   - pointermove  a drag moves the selection as one: the delta of EVERY drag is dragDelta(rows,
  *                  the names that move, the pointer's delta, { snap: options.snapOn(),
  *                  grid: options.gridOn() }) - the grid first, the snap second, clampDelta
@@ -97,10 +104,20 @@ const WHEEL_DROP_MS = 500;
  * lostpointercapture - are heard on the document, not on ROOT, so a release anywhere in the page
  * ends the gesture and a lost capture does not leave it live.
  *
- * While any gesture is live - a drag or a resize - the overlay of the handles is hidden, and it
- * is shown again when the gesture ends: renderCanvas holds the overlay, and the gesture says
- * 'hide' and 'show' with a 'designer-handles' CustomEvent on ROOT. The review of Task 14 found
- * the handles standing at the rectangle of before a drag.
+ * While any gesture is live - a drag, a resize or a band - the overlay of the handles is hidden,
+ * and it is shown again when the gesture ends: renderCanvas holds the overlay, and the gesture
+ * says 'hide' and 'show' with a 'designer-handles' CustomEvent on ROOT. The review of Task 14
+ * found the handles standing at the rectangle of before a drag.
+ *
+ * The band of a press on the empty canvas is one div.band inside #appRoot, from the press to the
+ * pointer, in file pixels: a dashed outline that keeps its 1 px on the screen at every zoom (the
+ * stylesheet divides by --zoom), and takes no pointer. The selection is not touched before the
+ * release. At the release the band's rectangle [x y w h] in the app-root frame - the smaller x
+ * and y, the distances - goes to selectInBand over the rows as the press caught them, and what
+ * it fully encloses, in the table's order, replaces the selection (session.select(names)). A
+ * band that ends where it began is a click on the empty canvas and clears the selection. The
+ * band is taken down at every end of the gesture - the release, a cancelled pointer, a lost
+ * capture, Esc, destroy().
  *
  * The guides of a snap are div.gd.v and div.gd.h inside #appRoot: a vertical guide at the pos,
  * spanning the app root's height, a horizontal one at the root's height less the pos, spanning
@@ -133,8 +150,8 @@ const WHEEL_DROP_MS = 500;
  * that sentence, so nothing else is global.
  *
  * Nothing is written anywhere and nothing from the file is evaluated. destroy() removes the
- * pointer listeners and the keyboard's keydown, clears any translation or resize that is on the
- * screen and drops the gesture in progress; it is idempotent.
+ * pointer listeners and the keyboard's keydown, clears any translation, resize or band that is
+ * on the screen and drops the gesture in progress; it is idempotent.
  */
 export function bindGestures(root, session, { snapOn = () => true, gridOn = () => false } = {}) {
     let stopped = false;
@@ -181,12 +198,13 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         const hit = selectAt(table.rows, point);
         event.preventDefault();
 
-        if (hit === '') {
-            gesture = null;
-            session.select([]);
-            return;
+        if (hit === '') return startBand(event, point, table, view);
+
+        if (event.ctrlKey || event.shiftKey) {
+            session.toggle(hit);
+        } else if (!view.selection.includes(hit)) {
+            session.select([hit]);
         }
-        if (!view.selection.includes(hit)) session.select([hit]);
 
         // The drag moves the whole selection, each control measured from where it is now.
         const now = session.state();
@@ -245,6 +263,21 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         capture(event);
     }
 
+    // A press on the empty canvas - a modifier changes nothing here: a band replaces - starts a
+    // rubber band. The selection is left as it is until the release; the band goes up at once,
+    // a point at the press.
+    function startBand(event, point, table, view) {
+        gesture = {
+            kind: 'band',
+            start: point,
+            rows: table.rows,
+        };
+        listenForEnd(true);
+        showHandles(root, false);
+        showBand(root.querySelector('#appRoot'), view, point, point);
+        capture(event);
+    }
+
     function onPointerMove(event) {
         if (stopped || gesture === null) return;
         const canvas = root.querySelector('#appRoot');
@@ -254,6 +287,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         const raw = [point[0] - gesture.start[0], point[1] - gesture.start[1]];
 
         if (gesture.kind === 'resize') return moveResize(raw, view);
+        if (gesture.kind === 'band') return showBand(canvas, view, gesture.start, point);
 
         const drag = dragDelta(gesture.rows, gesture.movable.map((item) => item.name), raw, snapOptions());
 
@@ -299,6 +333,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         listenForEnd(false);
         releaseCapture(event);
         if (ended.kind === 'resize') endResize(ended, event);
+        else if (ended.kind === 'band') endBand(ended, event);
         else endDrag(ended, event);
         endSnap();
         showHandles(root, true);
@@ -354,12 +389,36 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         if (answer.ok !== true) say(root, answer.why);
     }
 
+    // The end of a band: the band goes off the screen, and the rectangle from the press to the
+    // place of the release - the smaller x and y, the distances - selects what it fully
+    // encloses, over the rows as the press caught them. A band that ends where it began is a
+    // click on the empty canvas and clears the selection.
+    function endBand(ended, event) {
+        removeBand(root);
+        const canvas = root.querySelector('#appRoot');
+        if (canvas === null) return;
+        const view = session.state();
+        const point = filePoint(event, canvas.getBoundingClientRect(), view.zoom);
+        if (point[0] === ended.start[0] && point[1] === ended.start[1]) {
+            session.select([]);
+            return;
+        }
+        const band = [
+            Math.min(ended.start[0], point[0]),
+            Math.min(ended.start[1], point[1]),
+            Math.abs(point[0] - ended.start[0]),
+            Math.abs(point[1] - ended.start[1]),
+        ];
+        session.select(selectInBand(ended.rows, band));
+    }
+
     function onPointerCancel() {
         if (gesture === null) return;
         const ended = gesture;
         gesture = null;
         listenForEnd(false);
         if (ended.kind === 'resize') restoreResize(ended);
+        else if (ended.kind === 'band') removeBand(root);
         else translate(ended.movable, [0, 0]);
         endSnap();
         showHandles(root, true);
@@ -554,6 +613,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
                 const ended = gesture;
                 gesture = null;
                 if (ended.kind === 'resize') restoreResize(ended);
+                else if (ended.kind === 'band') removeBand(root);
                 else translate(ended.movable, [0, 0]);
                 endSnap();
                 showHandles(root, true);
@@ -731,6 +791,35 @@ function snapSentence(drag) {
     const word = drag.by === 'snap' ? '吸附' : '网格';
     const signed = (n) => (n > 0 ? `+${n}` : String(n));
     return `${word} x ${signed(Math.round(drag.correction[0]))} px · y ${signed(Math.round(drag.correction[1]))} px`;
+}
+
+// ===========================================================================
+// The band of a press on the empty canvas: one div.band inside #appRoot, from START to POINT, in
+// file pixels - left and width across, top the app root's height less the higher of the two y's,
+// the file counting y up. It takes no pointer and keeps its 1 px outline on the screen at every
+// zoom (the stylesheet divides by --zoom); the classes are the stylesheet's .band.
+function showBand(canvas, view, start, point) {
+    let band = canvas.querySelector('.band');
+    if (band === null) {
+        band = canvas.ownerDocument.createElement('div');
+        band.className = 'band';
+        canvas.append(band);
+    }
+    band.style.left = `${Math.min(start[0], point[0])}px`;
+    band.style.top = `${view.root[1] - Math.max(start[1], point[1])}px`;
+    band.style.width = `${Math.abs(point[0] - start[0])}px`;
+    band.style.height = `${Math.abs(point[1] - start[1])}px`;
+}
+
+// ===========================================================================
+// Takes the band off the canvas, at every end of a band gesture - the release, a cancelled
+// pointer, a lost capture, Esc, destroy(). ROOT is the page's scroll container #canvas, for
+// #appRoot may itself be gone.
+function removeBand(root) {
+    const canvas = root.querySelector('#appRoot');
+    if (canvas !== null) {
+        for (const element of canvas.querySelectorAll('.band')) element.remove();
+    }
 }
 
 // ===========================================================================

@@ -148,6 +148,10 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 .gd{position:absolute;background:var(--guide);pointer-events:none}
 .gd.v{width:calc(1px / var(--zoom, 1))}
 .gd.h{height:calc(1px / var(--zoom, 1))}
+/* The rubber band of a press on the empty canvas (Task 21): a dashed 1 px outline on the screen
+   at every zoom - the gesture places it in file pixels inside #appRoot - and it takes no
+   pointer. */
+.band{position:absolute;border:calc(1px / var(--zoom, 1)) dashed var(--sel);pointer-events:none}
 
 /* ---------- 画布里的控件 ---------- */
 /* 控件的画法在 controls.css：本任务把示例 app 的那一套规则移了过去，改成按种类画。 */

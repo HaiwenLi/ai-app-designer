@@ -90,6 +90,10 @@ import { fittingStep } from './zoom.mjs';
  *                   nothing changes.
  *   select(names)   replaces the selection with NAMES (string[]) and announces it; a selection
  *                   that is already exactly NAMES is left alone.
+ *   toggle(name)    the one rule of a click with Ctrl or Shift: NAME out of the selection comes
+ *                   in at its end, which makes it the primary; a name in it goes out; the others
+ *                   keep their order. It announces through subscribe, does not grow version, and
+ *                   answers the selection.
  *   state()         { id, name, version, dirty, selection, zoom, saveTime, root, controls,
  *                   diagnostics } - the part of the page's state the session alone knows. dirty is
  *                   pending being non-empty, selection a copy of selection, zoom a number of
@@ -325,6 +329,19 @@ export function createSession() {
             }
             selection = next;
             notify();
+        },
+
+        // The one rule of a click with Ctrl or Shift (Task 21), for the canvas and the tree
+        // alike: a control out of the selection comes in at its end, which makes it the
+        // primary; a control in it goes out; the others keep their order. The model did not
+        // change, so the version does not grow - the change is announced with subscribe alone,
+        // and the selection is answered.
+        toggle(name) {
+            if (typeof name !== 'string') return selection.slice();
+            const rest = selection.filter((entry) => entry !== name);
+            selection = rest.length === selection.length ? [...selection, name] : rest;
+            notify();
+            return selection.slice();
         },
 
         setZoom(value) {
