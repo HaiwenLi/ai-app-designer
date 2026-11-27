@@ -87,6 +87,30 @@ test('open clears what the last file left', async () => {
     assert.equal(state.zoom, 1);
 });
 
+test('add callback is queued through apply edit', async () => {
+    const bytes = await fixtureBytes('mini_app.m');
+    const session = createSession();
+    session.open({
+        id: 'f1',
+        name: 'mini_app.m',
+        bytes,
+        sha256: sha256Hex(bytes).toLowerCase(),
+    });
+
+    const answer = session.applyEdit({
+        kind: 'addCallback',
+        control: 'NotesArea',
+        prop: 'ValueChangedFcn',
+    });
+    assert.deepEqual(answer, { ok: true });
+    const state = session.state();
+    assert.equal(state.dirty, true);
+    assert.equal(session.pending.size, 1);
+    const op = [...session.pending.values()][0];
+    assert.equal(op.kind, 'addCallback');
+    assert.equal(op.method, 'NotesAreaValueChanged');
+});
+
 test('an edit that changes nothing makes no step', async () => {
     const { session } = await openedSession();
 

@@ -4,8 +4,6 @@
 // touched. v1's deleteIfThere has no port for that reason, and its readFixtureModel is
 // readFixtureModel here. The operations that must FAIL are built by hand, not by makeOp: makeOp
 // refuses them, and validateSave may not trust that the pending operations came from makeOp.
-// testAnInsertedCallbackDoesNotDisturbTheUnownedLines needs addCallback and is deferred to Task 26,
-// as PORTED.md says.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
@@ -185,6 +183,19 @@ test('an unowned statement inside an unowned block is found', () => {
     assert.ok(m.unowned.length > 1, 'the block and the statement inside it are both unowned');
     const report = validateSave(m, [], m.src.bytes);
     assert.ok(report.ok, 'an unchanged file with nested unowned statements is valid');
+    assert.equal(report.problems.length, 0);
+});
+
+test('an inserted callback does not disturb the unowned lines', async () => {
+    const m = await readFixtureModel();
+    assert.ok(Math.min(...m.unowned.map((statement) => statement.line)) > 70,
+        'the fixture places its unowned lines below the insertion point');
+
+    const [op, reason] = makeOp(m, 'addCallback', 'NotesArea', 'ValueChangedFcn', '');
+    assert.equal(reason, '');
+
+    const report = validateSave(m, op, m.src.bytes);
+    assert.ok(report.ok);
     assert.equal(report.problems.length, 0);
 });
 

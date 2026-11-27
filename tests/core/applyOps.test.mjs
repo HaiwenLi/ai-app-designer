@@ -1,7 +1,6 @@
 // v1's tests/applyOps_test.m: planning one edit of a model and replaying it. Nothing is written to
 // a file - applyOps answers a new model and the model given is never changed - and nothing of a
-// file's text is ever evaluated. Four of v1's tests need addCallback and are deferred to Task 26,
-// and so is the addCallback case of 'make op refuses unsafe operations', which PORTED.md says.
+// file's text is ever evaluated. addCallback is Task 26; PORTED.md names the rows.
 // v1 wrote its little apps into a temporary folder; the reader takes bytes, so the text becomes
 // bytes with the UTF-8 encoder and no file is touched. v1's writeApp has no port for that reason:
 // its helper here is sourceOf.
@@ -127,8 +126,9 @@ test('make op refuses unsafe operations', async () => {
     assert.equal(op.length, 0);
     assert.notEqual(reason, '');
 
-    // v1's case here - a callback that is already bound - needs addCallback and is deferred to
-    // Task 26 with the four tests that need it.
+    [op, reason] = makeOp(m, 'addCallback', 'StartButton', 'ButtonPushedFcn', '');
+    assert.equal(op.length, 0);
+    assert.notEqual(reason, '');
 
     // a control the file does not create
     [op, reason] = makeOp(m, 'setProperty', 'Nope', 'Text', "'x'");
@@ -190,6 +190,140 @@ test('on the OTF app an edit of UIFigure.Position is refused, because later line
     const [, why] = makeOp(model, 'setPosition', 'UIFigure', [10, 20, 1193, 962], '');
     assert.notEqual(why, '');
     assert.match(why, /119[34]/);                  // the overriding line is named
+});
+
+test('add callback inserts binding and method', async () => {
+    const m = await readFixtureModel();
+
+    const [op, reason] = makeOp(m, 'addCallback', 'NotesArea', 'ValueChangedFcn', '');
+    assert.equal(reason, '');
+    assert.equal(op.kind, 'addCallback');
+    assert.equal(op.method, 'NotesAreaValueChanged');
+
+    const notes = m.controls.find((control) => control.name === 'NotesArea');
+    const lastPropLine = Math.max(...notes.props.map((prop) => prop.line));
+    assert.equal(op.line, lastPropLine,
+        'the binding is anchored on the last property line of the control');
+    assert.equal(op.text,
+        '            app.NotesArea.ValueChangedFcn = createCallbackFcn(app, @NotesAreaValueChanged, true);');
+
+    const [m2, report] = applyOps(m, op);
+    assert.equal(report.applied[0], true);
+
+    const bindingAt = m2.lines.indexOf(op.text);
+    assert.equal(bindingAt + 1, lastPropLine + 1,
+        'the binding line follows the last property line');
+
+    const lastMethod = m.methods.find((method) => method.name === 'StartButtonButtonPushedFcn');
+    const comment = '        % Value changed function: NotesArea';
+    const commentAt = m2.lines.indexOf(comment);
+    assert.notEqual(commentAt, -1, 'the comment line of the method is there');
+    assert.equal(m2.lines[commentAt - 1], m.lines[lastMethod.endLine - 1],
+        'the method stands at the end of the callbacks block');
+    assert.equal(m2.lines[commentAt + 1], '        function NotesAreaValueChanged(app, event)');
+    assert.equal(m2.lines[commentAt + 2], '            ',
+        'the body of the method stays empty');
+    assert.equal(m2.lines[commentAt + 3], '        end');
+    assert.equal(m2.lines[commentAt + 4], m.lines[lastMethod.endLine],
+        'the line that followed the callbacks block still follows the method');
+
+    const method2 = m2.methods.filter((method) => method.name === 'NotesAreaValueChanged');
+    assert.equal(method2.length, 1, 'the new method is in the model');
+    assert.deepEqual(method2[0].body, ['            ']);
+});
+
+test('callback method goes beside the callbacks', () => {
+    const text = [
+        'classdef LaterMethodApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        "            app.B = uibutton(app.UIFigure, 'Text', 'x');",
+        '            app.L = uiaxes(app.UIFigure);',
+        '            app.L.Position = [10 10 200 100];',
+        '            app.B.ButtonPushedFcn = createCallbackFcn(app, @BButtonPushed, true);',
+        '        end',
+        '    end',
+        '    methods (Access = private)',
+        '        function BButtonPushed(app, event)',
+        '        end',
+        '    end',
+        '    methods (Access = public)',
+        '        function delete(app)',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+    const m = parseComponents(sourceOf(text));
+
+    const [op, reason] = makeOp(m, 'addCallback', 'L', 'ButtonDownFcn', '');
+    assert.equal(reason, '');
+    const [m2, report] = applyOps(m, op);
+    assert.equal(report.applied[0], true);
+
+    const comment = '        % Button down function: L';
+    const commentAt = m2.lines.indexOf(comment);
+    assert.notEqual(commentAt, -1, 'the comment line of the method is there');
+
+    const lastCallback = m2.methods.find((method) => method.name === 'BButtonPushed');
+    assert.equal(commentAt, lastCallback.endLine,
+        'the method starts right after the last callback method');
+
+    const deleteAt = m2.lines.indexOf('        function delete(app)');
+    assert.notEqual(deleteAt, -1);
+    assert.ok(commentAt + 3 < deleteAt,
+        'the new method stands before delete(app), not after it');
+    assert.equal(m2.lines[commentAt + 3], '        end',
+        'the new method ends before the next method starts');
+});
+
+test('add callback follows the creation line when there are no properties', () => {
+    const text = [
+        'classdef BareApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Bare = uibutton(app.UIFigure);',
+        '        end',
+        '    end',
+        '    methods (Access = private)',
+        '        function UnusedFcn(app, event)',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+    const m = parseComponents(sourceOf(text));
+
+    const bare = m.controls.find((control) => control.name === 'Bare');
+    assert.equal(bare.props.length, 0, 'the fixture control has no property lines');
+
+    const [op, reason] = makeOp(m, 'addCallback', 'Bare', 'ButtonPushedFcn', '');
+    assert.equal(reason, '');
+    assert.equal(op.line, bare.createLine,
+        'the binding is anchored on the creation line');
+
+    const [m2, report] = applyOps(m, op);
+    assert.equal(report.applied[0], true);
+    assert.equal(m2.lines[bare.createLine], op.text,
+        'the binding line follows the creation line');
+    assert.equal(m2.lines[bare.createLine + 1], m.lines[bare.createLine],
+        'and the next line still follows it');
+});
+
+test('later operations shift after an insertion', async () => {
+    const m = await readFixtureModel();
+
+    const [op1] = makeOp(m, 'addCallback', 'NotesArea', 'ValueChangedFcn', '');
+    const [op2] = makeOp(m, 'setProperty', 'ListBox', 'Items', "{'x', 'y'}");
+    assert.ok(op2.line > op1.line,
+        'the fixture places the Items line after the binding anchor');
+
+    const [m2, report] = applyOps(m, [op1, op2]);
+    assert.deepEqual(report.applied, [true, true]);
+    assert.equal(m2.lines[op2.line], "            app.ListBox.Items = {'x', 'y'};",
+        'the property line moved one line down, past the inserted binding');
 });
 
 test('on the OTF app an edit of UIFigure.Icon is refused, because an unowned block assigns it', async (t) => {

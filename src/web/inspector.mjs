@@ -2,6 +2,7 @@
 // the core path; the page loads this module.
 import { propertyTable } from '../core/propertyTable.mjs';
 import { literalInfo } from '../core/literalInfo.mjs';
+import { callbackMethodName } from '../core/callbackMethodName.mjs';
 import { canMove, positionOf } from '../core/rectsOf.mjs';
 import { attachPositionInput } from './statusbar.mjs';
 
@@ -65,7 +66,7 @@ const REFUSALS_ZH = new Map([
  * Deviations from v1 (buildWindow refreshInspector):
  *   - no live uifigure: refusal uses literalInfo, kindAccepts and makeOp instead of
  *     applyValueToComponent.
- *   - 添加回调 is disabled until Task 26 serves addCallback.
+ *   - 添加回调 plans addCallback through session.applyEdit; refusal lands in the row.
  *   - X/Y/宽/高 accept typing when canMove is true; Enter applies setPosition, Esc restores.
  *   - multi-select shows a short message, not v1's nudge row.
  */
@@ -244,12 +245,25 @@ function appendRow(parent, control, row, model, controlName, session) {
         text.className = 'ro';
         text.textContent = bound === '' ? '未设置' : bound;
         pv.append(text);
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'pf w';
-        btn.textContent = '添加回调';
-        btn.disabled = true;
-        pv.append(btn);
+        if (bound === '') {
+            const [proposed] = callbackMethodName(controlName, row.name);
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'pf w';
+            btn.textContent = '添加回调';
+            if (proposed !== '') btn.title = proposed;
+            btn.addEventListener('click', () => {
+                const answer = session.applyEdit({
+                    kind: 'addCallback',
+                    control: controlName,
+                    prop: row.name,
+                });
+                if (answer.ok !== true) {
+                    showFieldError(btn, reasonToChinese(answer.why));
+                }
+            });
+            pv.append(btn);
+        }
     } else if (!assigned) {
         pv.append(readOnlyNote('(not set)', '文件没有对应行，无法在此编辑'));
     } else if (!row.editable) {

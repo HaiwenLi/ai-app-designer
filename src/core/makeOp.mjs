@@ -1,6 +1,8 @@
 // Planning one edit of a model: no node: import, no DOM, no file is written, and nothing of a
 // value's text is ever evaluated - literalInfo reads it without running it.
 import { literalInfo } from './literalInfo.mjs';
+import { propertyTable } from './propertyTable.mjs';
+import { callbackMethodName } from './callbackMethodName.mjs';
 
 /**
  * [OP, REASON] = makeOp(MODEL, KIND, CONTROLNAME, ARG, VALUETEXT) plans one change to the file
@@ -32,10 +34,10 @@ import { literalInfo } from './literalInfo.mjs';
  *   a control that is placed by a grid            ('setPosition', and 'setProperty' of Position or
  *                  Layout.Row/Layout.Column: the grid owns the geometry. The control's other
  *                  literal properties stay editable.)
- *   a callback property the kind does not have    ('addCallback', Task 26)
- *   a method name that already exists in the class ('addCallback', Task 26)
- *   a method name that is not a legal identifier or is a keyword ('addCallback', Task 26)
- *   a callback that is already bound               ('addCallback', Task 26)
+ *   a callback property the kind does not have    ('addCallback')
+ *   a method name that already exists in the class ('addCallback')
+ *   a method name that is not a legal identifier or is a keyword ('addCallback')
+ *   a callback that is already bound               ('addCallback')
  *   a property the file never assigns              ('setProperty': an operation is line-anchored, so
  *                  a property without a line has nothing to anchor on; only 'addCallback' inserts
  *                  lines.)
@@ -43,14 +45,8 @@ import { literalInfo } from './literalInfo.mjs';
  *                  real app writes a literal UIFigure.Position and then centers it with round(...),
  *                  so editing the literal would not move the window.
  *   a control the file does not create, or a kind that is not one of the three
- *   the kind 'addCallback' itself, until Task 26 serves it
  *
  * Deviations from v1 (uid.makeOp):
- *   - the kind 'addCallback' is not served in this version. makeOp refuses it with the sentence
- *     'the operation kind addCallback is not served in this version', and v1's makeAddCallback and
- *     its helper controlVariant are Task 26's, together with the four refusals of its own that the
- *     list above marks with Task 26. v1's sentence for a kind that is not one of the three stays
- *     as it is, so it still names addCallback among the three.
  *   - a struct became a plain object and each struct array an array of plain objects; the arrays of
  *     props, callbacks, unowned, methods and controls are the reader's own arrays.
  *   - v1's asChar is kept, under its name: a value that is not a string is no text at all.
@@ -98,9 +94,7 @@ export function makeOp(model, kind, controlName, arg, valueText) {
         case 'setPosition':
             return makeSetPosition(model, control, arg);
         case 'addCallback':
-            // Task 26 replaces this refusal with v1's dispatch to makeAddCallback.
-            reason = 'the operation kind addCallback is not served in this version';
-            return [op, reason];
+            return makeAddCallback(model, control, arg);
         default:
             reason = `the operation kind ${kind} is not one of setProperty, setPosition, addCallback`;
             return [op, reason];
@@ -201,6 +195,99 @@ function makeSetPosition(model, control, pos) {
         method: '',
     };
     return [op, reason];
+}
+
+// ===========================================================================
+// Plan the binding line and the empty method of a callback.
+function makeAddCallback(model, control, propName) {
+    let op = [];
+    let reason = '';
+    propName = asChar(propName);
+
+    const variant = controlVariant(control);
+    const allowed = propertyTable(control.type, false, variant);
+    let allowedNames = [];
+    if (allowed.length > 0) {
+        allowedNames = allowed.filter((row) => row.kind === 'callback').map((row) => row.name);
+    }
+    let has = false;
+    if (allowedNames.length > 0) {
+        has = allowedNames.includes(propName);
+    }
+    if (!has) {
+        if (variant === '') {
+            reason = `a ${control.type} has no callback property ${propName}, so that callback cannot be added`;
+        } else {
+            reason = `a ${control.type} of style ${variant} has no callback property ${propName}, so that callback cannot be added`;
+        }
+        return [op, reason];
+    }
+
+    const bound = control.callbacks.filter((cb) => cb.prop === propName);
+    if (bound.length > 0) {
+        reason = `the callback ${propName} of ${control.name} is already bound, to the method ${bound[0].method}`;
+        return [op, reason];
+    }
+
+    const [methodName, nameReason] = callbackMethodName(control.name, propName);
+    if (methodName === '') {
+        reason = nameReason;
+        return [op, reason];
+    }
+
+    const taken = [...model.methods.map((method) => method.name),
+        ...model.controls.map((entry) => entry.name)];
+    if (taken.includes(methodName)) {
+        let k = 2;
+        while (taken.includes(`${methodName}${k}`)) k += 1;
+        const suggestion = `${methodName}${k}`;
+        reason = `the method name ${methodName} already exists in the class; ${suggestion} does not exist yet`;
+        return [op, reason];
+    }
+
+    const line = control.props.length === 0
+        ? control.createLine
+        : Math.max(...control.props.map((prop) => prop.line));
+    const expect = model.lines[line - 1];
+    const text = `${control.indent}app.${control.name}.${propName} = createCallbackFcn(app, @${methodName}, true);`;
+
+    op = {
+        kind: 'addCallback',
+        control: control.name,
+        prop: propName,
+        line,
+        expect,
+        text,
+        method: methodName,
+    };
+    return [op, reason];
+}
+
+// ===========================================================================
+// The creation variant of a control, from its creation args.
+function controlVariant(control) {
+    let variant = '';
+    if (control === null || typeof control !== 'object' || !Array.isArray(control.args)
+            || typeof control.type !== 'string') {
+        return variant;
+    }
+    let words = [];
+    if (control.type === 'uibutton') {
+        words = ['push', 'state'];
+    } else if (control.type === 'uieditfield') {
+        words = ['text', 'numeric'];
+    } else {
+        return variant;
+    }
+    if (control.args.length === 0) return variant;
+    const names = control.args.map((arg) => arg.name);
+    for (const word of words) {
+        if (names.includes(word)) {
+            variant = word;
+            return variant;
+        }
+    }
+    return variant;
 }
 
 // ===========================================================================

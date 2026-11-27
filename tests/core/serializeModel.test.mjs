@@ -9,6 +9,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readAppSource, sourceBytes } from '../../src/core/readAppSource.mjs';
 import { serializeModel } from '../../src/core/serializeModel.mjs';
+import { parseComponents } from '../../src/core/parseComponents.mjs';
+import { makeOp } from '../../src/core/makeOp.mjs';
+import { applyOps } from '../../src/core/applyOps.mjs';
 import { fixtureBytes, forEachCorpusFile } from '../helpers/env.mjs';
 
 test('round trip is byte exact', async () => {
@@ -46,6 +49,45 @@ test('mixed endings survive', () => {
     assert.equal(serializeModel({ src }), src.text, 'every line keeps its own ending');
 
     assert.deepEqual([...sourceBytes(src)], [...bytes]);
+});
+
+test('inserted line takes the terminator of the line it follows', () => {
+    const bytes = new TextEncoder().encode(mixedAppText());
+    const src = readAppSource(bytes, 'mixed_app.m');
+    const m = parseComponents(src);
+
+    const crlf = '\r\n';
+    const lf = '\n';
+
+    const [op, reason] = makeOp(m, 'addCallback', 'Label', 'ValueChangedFcn', '');
+    assert.equal(reason, '');
+    assert.equal(src.terminators[op.line - 1], crlf);
+
+    const [m2, report] = applyOps(m, op);
+    assert.equal(report.applied[0], true);
+
+    const bindingAt = m2.lines.indexOf(op.text);
+    assert.equal(m2.src.terminators[bindingAt], crlf,
+        'the inserted binding takes the terminator of the line it follows');
+    assert.equal(m2.src.terminators[bindingAt + 1], lf,
+        'the old createComponents end keeps its own LF');
+
+    const commentAt = m2.lines.indexOf('        % Value changed function: Label');
+    assert.notEqual(commentAt, -1);
+    for (let k = 0; k < 4; k += 1) {
+        assert.equal(m2.src.terminators[commentAt + k], crlf,
+            `inserted method line ${k + 1} takes the CRLF of the line it follows`);
+    }
+    assert.equal(m2.src.terminators[commentAt + 4], lf,
+        'the old methods-block end keeps its own LF');
+
+    assert.equal(m2.lines.length, m.lines.length + 5);
+    assert.equal(m2.src.terminators.filter((t) => t === crlf).length,
+        src.terminators.filter((t) => t === crlf).length + 5);
+    assert.equal(m2.src.terminators.filter((t) => t === lf).length,
+        src.terminators.filter((t) => t === lf).length);
+    assert.equal(m2.src.terminators[m2.src.terminators.length - 1], '',
+        'the file still ends with no final newline');
 });
 
 test('an unedited file gives back its own bytes', async (t) => {

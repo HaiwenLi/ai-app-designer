@@ -38,7 +38,11 @@ test, and the reason when the status is not `ported`.
 | serializeModel_test.m > testRoundTripIsByteExact | changed | round trip is byte exact | v1 made the model with uid.parseComponents and wrote a file with uid.writeTextFile; the model here is `{ src }` and the written bytes are sourceBytes(src) |
 | serializeModel_test.m > testTheByteOrderMarkIsWrittenBack | changed | the byte order mark is written back | the model is `{ src }` and the written bytes are sourceBytes(src) |
 | serializeModel_test.m > testMixedEndingsSurvive | changed | mixed endings survive | the model is `{ src }` and the written bytes are sourceBytes(src); the bytes are held in memory, no file is written |
-| serializeModel_test.m > testInsertedLineTakesTheTerminatorOfTheLineItFollows | deferred to task 26 | - | needs addCallback (makeOp and applyOps) |
+| serializeModel_test.m > testInsertedLineTakesTheTerminatorOfTheLineItFollows | ported | inserted line takes the terminator of the line it follows | |
+| callbackMethodName_test.m > testTheNameIsTheControlPlusTheStrippedProperty | ported | the name is the control plus the stripped property | |
+| callbackMethodName_test.m > testANameThatIsNotALegalIdentifierIsRefused | ported | a name that is not a legal identifier is refused | |
+| callbackMethodName_test.m > testAKeywordIsRefused | ported | a keyword is refused | |
+| callbackMethodName_test.m > testANameThatAlreadyExistsIsRefusedWithASuggestion | ported | a name that already exists is refused with a suggestion | |
 | parseComponents_test.m > testTheLiteralParserAcceptsTheLiterals | ported | the literal parser accepts the literals | |
 | parseComponents_test.m > testTheLiteralParserRefusesEverythingElse | ported | the literal parser refuses everything else | |
 | parseComponents_test.m > testTheLiteralParserNeverRunsTheText | ported | the literal parser never runs the text | |
@@ -88,11 +92,11 @@ test, and the reason when the status is not `ported`.
 | applyOps_test.m > testOperationIsSkippedWhenTheTargetMoved | ported | operation is skipped when the target moved | |
 | applyOps_test.m > testTwoOperationsOnOneLineBothApply | ported | two operations on one line both apply | |
 | applyOps_test.m > testAnchorIsTheLastOfThreeIdenticalAssignments | ported | anchor is the last of three identical assignments | |
-| applyOps_test.m > testAddCallbackInsertsBindingAndMethod | deferred to task 26 | - | needs addCallback: the binding line, the empty method after the callbacks block, and the method in the model |
-| applyOps_test.m > testCallbackMethodGoesBesideTheCallbacks | deferred to task 26 | - | needs addCallback: the new method goes after the last callback method, before delete(app) |
-| applyOps_test.m > testAddCallbackFollowsTheCreationLineWhenThereAreNoProperties | deferred to task 26 | - | needs addCallback: the binding is anchored on the creation line when the control has no property lines |
-| applyOps_test.m > testLaterOperationsShiftAfterAnInsertion | deferred to task 26 | - | needs addCallback: the operations that follow an insertion take the shifted line numbers |
-| applyOps_test.m > testMakeOpRefusesUnsafeOperations | changed | make op refuses unsafe operations | its addCallback case, a callback that is already bound, needs addCallback and is left for Task 26; the test says so where the case stood |
+| applyOps_test.m > testAddCallbackInsertsBindingAndMethod | ported | add callback inserts binding and method | |
+| applyOps_test.m > testCallbackMethodGoesBesideTheCallbacks | ported | callback method goes beside the callbacks | |
+| applyOps_test.m > testAddCallbackFollowsTheCreationLineWhenThereAreNoProperties | ported | add callback follows the creation line when there are no properties | |
+| applyOps_test.m > testLaterOperationsShiftAfterAnInsertion | ported | later operations shift after an insertion | |
+| applyOps_test.m > testMakeOpRefusesUnsafeOperations | ported | make op refuses unsafe operations | |
 | applyOps_test.m > testEditIsRefusedWhenALaterStatementOverridesIt | ported | edit is refused when a later statement overrides it | |
 | validateSave_test.m > testAcceptsAnUnchangedFile | ported | accepts an unchanged file | |
 | validateSave_test.m > testEmptyPendingListIsOk | ported | empty pending list is ok | |
@@ -102,7 +106,7 @@ test, and the reason when the status is not `ported`.
 | validateSave_test.m > testReportsTheReparseMismatchOnADeliberatelyCorruptedOperation | ported | reports the reparse mismatch on a deliberately corrupted operation | |
 | validateSave_test.m > testADeletedAssignmentPointsAtTheControl | ported | a deleted assignment points at the control | |
 | validateSave_test.m > testReportsALineEndingOrBomTheFileDoesNotUse | ported | reports a line ending or bom the file does not use | |
-| validateSave_test.m > testAnInsertedCallbackDoesNotDisturbTheUnownedLines | deferred to task 26 | - | needs addCallback (makeOp and applyOps): the binding and the method inserted above the unowned lines |
+| validateSave_test.m > testAnInsertedCallbackDoesNotDisturbTheUnownedLines | ported | an inserted callback does not disturb the unowned lines | |
 | validateSave_test.m > testAnUnownedStatementInsideAnUnownedBlockIsFound | ported | an unowned statement inside an unowned block is found | |
 | diffLines_test.m > testThreeDifferingLinesAreReturned | ported | three differing lines are returned | |
 | diffLines_test.m > testIdenticalTextsReturnEmpty | ported | identical texts return empty | |
@@ -173,8 +177,8 @@ test, and the reason when the status is not `ported`.
 | distributeRects_test.m > testAnUnknownAxisAndAnEmptySelectionAreRefused | ported | an unknown axis and an empty selection are refused | |
 | propertyTable_test.m > testEveryKindHasATable | ported | every kind has a table | |
 | propertyTable_test.m > testCallbackRowsMatchTheMeasuredMatrix | ported | callback rows match the measured matrix | |
-| propertyTable_test.m > testMakeOpRefusesACallbackTheKindDoesNotHave | deferred to task 26 | - | needs live makeOp addCallback |
-| propertyTable_test.m > testMakeOpResolvesTheStyleFromTheCreationArgs | deferred to task 26 | - | needs live makeOp addCallback |
+| propertyTable_test.m > testMakeOpRefusesACallbackTheKindDoesNotHave | ported | make op refuses a callback the kind does not have | |
+| propertyTable_test.m > testMakeOpResolvesTheStyleFromTheCreationArgs | ported | make op resolves the style from the creation args | |
 | propertyTable_test.m > testStyleRowIsReadOnlyAndSynthetic | ported | style row is read only and synthetic | |
 | propertyTable_test.m > testHorizontalAlignmentOffersTheThreeWords | ported | horizontal alignment offers the three words | |
 | propertyTable_test.m > testGridPlacingSwapsPositionForReadOnlyGridRows | ported | grid placing swaps position for read only grid rows | |
@@ -182,6 +186,9 @@ test, and the reason when the status is not `ported`.
 | propertyTable_test.m > testApplyValueToComponentSetsAndRefuses | changed | apply value to component sets and refuses | no live MATLAB uifigure; literalInfo and kindAccepts pin refusals in the inspector path |
 | propertyTable_test.m > testEditFieldVariantsDiffer | ported | edit field variants differ | |
 | propertyTable_test.m > testButtonValueRowOnlyForTheStateStyle | ported | button value row only for the state style | |
-| propertyTable_test.m > testMakeOpRefusesAValueCallbackOnADefaultButton | deferred to task 26 | - | needs live makeOp addCallback |
+| propertyTable_test.m > testMakeOpRefusesAValueCallbackOnADefaultButton | ported | make op refuses a value callback on a default button | |
+| callback.test.mjs | changed | 添加回调 writes the binding and the empty method | v1's testA5EmptyCallback on the IDT app; mini_app and the save dialog |
+| callback.test.mjs | changed | a name that exists is refused | v1's callbackMethodName_test fourth case through the page |
+| session.test.mjs | changed | add callback is queued through apply edit | buildWindow addCallback path in Node |
 | propertyTable_test.m > testUnknownKindHasNoRows | ported | unknown kind has no rows | |
 | propertyTable_test.m > testTheTabPositionRowIsReadOnly | ported | the tab position row is read only | |

@@ -50,8 +50,9 @@ import { fittingStep } from './zoom.mjs';
  *                   computed once per version and answered from the cache after that. Never null
  *                   while opened is not null.
  *   applyEdit(edit)  { ok: true } | { ok: false, why: string }.
- *                   edit is { kind: 'setPosition', control, value: [x y w h] } or
- *                   { kind: 'setProperty', control, prop, value: string }.
+ *                   edit is { kind: 'setPosition', control, value: [x y w h] },
+ *                   { kind: 'setProperty', control, prop, value: string }, or
+ *                   { kind: 'addCallback', control, prop }.
  *                   The operation comes from makeOp(opened.model, ...) and is always replayed on
  *                   opened.model, never on current(): v1 anchors an operation on the text its line
  *                   holds in the model it was made from (op.expect), so an operation made from the
@@ -249,23 +250,52 @@ export function createSession() {
             prop = edit.prop;
             arg = edit.prop;
             valueText = edit.value;
+        } else if (edit.kind === 'addCallback') {
+            if (typeof edit.prop !== 'string' || edit.prop === '') {
+                return { ok: false, why: 'an addCallback edit must name the callback property', change: null };
+            }
+            prop = edit.prop;
+            arg = edit.prop;
+            valueText = '';
         } else {
             return {
                 ok: false,
-                why: `the edit kind ${String(edit.kind)} is not setPosition or setProperty`,
+                why: `the edit kind ${String(edit.kind)} is not setPosition, setProperty or addCallback`,
                 change: null,
             };
         }
 
+        const key = `${edit.control}:${prop}`;
+
+        if (edit.kind === 'addCallback' && edit.clearPending === true) {
+            pending.delete(key);
+            recordValues.delete(key);
+            return { ok: true, why: '', change: null };
+        }
+
+        if (edit.kind === 'addCallback') {
+            const existing = pending.get(key);
+            if (existing !== undefined && existing.kind === 'addCallback') {
+                return {
+                    ok: false,
+                    why: `${edit.control}.${edit.prop} is already queued as a new binding`,
+                    change: null,
+                };
+            }
+        }
+
         // The value the property has now, before this edit: the pending record's, or the opened
         // model's when there was no record.
-        const key = `${edit.control}:${prop}`;
-        const after = valueWritten(edit, prop);
-        const before = valueBefore(key, edit, prop) ?? after;
+        const before = valueBefore(key, edit, prop);
+        let after = valueWritten(edit, prop);
 
         // Always anchored on the file as opened: op.expect is the text of the line there.
         const [op, reason] = makeOp(opened.model, edit.kind, edit.control, arg, valueText);
         if (Array.isArray(op)) return { ok: false, why: reason, change: null };
+
+        if (edit.kind === 'addCallback') {
+            after = op.method;
+        }
 
         const ops = [...pending.values(), op];
         const [model, report] = applyOps(opened.model, ops);
@@ -278,7 +308,7 @@ export function createSession() {
             };
         }
 
-        if (leavesPropertyAsOpened(opened.model, edit, prop)) {
+        if (edit.kind !== 'addCallback' && leavesPropertyAsOpened(opened.model, edit, prop)) {
             // The property's value is the opened model's again: there is nothing to save.
             pending.delete(key);
             recordValues.delete(key);
@@ -306,7 +336,10 @@ export function createSession() {
     function applyStep(step, field) {
         for (const entry of step.edits) {
             const edit = { kind: entry.kind, control: entry.control, value: entry[field] };
-            if (entry.kind === 'setProperty') edit.prop = entry.prop;
+            if (entry.kind === 'setProperty' || entry.kind === 'addCallback') edit.prop = entry.prop;
+            if (entry.kind === 'addCallback' && field === 'before' && entry.before === '') {
+                edit.clearPending = true;
+            }
             const answer = applyOne(edit);
             if (answer.ok !== true) return { ok: false, why: answer.why };
         }
@@ -315,10 +348,15 @@ export function createSession() {
 
     // The value a property has now, before an edit: the pending record's, or the opened model's
     // when there was no record.
-    function valueBefore(key, edit, prop) {
-        if (recordValues.has(key)) return recordValues.get(key);
-        return openedValue(opened.model, edit, prop);
+function valueBefore(key, edit, prop) {
+    if (recordValues.has(key)) return recordValues.get(key);
+    if (edit.kind === 'addCallback') {
+        const control = opened.model.controls.find((entry) => entry.name === edit.control);
+        if (control === undefined) return '';
+        return callbackMethodOf(control, prop);
     }
+    return openedValue(opened.model, edit, prop);
+}
 
     const session = {
         get opened() {
@@ -812,6 +850,15 @@ function valueTextOf(control, name) {
         if (prop.name === name && prop.isLiteral) text = prop.valueText;
     }
     return text;
+}
+
+// ===========================================================================
+// The method bound to a callback property on a control, or '' when none.
+function callbackMethodOf(control, propName) {
+    for (const callback of control.callbacks) {
+        if (callback.prop === propName) return callback.method;
+    }
+    return '';
 }
 
 // ===========================================================================

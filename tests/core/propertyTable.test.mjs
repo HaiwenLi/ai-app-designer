@@ -1,11 +1,13 @@
-// propertyTable_test.m, ported (Task 24): per-kind property tables. Three makeOp/addCallback tests
-// are deferred to Task 26. apply value to component is changed: no live MATLAB uifigure here.
+// propertyTable_test.m, ported (Task 24): per-kind property tables. apply value to component is
+// changed: no live MATLAB uifigure here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { TextEncoder } from 'node:util';
 import { propertyTable } from '../../src/core/propertyTable.mjs';
 import { literalInfo } from '../../src/core/literalInfo.mjs';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
 import { parseComponents } from '../../src/core/parseComponents.mjs';
+import { makeOp } from '../../src/core/makeOp.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
 
 const KINDS = [
@@ -209,6 +211,84 @@ test('button value row only for the state style', () => {
 test('unknown kind has no rows', () => {
     assert.equal(propertyTable('uislider', false).length, 0);
     assert.equal(propertyTable('figure', false).length, 0);
+});
+
+test('make op refuses a callback the kind does not have', async () => {
+    const m = parseComponents(readAppSource(await fixtureBytes('mini_app.m'), 'mini_app.m'));
+
+    let [op, reason] = makeOp(m, 'addCallback', 'TagLabel', 'ValueChangedFcn', '');
+    assert.equal(op.length, 0);
+    assert.notEqual(reason, '');
+    assert.ok(reason.includes('ValueChangedFcn'), 'the refusal names the property');
+    assert.ok(reason.includes('uilabel'), 'the refusal names the kind');
+
+    [op, reason] = makeOp(m, 'addCallback', 'TagLabel', 'ButtonDownFcn', '');
+    assert.equal(op.length, 0);
+    assert.notEqual(reason, '');
+
+    [op, reason] = makeOp(m, 'addCallback', 'NotesArea', 'ValueChangedFcn', '');
+    assert.notEqual(op.length, 0);
+    assert.equal(reason, '');
+    assert.equal(op.kind, 'addCallback');
+    assert.equal(op.method, 'NotesAreaValueChanged');
+});
+
+test('make op resolves the style from the creation args', () => {
+    const text = [
+        'classdef VariantApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        "            app.StateBtn = uibutton(app.UIFigure, 'state');",
+        "            app.PushBtn = uibutton(app.UIFigure, 'push');",
+        "            app.NumEdit = uieditfield(app.UIFigure, 'numeric');",
+        "            app.TxtEdit = uieditfield(app.UIFigure, 'text');",
+        '        end',
+        '    end',
+        '    methods (Access = private)',
+        '        function UnusedFcn(app, event)',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+    const m = parseComponents(readAppSource(new TextEncoder().encode(text), 'VariantApp.m'));
+
+    const stateBtn = m.controls.find((control) => control.name === 'StateBtn');
+    assert.equal(stateBtn.args.some((arg) => arg.name === 'state'), true,
+        'the reader records the creation style by name');
+
+    let [op, reason] = makeOp(m, 'addCallback', 'StateBtn', 'ButtonPushedFcn', '');
+    assert.equal(op.length, 0, 'a state button has no ButtonPushedFcn');
+    assert.ok(reason.includes('state') && reason.includes('ButtonPushedFcn'));
+
+    [op, reason] = makeOp(m, 'addCallback', 'StateBtn', 'ValueChangedFcn', '');
+    assert.notEqual(op.length, 0);
+    assert.equal(reason, '');
+
+    [op, reason] = makeOp(m, 'addCallback', 'PushBtn', 'ButtonPushedFcn', '');
+    assert.notEqual(op.length, 0);
+    assert.equal(reason, '');
+
+    [op, reason] = makeOp(m, 'addCallback', 'NumEdit', 'ValueChangingFcn', '');
+    assert.equal(op.length, 0, 'a numeric edit field has no ValueChangingFcn');
+    assert.ok(reason.includes('numeric') && reason.includes('ValueChangingFcn'));
+
+    [op, reason] = makeOp(m, 'addCallback', 'TxtEdit', 'ValueChangingFcn', '');
+    assert.notEqual(op.length, 0);
+    assert.equal(reason, '');
+});
+
+test('make op refuses a value callback on a default button', async () => {
+    const m = parseComponents(readAppSource(await fixtureBytes('mini_app.m'), 'mini_app.m'));
+    let [op, why] = makeOp(m, 'addCallback', 'StartButton', 'ValueChangedFcn', '');
+    assert.equal(op.length, 0);
+    assert.ok(why.includes('ValueChangedFcn'));
+
+    const [op2, why2] = makeOp(m, 'addCallback', 'StartButton', 'ButtonPushedFcn', '');
+    assert.equal(op2.length, 0);
+    assert.ok(why2.includes('already bound'),
+        'ButtonPushedFcn passes the kind check on a push button');
 });
 
 test('the tab position row is read only', () => {
