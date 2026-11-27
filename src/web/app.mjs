@@ -18,7 +18,8 @@
  *
  * The status line's message is written by render() alone: the gestures announce theirs with a
  * 'designer-status' event on the canvas, the palette sets its own, and a change of the session
- * keeps the last message.
+ * keeps the last message. The snap's sentence on the bar's own field is kept the same way, from
+ * a 'designer-snap' event; an empty one puts the bar's default 网格 10 px · 吸附 4 px back.
  *
  * 保存 (#btnSave, and Ctrl+S) is the page's only way to write the owner's file: the disk's hash,
  * then the session's plan, then the dialog of the changed lines, then the server's save. A save
@@ -49,7 +50,12 @@ const session = createSession();
 const bar = createStatusBar(document);
 renderCanvas(document.getElementById('canvas'), session);
 renderTree(document.getElementById('tree'), session);
-bindGestures(document.getElementById('canvas'), session);
+const swSnap = document.getElementById('swSnap');
+const swGrid = document.getElementById('swGrid');
+bindGestures(document.getElementById('canvas'), session, {
+    snapOn: () => swSnap === null || swSnap.checked,
+    gridOn: () => swGrid !== null && swGrid.checked,
+});
 
 const diagnosticsElement = document.getElementById('diag');
 const docName = document.getElementById('docName');
@@ -59,6 +65,7 @@ const paletteCount = document.getElementById('palCount');
 let fileDiagnostics = [];
 let saveDiagnostics = [];
 let status = '';
+let snapText = '';
 
 // ===========================================================================
 // What the tests read: the page's one global.
@@ -95,6 +102,7 @@ function render() {
         w: fields === null ? null : fields[2],
         h: fields === null ? null : fields[3],
         status,
+        snapText: snapText === '' ? undefined : snapText,
     });
     renderDiagnostics(view.diagnostics.concat(fileDiagnostics, saveDiagnostics));
 }
@@ -275,6 +283,13 @@ palette.addEventListener('click', (event) => {
 // A gesture's own sentence on the status line, from bindGestures.
 document.addEventListener('designer-status', (event) => {
     status = String(event.detail ?? '');
+    render();
+});
+
+// A drag's snap sentence, also from bindGestures: kept until the next announcement, and an
+// empty one puts the bar's default (网格 10 px · 吸附 4 px) back.
+document.addEventListener('designer-snap', (event) => {
+    snapText = String(event.detail ?? '');
     render();
 });
 

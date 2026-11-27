@@ -141,3 +141,13 @@ test, and the reason when the status is not `ported`.
 | resizeRect_test.m > testAnUnknownHandleIsRefused | ported | an unknown handle is refused | |
 | resizeRect_test.m > testAWrongDeltaShapeIsRefused | ported | a wrong delta shape is refused | |
 | resizeRect_test.m > testAZeroDeltaReturnsTheInputWithAnEmptyReason | ported | a zero delta returns the input with an empty reason | |
+| snapMove_test.m > testAnEdgeWithinToleranceSnapsExactly | ported | an edge within tolerance snaps exactly | |
+| snapMove_test.m > testFivePixelsAwayDoesNotSnapAndTheToleranceIsAnArgument | ported | five pixels away does not snap and the tolerance is an argument | |
+| snapMove_test.m > testVerticalCentresSnap | ported | vertical centres snap | |
+| snapMove_test.m > testHorizontalCentresSnap | ported | horizontal centres snap | |
+| snapMove_test.m > testTheParentsCentreSnaps | ported | the parents centre snaps | |
+| snapMove_test.m > testAGridPlacedControlIsRefusedWithTheExactReason | ported | a grid placed control is refused with the exact reason | |
+| snapMove_test.m > testAMoveAcrossTheParentsEdgeIsRefused | ported | a move across the parents edge is refused | |
+| snapMove_test.m > testAZeroDeltaIsAllowedAndDrawsNoGuide | ported | a zero delta is allowed and draws no guide | |
+| snapMove_test.m > testAMoveFarFromAnyTargetReturnsTheInputDelta | ported | a move far from any target returns the input delta | |
+| snapMove_test.m > testAControlOfAnotherParentIsNoSnapTarget | ported | a control of another parent is no snap target | |

@@ -140,7 +140,8 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 .hh[data-handle="ne"],.hh[data-handle="sw"]{cursor:nesw-resize}
 .hh[data-handle="n"],.hh[data-handle="s"]{cursor:ns-resize}
 .hh[data-handle="w"],.hh[data-handle="e"]{cursor:ew-resize}
-.gd{position:absolute;background:var(--guide)}
+/* The guides of a snap, drawn inside the app root while a drag holds: they take no pointer. */
+.gd{position:absolute;background:var(--guide);pointer-events:none}
 .gd.v{width:1px}
 .gd.h{height:1px}
 

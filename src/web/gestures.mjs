@@ -1,15 +1,16 @@
-// The gestures of the page (Tasks 14 and 16): a press selects the smallest control under the
-// point, a drag moves the selection inside its parents, a press on a resize handle resizes the
-// single selection, and the release records one operation per control. No node: import and no
-// file access - the page loads this module.
-import { rectsOf, clampDelta, canMove } from '../core/rectsOf.mjs';
+// The gestures of the page (Tasks 14, 16 and 17): a press selects the smallest control under the
+// point, a drag moves the selection inside its parents and snaps it, a press on a resize handle
+// resizes the single selection, and the release records one operation per control. No node:
+// import and no file access - the page loads this module.
+import { rectsOf, canMove } from '../core/rectsOf.mjs';
 import { resizeRect, clampResizeDelta } from '../core/resizeRect.mjs';
 import { controlRects } from '../core/controlRects.mjs';
 import { selectAt } from '../core/selectAt.mjs';
+import { dragDelta } from '../core/snapMove.mjs';
 
 /**
- * BIND = bindGestures(ROOT, SESSION) binds the pointer gestures of the canvas. ROOT is the page's
- * scroll container #canvas, and the events are bound there:
+ * BIND = bindGestures(ROOT, SESSION, OPTIONS = {}) binds the pointer gestures of the canvas.
+ * ROOT is the page's scroll container #canvas, and the events are bound there:
  *
  *   - pointerdown  the event's place relative to #appRoot, divided by the zoom and with y flipped,
  *                  is a point of the app-root frame and goes to selectAt over the rectangles of
@@ -20,25 +21,33 @@ import { selectAt } from '../core/selectAt.mjs';
  *                  resize of the single selected control instead of a drag: the selection stays
  *                  as it is, and the gesture holds the handle and the control's row as the press
  *                  caught it. A press on a handle changes no selection.
- *   - pointermove  a drag moves the selection as one: each selected control that can be dragged
- *                  is translated on the screen by the delta of clampDelta, rounded to whole
- *                  pixels; z-order above its neighbours while it moves. A resize moves the
- *                  element's left, top, width and height to resizeRect of the caught row and the
- *                  delta of clampResizeDelta, rounded, each move computed from the row and the
- *                  pointer's whole delta since the press - never incrementally; top is the app
- *                  root's height less the rectangle's top, the one flip of y. Nothing is
- *                  recorded here.
+ *   - pointermove  a drag moves the selection as one: the delta of EVERY drag is dragDelta(rows,
+ *                  the names that move, the pointer's delta, { snap: options.snapOn(),
+ *                  grid: options.gridOn() }) - the grid first, the snap second, clampDelta
+ *                  third - and each selected control that can be dragged is translated by its
+ *                  delta, whole pixels; z-order above its neighbours while it moves. The guides
+ *                  of the drag are put inside #appRoot while it is live and a snap holds, and
+ *                  the sentence of `by` and `correction` is announced at every move. A resize
+ *                  moves the element's left, top, width and height to resizeRect of the caught
+ *                  row and the delta of clampResizeDelta, rounded, each move computed from the
+ *                  row and the pointer's whole delta since the press - never incrementally; top
+ *                  is the app root's height less the rectangle's top, the one flip of y. A
+ *                  resize neither snaps nor lands on the grid. Nothing is recorded here.
  *   - pointerup    the gesture ends; the delta it records is the place of THIS event against the
- *                  place of the press - never the last move's, so a release away from the last
- *                  move lands the control where the pointer was let go. A drag's delta other than
- *                  [0, 0] becomes one session.applyEdit({ kind: 'setPosition', control, value })
- *                  per control moved, the value [x y w h] in the parent's frame; a resize's
- *                  rectangle other than the caught row's becomes one such applyEdit too. A drag
- *                  or a resize that ends where it started records nothing and leaves the file
- *                  unchanged (design 9.7). A refused operation's reason is said on the status
- *                  line.
+ *                  place of the press through dragDelta - never the last move's, so a release
+ *                  away from the last move lands the control where the pointer was let go. A
+ *                  drag's delta other than [0, 0] becomes one session.applyEdit({ kind:
+ *                  'setPosition', control, value }) per control moved, the value [x y w h] in
+ *                  the parent's frame; a resize's rectangle other than the caught row's becomes
+ *                  one such applyEdit too. A drag or a resize that ends where it started
+ *                  records nothing and leaves the file unchanged (design 9.7). A refused
+ *                  operation's reason is said on the status line.
  *   - pointercancel, lostpointercapture
  *                  the gesture ends without a record, and the elements go back where they stood.
+ *
+ * OPTIONS is { snapOn, gridOn }: two functions without arguments, which the page binds to the
+ * switches #swSnap and #swGrid. Without it the defaults of the page hold - 吸附 on and 网格
+ * off. The gesture layer reads no element of the page by its id.
  *
  * While a gesture is live, the events that end it - pointerup, pointercancel and
  * lostpointercapture - are heard on the document, not on ROOT, so a release anywhere in the page
@@ -48,6 +57,17 @@ import { selectAt } from '../core/selectAt.mjs';
  * is shown again when the gesture ends: renderCanvas holds the overlay, and the gesture says
  * 'hide' and 'show' with a 'designer-handles' CustomEvent on ROOT. The review of Task 14 found
  * the handles standing at the rectangle of before a drag.
+ *
+ * The guides of a snap are div.gd.v and div.gd.h inside #appRoot: a vertical guide at the pos,
+ * spanning the app root's height, a horizontal one at the root's height less the pos, spanning
+ * its width. They are put up while a drag is live and a snap holds, and taken down when the
+ * gesture ends, every way it ends; they take no pointer.
+ *
+ * The sentence of a snap is announced with a 'designer-snap' CustomEvent on ROOT whose detail
+ * is the text - 吸附 x <dx> px · y <dy> px or 网格 x <dx> px · y <dy> px, the rule that moved
+ * the lead and its correction, signed, in file pixels - and an empty detail when nothing moved
+ * the lead or the gesture ends, so the bar's default comes back. The page keeps the text and
+ * writes it through the status bar's snapText, the way it keeps the status line's sentence.
  *
  * A resize the ROUNDED delta refuses - only a control of a fractional size can meet that, where
  * Math.round crosses the ten by ten the clamp keeps by construction - is answered again on the
@@ -67,7 +87,7 @@ import { selectAt } from '../core/selectAt.mjs';
  * pointer listeners, clears any translation or resize that is on the screen and drops the gesture
  * in progress; it is idempotent.
  */
-export function bindGestures(root, session) {
+export function bindGestures(root, session, { snapOn = () => true, gridOn = () => false } = {}) {
     let stopped = false;
     let gesture = null;
     const doc = root.ownerDocument ?? document;
@@ -173,8 +193,7 @@ export function bindGestures(root, session) {
 
         if (gesture.kind === 'resize') return moveResize(raw, view);
 
-        const clamped = clampDelta(gesture.rows, gesture.movable.map((item) => item.name), raw);
-        const delta = [Math.round(clamped[0]), Math.round(clamped[1])];
+        const drag = dragDelta(gesture.rows, gesture.movable.map((item) => item.name), raw, snapOptions());
 
         if (gesture.movable.length === 0) {
             if (gesture.refusal !== '' && !gesture.refused) {
@@ -183,7 +202,15 @@ export function bindGestures(root, session) {
             }
             return;
         }
-        translate(gesture.movable, delta);
+        translate(gesture.movable, drag.delta);
+        showGuides(canvas, drag.guides, view.root[1]);
+        saySnap(root, snapSentence(drag));
+    }
+
+    // The switches of the page, read at every move and at the release: the gesture layer reads
+    // no element of the page by its id.
+    function snapOptions() {
+        return { snap: snapOn(), grid: gridOn() };
     }
 
     // One move of a live resize: the delta is clampResizeDelta of the pointer's delta, rounded,
@@ -211,6 +238,7 @@ export function bindGestures(root, session) {
         releaseCapture(event);
         if (ended.kind === 'resize') endResize(ended, event);
         else endDrag(ended, event);
+        endSnap();
         showHandles(root, true);
     }
 
@@ -224,7 +252,7 @@ export function bindGestures(root, session) {
         if (canvas === null) return;
         const view = session.state();
         const point = filePoint(event, canvas.getBoundingClientRect(), view.zoom);
-        const delta = recordedDelta(ended, point);
+        const delta = recordedDelta(ended, point, snapOptions());
         if (delta[0] === 0 && delta[1] === 0) return;
 
         let failure = '';
@@ -271,6 +299,7 @@ export function bindGestures(root, session) {
         listenForEnd(false);
         if (ended.kind === 'resize') restoreResize(ended);
         else translate(ended.movable, [0, 0]);
+        endSnap();
         showHandles(root, true);
     }
 
@@ -278,6 +307,14 @@ export function bindGestures(root, session) {
     function restoreResize(ended) {
         const view = session.state();
         placeResize(ended.element, ended.row, view.root[1]);
+    }
+
+    // The end of a gesture, every way it ends: the guides come down and the snap text is said
+    // empty, so the bar's default comes back - beside the handles, which are shown again.
+    function endSnap() {
+        const canvas = root.querySelector('#appRoot');
+        if (canvas !== null) showGuides(canvas, [], 0);
+        saySnap(root, '');
     }
 
     function capture(event) {
@@ -313,6 +350,7 @@ export function bindGestures(root, session) {
                 gesture = null;
                 if (ended.kind === 'resize') restoreResize(ended);
                 else translate(ended.movable, [0, 0]);
+                endSnap();
                 showHandles(root, true);
             }
         },
@@ -320,12 +358,11 @@ export function bindGestures(root, session) {
 }
 
 // ===========================================================================
-// The delta a release records: the place of the release against the place of the press, clamped
-// into the parent's drawable area and rounded to whole pixels.
-function recordedDelta(ended, point) {
+// The delta a release records: dragDelta of the place of the release against the place of the
+// press - the same rule a live move follows, with the snap and the grid of the page's switches.
+function recordedDelta(ended, point, options) {
     const raw = [point[0] - ended.start[0], point[1] - ended.start[1]];
-    const clamped = clampDelta(ended.rows, ended.movable.map((item) => item.name), raw);
-    return [Math.round(clamped[0]), Math.round(clamped[1])];
+    return dragDelta(ended.rows, ended.movable.map((item) => item.name), raw, options).delta;
 }
 
 // ===========================================================================
@@ -469,4 +506,45 @@ function elementOf(root, name) {
 // global and the gesture layer needs no second argument.
 function say(root, text) {
     root.dispatchEvent(new CustomEvent('designer-status', { bubbles: true, detail: String(text) }));
+}
+
+// ===========================================================================
+// Tells the page the sentence of a snap, or '' at the end of a drag so the bar's default comes
+// back. A CustomEvent on ROOT, the way the status line is said.
+function saySnap(root, text) {
+    root.dispatchEvent(new CustomEvent('designer-snap', { bubbles: true, detail: String(text) }));
+}
+
+// ===========================================================================
+// The sentence of a snap: the rule that moved the lead and its correction, signed, in file
+// pixels - 吸附 x -2 px · y 0 px or 网格 x +4 px · y +3 px; '' when nothing moved the lead. A
+// zero is written 0, without a sign.
+function snapSentence(drag) {
+    if (drag.by === '') return '';
+    const word = drag.by === 'snap' ? '吸附' : '网格';
+    const signed = (n) => (n > 0 ? `+${n}` : String(n));
+    return `${word} x ${signed(drag.correction[0])} px · y ${signed(drag.correction[1])} px`;
+}
+
+// ===========================================================================
+// Puts the guides of a snap on the canvas and takes the ones of before down: a vertical guide
+// at the pos, spanning the app root's height, a horizontal one at the root's height less the
+// pos, spanning its width. The classes are the stylesheet's .gd.v and .gd.h; they take no
+// pointer.
+function showGuides(canvas, guides, rootHeight) {
+    for (const element of canvas.querySelectorAll('.gd')) element.remove();
+    for (const guide of guides) {
+        const element = canvas.ownerDocument.createElement('div');
+        element.className = guide.dir === 'v' ? 'gd v' : 'gd h';
+        if (guide.dir === 'v') {
+            element.style.left = `${guide.pos}px`;
+            element.style.top = '0';
+            element.style.bottom = '0';
+        } else {
+            element.style.top = `${rootHeight - guide.pos}px`;
+            element.style.left = '0';
+            element.style.right = '0';
+        }
+        canvas.append(element);
+    }
 }
