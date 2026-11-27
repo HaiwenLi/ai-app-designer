@@ -138,11 +138,15 @@ export async function startServer({
         return { id, entry };
     }
 
-    // The answer of open, for an entry the server remembers.
+    // The answer of open, for an entry the server remembers. The absolute path stands in the
+    // answer, so that the page can keep a journal of the pending edits under the key the file
+    // has on disk (design 9.10) - the launcher's open, the page's read by id and the dialog's
+    // answer alike.
     function openAnswer(id, entry) {
         return {
             id,
             name: path.basename(entry.path),
+            path: entry.path,
             size: entry.bytes.length,
             sha256: entry.sha256,
             bytes: Buffer.from(entry.bytes).toString('base64'),

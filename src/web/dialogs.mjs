@@ -1,6 +1,7 @@
-// The page's shared dialogs (Task 15 save, Task 28 reload): confirmation layers only build DOM
-// and answer a choice; nothing here reads a file or calls a server. Line text uses textContent,
-// never HTML. At most one dialog is live at a time; Tab cycles within the open dialog.
+// The page's shared dialogs (Task 15 save, Task 28 reload, Task 29 journal): confirmation layers
+// only build DOM and answer a choice; nothing here reads a file or calls a server. Line text uses
+// textContent, never HTML. At most one dialog is live at a time; Tab cycles within the open
+// dialog.
 
 /**
  * SAVED = await confirmSave(ROOT, PLAN) shows the confirmation of a save and answers whether the
@@ -28,7 +29,7 @@
  */
 let liveDialog = null;
 
-/** True while a save or reload dialog is on screen (Task 28 guard). */
+/** True while a save, a reload or a journal dialog is on screen (Task 28 guard). */
 export function isDialogLive() {
     return liveDialog !== null;
 }
@@ -139,6 +140,110 @@ export function confirmReload(root) {
         reapply.addEventListener('click', onReapply);
         doc.addEventListener('keydown', onKeyDown, true);
         reapply.focus();
+    });
+}
+
+/**
+ * CHOICE = await confirmJournal(ROOT) offers the journal of a file that was just opened (Task 29,
+ * design 9.10): the page found pending records of these exact bytes in the local storage, and the
+ * owner says whether to replay them or to throw them away.
+ *
+ * CHOICE is 'replay', 'discard' or 'keep'. 恢复未保存的修改 is `#dlgJournalReplay` and answers
+ * 'replay'; 丢弃 is `#dlgJournalDiscard` and answers 'discard' - the journal goes with the
+ * records. Esc answers 'keep': the journal stays as it stands, nothing is applied, and the next
+ * open of the same bytes offers it again. The dialog is `#dlgJournal`, in the shape of
+ * confirmReload's, and covers the window with a backdrop.
+ */
+export function confirmJournal(root) {
+    const doc = root.ownerDocument ?? document;
+    if (liveDialog !== null) return Promise.resolve('keep');
+    installStyles(doc);
+
+    const layer = doc.createElement('div');
+    layer.id = 'dlgJournal';
+    layer.className = 'dlg-layer';
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+    layer.setAttribute('aria-label', '未保存的修改');
+
+    const box = doc.createElement('div');
+    box.className = 'dlg-box dlg-reload-box';
+
+    const head = doc.createElement('div');
+    head.className = 'dlg-head';
+    const title = doc.createElement('span');
+    title.className = 'dlg-title';
+    title.textContent = '发现未保存的修改';
+    head.append(title);
+
+    const msgBox = doc.createElement('div');
+    msgBox.className = 'dlg-reload-msg';
+    msgBox.textContent = '这个文件在上一次打开时有未保存的修改。恢复未保存的修改会把它们重新应用到画布上；丢弃会把它们永远丢弃。';
+
+    const actions = doc.createElement('div');
+    actions.className = 'dlg-actions';
+    const discard = doc.createElement('button');
+    discard.type = 'button';
+    discard.id = 'dlgJournalDiscard';
+    discard.className = 'dlg-btn';
+    discard.textContent = '丢弃';
+    const replay = doc.createElement('button');
+    replay.type = 'button';
+    replay.id = 'dlgJournalReplay';
+    replay.className = 'dlg-btn dlg-primary';
+    replay.textContent = '恢复未保存的修改';
+    actions.append(replay, discard);
+
+    box.append(head, msgBox, actions);
+    layer.append(box);
+    root.append(layer);
+    liveDialog = layer;
+
+    const focusable = [replay, discard];
+
+    return new Promise((resolve) => {
+        let done = false;
+
+        function finish(answer) {
+            if (done) return;
+            done = true;
+            doc.removeEventListener('keydown', onKeyDown, true);
+            discard.removeEventListener('click', onDiscard);
+            replay.removeEventListener('click', onReplay);
+            liveDialog = null;
+            layer.remove();
+            resolve(answer);
+        }
+
+        function onDiscard() {
+            finish('discard');
+        }
+
+        function onReplay() {
+            finish('replay');
+        }
+
+        function onKeyDown(event) {
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                finish('keep');
+                return;
+            }
+            if (event.key !== 'Tab') return;
+            const index = focusable.indexOf(doc.activeElement);
+            if (index < 0) return;
+            event.preventDefault();
+            const next = event.shiftKey
+                ? focusable[(index + focusable.length - 1) % focusable.length]
+                : focusable[(index + 1) % focusable.length];
+            next.focus();
+        }
+
+        discard.addEventListener('click', onDiscard);
+        replay.addEventListener('click', onReplay);
+        doc.addEventListener('keydown', onKeyDown, true);
+        replay.focus();
     });
 }
 

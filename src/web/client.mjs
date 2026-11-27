@@ -20,7 +20,10 @@ export const STAT_POLL_MS = 2000;
  *                                       bytes is a Uint8Array (or already base64 text)
  *   dialog()                            POST /api/dialog
  *
- * Each answers the parsed JSON of a 2xx answer. Any other answer throws an Error with `code` and
+ * Each answers the parsed JSON of a 2xx answer. The answers that name an opened file - open,
+ * file, and the dialog's `file` field - carry `path`, the file's absolute path, beside `name`:
+ * the page keeps the journal of the pending edits under that path (design 9.10). Any other
+ * answer throws an Error with `code` and
  * `message` taken from the answer ({ code, message } - the server's body), plus `status`, and
  * `line` when the body carries one (SourceHasSyntaxError). A body that is not JSON answers null
  * on 2xx and the HTTP status as the code otherwise.

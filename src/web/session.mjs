@@ -16,9 +16,11 @@ import { fittingStep } from './zoom.mjs';
 /**
  * SESSION = createSession() answers the page's session:
  *
- *   opened          { id, name, sha256, bytes, source, model } of the open file, or null.
+ *   opened          { id, name, path, sha256, bytes, source, model } of the open file, or null.
  *                   bytes is the Uint8Array the reader decoded; source is readAppSource's
- *                   Source; model is parseComponents' Model. The model is never changed: every
+ *                   Source; model is parseComponents' Model; path is the absolute path the
+ *                   server's open answer carried, or null when the caller gave none (the tests
+ *                   of session.mjs in Node do). The model is never changed: every
  *                   edit is replayed on it, and opened.model is what an operation is anchored on.
  *   version         a number that grows by one each time the MODEL changes (an open, an edit, a
  *                   save)
@@ -30,8 +32,9 @@ import { fittingStep } from './zoom.mjs';
  *   open(file, { viewWidth, viewHeight } = {})
  *                   reads file.bytes (a Uint8Array, or the server's base64 text) with
  *                   readAppSource under file.name, parses it with parseComponents, keeps the
- *                   result as opened, shows no control selected and no edit pending, and answers
- *                   it. With VIEWWIDTH and VIEWHEIGHT - the canvas's client size less the margin
+ *                   result as opened - with file.path as opened.path when it is a non-empty
+ *                   string, else null - shows no control selected and no edit pending, and
+ *                   answers it. With VIEWWIDTH and VIEWHEIGHT - the canvas's client size less the margin
  *                   the sizer keeps above the app root and to its left - the zoom becomes the
  *                   fitting step of the app root in that view (zoom.mjs); without them it is 1.
  *                   The reader's and parser's errors are thrown unchanged, and opened and
@@ -49,6 +52,12 @@ import { fittingStep } from './zoom.mjs';
  *                   Position or value and the page must show the edited model (design 9.10). It is
  *                   computed once per version and answered from the cache after that. Never null
  *                   while opened is not null.
+ *   pendingEdits()  the pending records as the edits that would make them again: one
+ *                   { kind, control, prop, value } per record, in the records' order - an edit
+ *                   applyEdit takes as it is, the value being the record's (the Position's four
+ *                   numbers, the text of a property, the method name of a new binding). The
+ *                   journal stores this list (design 9.10), and a replay applies it through
+ *                   applyEdits, the same path an edit of the page takes.
  *   applyEdit(edit)  { ok: true } | { ok: false, why: string }.
  *                   edit is { kind: 'setPosition', control, value: [x y w h] },
  *                   { kind: 'setProperty', control, prop, value: string }, or
@@ -381,6 +390,23 @@ function valueBefore(key, edit, prop) {
 
         current,
 
+        // The pending records as the edits that would make them again: one entry per record, in
+        // the records' order, each { kind, control, prop, value } - an edit applyEdit takes as
+        // it is. The journal stores this list (design 9.10), and a replay applies it through
+        // applyEdits, the same path an edit of the page takes.
+        pendingEdits() {
+            const edits = [];
+            for (const [key, op] of pending) {
+                edits.push({
+                    kind: op.kind,
+                    control: op.control,
+                    prop: op.prop,
+                    value: recordValues.get(key),
+                });
+            }
+            return edits;
+        },
+
         open(file, { viewWidth, viewHeight } = {}) {
             const bytes = bytesOf(file.bytes);
             const source = readAppSource(bytes, file.name ?? '');
@@ -388,6 +414,7 @@ function valueBefore(key, edit, prop) {
             opened = {
                 id: file.id,
                 name: file.name,
+                path: typeof file.path === 'string' && file.path !== '' ? file.path : null,
                 sha256: file.sha256,
                 bytes,
                 source,
@@ -533,6 +560,7 @@ function valueBefore(key, edit, prop) {
             opened = {
                 id: typeof file.id === 'string' ? file.id : opened.id,
                 name,
+                path: typeof file.path === 'string' && file.path !== '' ? file.path : opened.path,
                 sha256: file.sha256,
                 bytes,
                 source,
@@ -600,6 +628,7 @@ function valueBefore(key, edit, prop) {
             opened = {
                 id: opened.id,
                 name: opened.name,
+                path: opened.path,
                 sha256: String(sha256),
                 bytes: raw,
                 source,

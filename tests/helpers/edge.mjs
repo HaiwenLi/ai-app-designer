@@ -54,6 +54,10 @@ const NAMED_KEYS = {
  *
  *   viewport(): Promise<[number, number]>       the page's inner size, in CSS pixels
  *   navigate(url)                               Page.navigate, and waits for that document to load
+ *   dialog(accept)                              Page.handleJavaScriptDialog - answers a dialog the
+ *                                               page opened (a beforeunload prompt holds the
+ *                                               navigation until it is answered); false when no
+ *                                               dialog is open
  *   waitFor(expression, timeoutMs = 10000)      retries the expression until it answers truthy
  *   evaluate(expression): Promise<any>          Runtime.evaluate, promises awaited, by value
  *   box(selector): Promise<{ x, y, w, h }>      getBoundingClientRect, in viewport CSS pixels
@@ -163,6 +167,20 @@ export async function launchEdge({ width = 1600, height = 1000, env = process.en
     async function navigate(url) {
         await send('Page.navigate', { url });
         await waitFor(`document.readyState === 'complete' && location.href === ${JSON.stringify(url)}`);
+    }
+
+    // The answer to a dialog the page opened - the beforeunload prompt of a page with pending
+    // edits among them: the prompt holds the navigation until it is answered, so a navigate to
+    // a guarded page stalls until the test answers it through here. ACCEPT is what the answer
+    // would be (true accepts leaving). False when no dialog is open, so that a caller may
+    // answer blind; the command error is turned into that answer.
+    async function dialog(accept) {
+        try {
+            await send('Page.handleJavaScriptDialog', { accept });
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     async function viewport() {
@@ -334,7 +352,7 @@ export async function launchEdge({ width = 1600, height = 1000, env = process.en
         await send('Emulation.setDeviceMetricsOverride', {
             width, height, deviceScaleFactor: 1, mobile: false,
         });
-        return { viewport, navigate, waitFor, evaluate, box, text, click, wheel, drag, key, screenshot, close };
+        return { viewport, navigate, dialog, waitFor, evaluate, box, text, click, wheel, drag, key, screenshot, close };
     } catch (err) {
         await close();
         throw err;

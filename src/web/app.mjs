@@ -51,9 +51,10 @@ import { renderTree } from './tree.mjs';
 import { bindGestures, isField } from './gestures.mjs';
 import { bindCommands } from './commands.mjs';
 import { bindInspector } from './inspector.mjs';
-import { confirmSave, confirmReload } from './dialogs.mjs';
+import { confirmSave, confirmReload, confirmJournal } from './dialogs.mjs';
 import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
 import { bindReload } from './reload.mjs';
+import { journalKey, readJournal, writeJournal, clearJournal } from './journal.mjs';
 import { positionOf } from '../core/rectsOf.mjs';
 
 const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App Designer 导出风格的 app';
@@ -219,13 +220,69 @@ function viewOf() {
 }
 
 // ===========================================================================
-// Reload: stat poll and F5 ask the same question when edits are pending (Task 28).
+// The journal of the pending records (Task 29, design 9.10): after every change the records
+// stand in the local storage under the key of the open file's absolute path and the fingerprint
+// of the file as opened; an empty pending set takes them out again, so the journal mirrors what
+// is pending - a save, a 丢弃, a revert and an undo to the opened state all leave nothing
+// behind. While a journal offer waits for its answer the sync stands still, so that opening a
+// file never clears the very journal it is about to offer. And a journal the owner kept with
+// Esc stands until the model changes again: an announce that changes no model - a selection, a
+// zoom, a tab pick - leaves it for the next open.
+const journalStorage = typeof localStorage !== 'undefined' ? window.localStorage : null;
+let journalOfferLive = false;
+let journalKept = null;          // { key, version } of a journal kept with Esc, or null
+let journalHeld = false;         // the sync stands still across a reload's open (see bindReload)
+
+// The key of the file as it stands opened now, or null when there is no file or the page does
+// not know its absolute path.
+function journalKeyOfOpened() {
+    if (session.opened === null) return null;
+    const filePath = session.opened.path;
+    if (typeof filePath !== 'string' || filePath === '') return null;
+    return journalKey(filePath, session.opened.sha256);
+}
+
+function syncJournal() {
+    if (journalStorage === null || journalOfferLive || journalHeld) return;
+    const key = journalKeyOfOpened();
+    if (key === null) return;
+    if (session.pending.size > 0) {
+        writeJournal(journalStorage, key, session.pendingEdits());
+        journalKept = null;      // the kept journal is replaced by the records of real edits
+    } else if (journalKept !== null
+            && journalKept.key === key && journalKept.version === session.version) {
+        // The keep stands: this announce changed no model, so the journal waits for the next
+        // open. The first change of the model - an edit, a save, a revert, an undo - ends the
+        // keep, and the mirror rule above takes over again.
+    } else {
+        clearJournal(journalStorage, key);
+    }
+}
+
+// ===========================================================================
+// Reload: stat poll and F5 ask the same question when edits are pending (Task 28). The reload's
+// open is wrapped (Task 29): the journal sync stands still across it - the open's own announce
+// would clear a keep of the same bytes before it could be re-armed - and after it the keep is
+// re-armed when the bytes are the same, and the held announce's mirror rule is applied once.
 const reloadCtl = bindReload({
     root: document.body,
     client,
     session,
     viewOf,
     confirmReload,
+    openFile(file) {
+        journalHeld = true;
+        try {
+            session.open(file, viewOf());
+            const key = journalKeyOfOpened();
+            if (journalKept !== null && key !== null && journalKept.key === key) {
+                journalKept.version = session.version;     // the same bytes again: the keep stands
+            }
+        } finally {
+            journalHeld = false;
+        }
+        syncJournal();           // the announce the hold skipped, applied now
+    },
     setReloadDiagnostics(messages) {
         reloadDiagnostics = messages.slice();
     },
@@ -237,22 +294,56 @@ const reloadCtl = bindReload({
 });
 
 // ===========================================================================
-// Opening the file the URL names.
+// Opening the file the URL names. A journal of the same bytes offered on the way: read before
+// the open (the open's own announce would clear it), offered while the page stands open, and
+// replayed - or thrown away - through the paths the page itself uses.
 async function boot() {
     if (fileId !== null) {
         try {
             const file = await client.file(fileId);
+            const records = journalOfOpen(file);
+            if (records !== null) journalOfferLive = true;
             session.open(file, viewOf());
             const controls = session.opened.model.controls;
             if (!controls.some((control) => control.type === 'uifigure')) {
                 fileDiagnostics = [NO_APP];
             }
+            if (records !== null) await offerJournal(file, records);
         } catch (err) {
+            journalOfferLive = false;      // a failed open offers nothing; the sync works on
             fileDiagnostics = [describe(err)];
         }
     }
     render();
     return state();
+}
+
+// The journal of the file an open answer names, when there is one: the records read under the
+// key of the absolute path and the fingerprint of the answer's bytes, or null. A file the page
+// has no absolute path of keeps no journal at all.
+function journalOfOpen(file) {
+    if (journalStorage === null) return null;
+    if (typeof file.path !== 'string' || file.path === '') return null;
+    const records = readJournal(journalStorage, journalKey(file.path, file.sha256));
+    return records !== null && records.length > 0 ? records : null;
+}
+
+// The offer itself: 恢复未保存的修改 replays the records through applyEdits - the same path an
+// edit of the page takes, one step of the history - and the announce writes them back as the
+// pending records they now are; 丢弃 throws the journal away; Esc keeps it standing for the
+// next open of the same bytes - until the model changes again, when the mirror rule of the
+// sync takes over.
+async function offerJournal(file, records) {
+    const key = journalKey(file.path, file.sha256);
+    let choice = 'keep';
+    try {
+        choice = await confirmJournal(document.body);
+    } finally {
+        journalOfferLive = false;
+    }
+    if (choice === 'replay') session.applyEdits(records);
+    else if (choice === 'discard') clearJournal(journalStorage, key);
+    else journalKept = { key, version: session.version };      // Esc: the keep stands
 }
 
 // ===========================================================================
@@ -314,7 +405,14 @@ async function saveFile() {
             return;
         }
 
-        // The file is written; the page re-reads it. A re-read that fails is said, not thrown:
+        // The file is written; the journal of the bytes as they were opened goes with it
+        // (design 9.10) - before markSaved, whose opened names the new bytes from then on.
+        if (journalStorage !== null) {
+            const savedKey = journalKeyOfOpened();
+            if (savedKey !== null) clearJournal(journalStorage, savedKey);
+        }
+
+        // The page re-reads it. A re-read that fails is said, not thrown:
         // the save did happen, and an unanswered promise would never be heard.
         try {
             session.markSaved(plan.bytes, answer.sha256,
@@ -442,9 +540,10 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 // The shell is written from the session after every change: an open, an edit, a selection. A
-// selection of the canvas takes the palette's mark off.
+// selection of the canvas takes the palette's mark off. The journal follows the same announce.
 session.subscribe(() => {
     if (session.selection.length > 0) markPaletteLeaf(null);
+    syncJournal();
     render();
 });
 

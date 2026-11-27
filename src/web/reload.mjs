@@ -7,10 +7,14 @@ import { isDialogLive } from './dialogs.mjs';
 
 /**
  * RELOAD = bindReload({ root, client, session, viewOf, confirmReload, setReloadDiagnostics,
- *   setStatus, render, describe, pollMs = STAT_POLL_MS }) starts a poll while a file is open.
+ *   setStatus, render, describe, openFile, pollMs = STAT_POLL_MS }) starts a poll while a file
+ *   is open.
  *
  *   askReload()   the owner's F5 path: with pending edits, the same 重新应用 / 放弃 / 取消 dialog;
  *                 with nothing pending, reads the file again and shows the disk bytes.
+ *   openFile()    the open every reload performs - session.open with the page's view by default.
+ *                 A page hook wraps it (Task 29's journal holds its sync across the open, then
+ *                 re-arms a keep of the same bytes and applies the missed mirror rule).
  *
  * Hash unchanged: nothing. Hash changed, no pending: session.open with the new bytes (selection
  * cleared). Hash changed, pending: dialog; 放弃 is revert then open; 重新应用 is reapplyReload;
@@ -26,6 +30,7 @@ export function bindReload({
     setStatus,
     render,
     describe,
+    openFile = (file) => session.open(file, viewOf()),
     pollMs = STAT_POLL_MS,
 } = {}) {
     let dismissedHash = null;
@@ -40,7 +45,7 @@ export function bindReload({
 
     async function loadFromDisk(file, { clearDismissed = true } = {}) {
         if (clearDismissed) dismissedHash = null;
-        session.open(file, viewOf());
+        openFile(file);
         setReloadDiagnostics([]);
         render();
     }
