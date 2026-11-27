@@ -1,6 +1,13 @@
 // The status bar of the page (Task 12): the file, whether it changed, the selection, X, Y, 宽,
-// 高, the zoom and the snap distances, written into the mock's own markup. It only writes text
-// and field values; it listens to nothing and decides nothing.
+// 高, the zoom and the snap distances, written into the mock's own markup. Task 25 wires typing
+// on the four position fields through the session.
+import { canMove, positionOf } from '../core/rectsOf.mjs';
+import { placementRows } from './gestures.mjs';
+
+const MIN_SIZE = 10;
+const REFUSAL_MIN = '控件不能小于 10×10 像素';
+const REFUSAL_NUMBER = '不是有效数字';
+const REFUSAL_PARENT = '位置超出父级可绘制区域';
 
 /**
  * BAR = createStatusBar(DOC = document) finds the status bar's elements in DOC and answers BAR:
@@ -43,6 +50,8 @@ export function createStatusBar(doc = document) {
     }
 
     function field(input, value) {
+        if (input === null) return;
+        if (input === doc.activeElement) return;
         input.value = value === null || value === undefined ? '' : String(value);
     }
 
@@ -60,5 +69,176 @@ export function createStatusBar(doc = document) {
         snap.textContent = view.snapText ?? '网格 10 px · 吸附 4 px';
     }
 
-    return { update };
+    return { update, fields: { x, y, w, h } };
+}
+
+// ===========================================================================
+// BIND = bindPositionFields(DOC, SESSION) listens on the four status-bar fields and on inspector
+// inputs that carry data-insp-field. Enter commits through SESSION; Esc restores the value from
+// focus.
+export function bindPositionFields(doc, session) {
+    const ids = ['statusX', 'statusY', 'statusW', 'statusH'];
+    const indexes = [0, 1, 2, 3];
+    for (let i = 0; i < ids.length; i += 1) {
+        const input = doc.getElementById(ids[i]);
+        if (input === null) continue;
+        attachPositionInput(input, indexes[i], session, doc);
+    }
+}
+
+// Shared editor wiring for one numeric position component (status bar or inspector).
+export function attachPositionInput(input, index, session, doc = document) {
+    let baseline = input.value;
+    input.addEventListener('focus', () => {
+        baseline = input.value;
+        clearFieldError(input);
+    });
+    input.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            input.value = baseline;
+            clearFieldError(input);
+            input.blur();
+            return;
+        }
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            commitPositionField(session, input, index, baseline, doc);
+            input.blur();
+        }
+    });
+}
+
+// Parse, clamp to slice-2 rules, and apply one position edit for the primary selection.
+export function commitPositionField(session, input, index, baseline, doc = document) {
+    const view = session.state();
+    if (view.selection.length === 0) {
+        input.value = baseline;
+        return;
+    }
+    const controlName = view.selection[view.selection.length - 1];
+    const model = session.current();
+    if (model === null) {
+        input.value = baseline;
+        return;
+    }
+    const control = model.controls.find((entry) => entry.name === controlName);
+    if (control === undefined || !canMove(control)) {
+        input.value = baseline;
+        return;
+    }
+    const current = positionOf(control);
+    if (current === null) {
+        input.value = baseline;
+        return;
+    }
+    const raw = input.value.trim();
+    const num = Number(raw);
+    if (raw === '' || !Number.isFinite(num)) {
+        input.value = baseline;
+        showFieldError(input, REFUSAL_NUMBER, doc);
+        return;
+    }
+    const next = current.slice();
+    next[index] = num;
+    const fail = validateFilePosition(session, controlName, next);
+    if (fail !== '') {
+        input.value = baseline;
+        showFieldError(input, fail, doc);
+        return;
+    }
+    const answer = session.applyEdit({ kind: 'setPosition', control: controlName, value: next });
+    if (answer.ok !== true) {
+        input.value = baseline;
+        showFieldError(input, reasonToChinese(answer.why), doc);
+        return;
+    }
+    clearFieldError(input);
+    baseline = String(next[index]);
+}
+
+// ===========================================================================
+function validateFilePosition(session, controlName, pos) {
+    if (!pos.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+        return REFUSAL_NUMBER;
+    }
+    if (pos[2] < MIN_SIZE || pos[3] < MIN_SIZE) return REFUSAL_MIN;
+
+    const model = session.current();
+    const view = session.state();
+    if (model === null) return REFUSAL_PARENT;
+    const table = placementRows(model, view);
+    if (table === null) return '';
+    const row = table.rows.find((entry) => entry.name === controlName);
+    if (row === undefined) return '';
+    const parent = parentRowOf(row, table.absolute);
+    const area = drawableAreaOf(parent);
+    if (area === null) return '';
+    const [originX, originY] = drawableOriginOf(row, table.absolute);
+    const left = originX + pos[0];
+    const bottom = originY + pos[1];
+    const right = left + pos[2];
+    const top = bottom + pos[3];
+    if (left < area.x || bottom < area.y || right > area.x + area.w || top > area.y + area.h) {
+        return REFUSAL_PARENT;
+    }
+    return '';
+}
+
+function parentRowOf(row, absolute) {
+    const parentIsRoot = row.parent === '' || row.parent === '$root';
+    return parentIsRoot ? absolute.get('$root') : absolute.get(row.parent);
+}
+
+function drawableOriginOf(row, absolute) {
+    const parent = parentRowOf(row, absolute);
+    if (parent === undefined) return [0, 0];
+    return [
+        typeof parent.drawX === 'number' ? parent.drawX : parent.x,
+        typeof parent.drawY === 'number' ? parent.drawY : parent.y,
+    ];
+}
+
+function drawableAreaOf(parent) {
+    if (parent === undefined) return null;
+    const hasDraw = ['drawX', 'drawY', 'drawW', 'drawH']
+        .every((field) => typeof parent[field] === 'number');
+    if (hasDraw) {
+        return { x: parent.drawX, y: parent.drawY, w: parent.drawW, h: parent.drawH };
+    }
+    const hasRect = ['x', 'y', 'w', 'h'].every((field) => typeof parent[field] === 'number');
+    return hasRect ? { x: parent.x, y: parent.y, w: parent.w, h: parent.h } : null;
+}
+
+function showFieldError(input, message, doc) {
+    input.classList.add('err');
+    input.title = message;
+    const host = input.closest('.status, .arow.attr');
+    if (host === null) return;
+    const old = host.querySelector('.inote.err');
+    if (old !== null) old.remove();
+    const note = doc.createElement('span');
+    note.className = 'inote err';
+    note.style.color = '#a33';
+    note.style.fontSize = 'var(--fs9)';
+    note.textContent = message;
+    host.append(note);
+}
+
+export function clearFieldError(input) {
+    input.classList.remove('err');
+    input.title = '';
+    const host = input.closest('.status, .arow.attr');
+    if (host === null) return;
+    const old = host.querySelector('.inote.err');
+    if (old !== null) old.remove();
+}
+
+function reasonToChinese(reason) {
+    if (reason === '') return '';
+    if (reason.includes('not a finite number') || reason.includes('four finite numbers')) {
+        return REFUSAL_NUMBER;
+    }
+    if (reason.includes('10 by 10')) return REFUSAL_MIN;
+    return reason;
 }

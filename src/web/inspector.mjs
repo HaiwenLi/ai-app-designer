@@ -2,7 +2,8 @@
 // the core path; the page loads this module.
 import { propertyTable } from '../core/propertyTable.mjs';
 import { literalInfo } from '../core/literalInfo.mjs';
-import { positionOf } from '../core/rectsOf.mjs';
+import { canMove, positionOf } from '../core/rectsOf.mjs';
+import { attachPositionInput } from './statusbar.mjs';
 
 const GROUP_ORDER = ['位置和大小', '值', '文本和字体', '颜色', '交互', '回调'];
 
@@ -65,7 +66,7 @@ const REFUSALS_ZH = new Map([
  *   - no live uifigure: refusal uses literalInfo, kindAccepts and makeOp instead of
  *     applyValueToComponent.
  *   - 添加回调 is disabled until Task 26 serves addCallback.
- *   - X/Y/宽/高 are read-only until Task 25; they still show the primary control's Position.
+ *   - X/Y/宽/高 accept typing when canMove is true; Enter applies setPosition, Esc restores.
  *   - multi-select shows a short message, not v1's nudge row.
  */
 export function bindInspector(root, session) {
@@ -83,6 +84,11 @@ export function bindInspector(root, session) {
 
     function draw() {
         if (stopped) return;
+        const active = document.activeElement;
+        if (active instanceof HTMLInputElement && active.dataset.inspField !== undefined
+            && body.contains(active)) {
+            return;
+        }
         body.replaceChildren();
         const view = session.state();
         const model = session.current();
@@ -196,6 +202,7 @@ function appendPositionRows(parent, control, row, model, controlName, session) {
     const fields = pos === null ? ['', '', '', ''] : pos.map((n) => String(n));
     const keys = ['X', 'Y', 'W', 'H'];
     const labels = ['X', 'Y', '宽', '高'];
+    const movable = canMove(control);
     for (let i = 0; i < 4; i += 1) {
         const arow = document.createElement('div');
         arow.className = 'arow attr';
@@ -206,9 +213,10 @@ function appendPositionRows(parent, control, row, model, controlName, session) {
         pv.className = 'pv';
         const input = document.createElement('input');
         input.className = 'pf';
-        input.readOnly = true;
+        input.readOnly = !movable;
         input.value = fields[i];
         input.dataset.inspField = keys[i];
+        if (movable) attachPositionInput(input, i, session);
         pv.append(input);
         arow.append(pl, pv);
         parent.append(arow);

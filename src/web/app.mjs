@@ -45,7 +45,7 @@
  */
 import { createClient } from './client.mjs';
 import { createSession } from './session.mjs';
-import { createStatusBar } from './statusbar.mjs';
+import { createStatusBar, bindPositionFields } from './statusbar.mjs';
 import { renderCanvas } from './canvas.mjs';
 import { renderTree } from './tree.mjs';
 import { bindGestures, isField } from './gestures.mjs';
@@ -63,6 +63,7 @@ const fileId = new URLSearchParams(location.hash.replace(/^#/, '')).get('file');
 const client = createClient({ token });
 const session = createSession();
 const bar = createStatusBar(document);
+bindPositionFields(document, session);
 renderCanvas(document.getElementById('canvas'), session);
 renderTree(document.getElementById('tree'), session);
 bindInspector(document.getElementById('inspector'), session);

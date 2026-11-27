@@ -23,7 +23,7 @@ test('the page loads with a file and shows the chrome of the mock', async (t) =>
     assert.equal((await size('.status')).h, 26);
     assert.equal(await tool.page.text('.doctab'), 'mini_app.m');
     assert.equal(await tool.page.evaluate(
-        "['statusX', 'statusY', 'statusW', 'statusH'].every((id) => document.getElementById(id).readOnly)"), true);
+        "['statusX', 'statusY', 'statusW', 'statusH'].every((id) => !document.getElementById(id).readOnly)"), true);
 });
 
 test('the two layer buttons are disabled, and the palette only says why', async (t) => {
