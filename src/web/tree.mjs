@@ -45,8 +45,11 @@ const ICONS = Object.freeze({
  *
  * It binds one click on ROOT: a click on a row selects that control (session.select([name])) and
  * scrolls the canvas to the control when the page draws it; with Ctrl, or with Shift, held, the
- * click toggles the control in or out of the selection instead (session.toggle(name)). The tree
- * and the canvas read the same session, so they always select the same controls.
+ * click toggles the control in or out of the selection instead (session.toggle(name)). A click
+ * on the row of a uitab shows that tab as well (session.showTab(the tab's parent, the tab)); a
+ * click on a control that stands on another tab does not change the tab shown - design 9.4
+ * names the tab alone. The tree and the canvas read the same session, so they always select
+ * the same controls.
  *
  * The tree is drawn again after every change of the session: renderTree subscribes with
  * session.subscribe and draws once at once. destroy() removes the click listener, stops the
@@ -95,6 +98,15 @@ export function renderTree(root, session) {
         const name = row.dataset.tree;
         if (event.ctrlKey || event.shiftKey) session.toggle(name);
         else session.select([name]);
+        // A tab's row is the tab itself: picking it shows that tab (design 9.4). A control that
+        // stands on another tab is selected without changing the tab shown - design 9.4 names
+        // the tab alone.
+        const model = session.current();
+        const control = model === null ? undefined
+            : model.controls.find((entry) => entry.name === name);
+        if (control !== undefined && control.type === 'uitab') {
+            session.showTab(control.parent, control.name);
+        }
         scrollToControl(root.ownerDocument, name);
     }
 

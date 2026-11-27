@@ -34,9 +34,11 @@ import { canMove } from '../core/rectsOf.mjs';
  *     gesture ends: bindGestures says so with a 'designer-handles' CustomEvent on ROOT (detail
  *     'hide' or 'show'), because the review of Task 14 found the handles standing at the
  *     rectangle of before a drag;
- *   - a uitabgroup draws its strip of every tab's title; of its tabs only the one whose
- *     onCanvas is true is drawn - the one the group's literal SelectedTab names, else the
- *     first (the session decides, and the canvas follows onCanvas);
+ *   - a uitabgroup draws its strip of every tab's title - each title carries
+ *     data-tab="<the tab's name>" and data-group="<the name of its group>", which a press of
+ *     the gestures catches (design 9.4); of its tabs only the one whose onCanvas is true is
+ *     drawn - the one the owner picked, or the one the group's literal SelectedTab names, else
+ *     the first (the session decides, and the canvas follows onCanvas);
  *   - a type with no spec is drawn as a frame that carries the type's name.
  *
  * The drawing is made again after every change of the session - an open, an edit, a selection,
@@ -273,6 +275,8 @@ function fill(drawing, control, kind, byName, stateByName, model) {
                 if (tab.type !== 'uitab' || tab.parent !== control.name) continue;
                 const title = document.createElement('div');
                 title.className = 'tabtitle';
+                title.dataset.tab = tab.name;
+                title.dataset.group = control.name;
                 if (stateByName.get(tab.name)?.onCanvas === true) title.classList.add('on');
                 const text = textOf(tab, 'Title');
                 title.textContent = text === '' ? tab.name : text;

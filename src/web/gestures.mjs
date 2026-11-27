@@ -35,7 +35,13 @@ const WHEEL_DROP_MS = 500;
  *                  resize handle (a .hh with data-handle) starts a resize of the single selected
  *                  control instead of a drag: the selection stays as it is, and the gesture holds
  *                  the handle and the control's row as the press caught it. A press on a handle
- *                  changes no selection. Every press is cancelled - preventDefault - and the
+ *                  changes no selection. A press whose target is a tab title - an element
+ *                  carrying data-tab, on the strip of a tab group - shows that tab
+ *                  (session.showTab(group, tab)) and selects the tab alone
+ *                  (session.select([tab])), before any hit test: the title stands on the tab
+ *                  group's own drawing, and the hit test would take the press for a press on the
+ *                  group. Such a press starts no drag, no resize and no band. Every press is
+ *                  cancelled - preventDefault - and the
  *                  cancel keeps the browser from taking the focus out of a field, so the press
  *                  blurs first whatever holds the focus outside ROOT: a press on the canvas gives
  *                  the canvas its keys back.
@@ -184,6 +190,17 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
     function onPointerDown(event) {
         if (stopped || event.button !== 0) return;
         giveKeysBack();
+        // A press on a tab's title shows that tab and selects it, before any hit test: the
+        // strip stands on the tab group's own drawing, and the hit test would take the press
+        // for a press on the group (design 9.4). The press starts no drag, no resize and no
+        // band.
+        const title = event.target instanceof Element ? event.target.closest('[data-tab]') : null;
+        if (title !== null) {
+            event.preventDefault();
+            session.showTab(title.dataset.group, title.dataset.tab);
+            session.select([title.dataset.tab]);
+            return;
+        }
         const canvas = root.querySelector('#appRoot');
         const model = session.current();
         if (canvas === null || model === null) return;

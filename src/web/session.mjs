@@ -132,6 +132,15 @@ import { fittingStep } from './zoom.mjs';
  *                   in at its end, which makes it the primary; a name in it goes out; the others
  *                   keep their order. It announces through subscribe, does not grow version, and
  *                   answers the selection.
+ *   showTab(group, tab)
+ *                   the tab TAB of the tab group GROUP is the one the page draws (design 9.4).
+ *                   The pick is kept per group, for the eye alone: the model did not change, so
+ *                   the version does not grow and nothing of a pick is ever saved - the change
+ *                   is announced with subscribe alone, and the placement is computed again at
+ *                   the next state(). A pick that is already the one held announces nothing.
+ *                   open(file) forgets every pick; markSaved keeps them. A group the owner has
+ *                   not picked keeps the tab its literal SelectedTab names, else its first, as
+ *                   until now.
  *   state()         { id, name, version, dirty, selection, zoom, saveTime, canUndo, canRedo,
  *                   root, controls, diagnostics } - the part of the page's state the session alone
  *                   knows. dirty is pending being non-empty, selection a copy of selection, zoom
@@ -140,7 +149,8 @@ import { fittingStep } from './zoom.mjs';
  *                   save as 'HH:MM:SS' or null. canUndo says that the history holds a step to
  *                   take back, canRedo that it holds one to make again.
  *                   root, controls and diagnostics are the placement of current(), computed once
- *                   per version, so an edit's new positions are in them.
+ *                   per version, so an edit's new positions are in them, and once more when the
+ *                   tab a group shows changes (showTab).
  *                   root is the app root as [w, h], [] when the file has no uifigure.
  *                   controls is one entry per control of the model, in file order:
  *                     { name, type, parent, rect, onCanvas, placedByGrid, visible }.
@@ -150,10 +160,10 @@ import { fittingStep } from './zoom.mjs';
  *                   tab's and the grid's rectangles are computed), a uigridlayout places it,
  *                   or its parent chain leaves the figure (its parent is not a control the file
  *                   creates, or has no rectangle of its own). onCanvas says whether the page
- *                   draws it (a control on the tab that is not shown has a rectangle but is not
- *                   drawn); placedByGrid says that a uigridlayout places it, which this version
- *                   does not draw; visible says the file does not give it Visible 'off', in the
- *                   creation's arguments or in a property assignment.
+ *                   draws it (a control on a tab that is not the one shown has a rectangle but
+ *                   is not drawn); placedByGrid says that a uigridlayout places it, which this
+ *                   version does not draw; visible says the file does not give it Visible
+ *                   'off', in the creation's arguments or in a property assignment.
  *                   diagnostics names, in file order, every control that cannot be placed -
  *                   a control without a Position line, a control a grid places, and a control
  *                   whose parent has no rectangle - and says when the app root fell back to
@@ -182,6 +192,11 @@ export function createSession() {
     let currentModel = null;
     let currentVersion = -1;
     let layoutVersion = -1;
+    // The tab of each tab group the owner has picked (Task 23): group name to tab name, for
+    // the eye alone. The layout reads them when it decides what the page draws; open()
+    // forgets every pick, markSaved keeps them.
+    const shownTabs = new Map();
+    let shownDirty = false;    // a pick changed: the placement is computed again at the next state()
 
     function notify() {
         for (const listener of listeners) listener(session);
@@ -197,12 +212,14 @@ export function createSession() {
         return currentModel;
     }
 
-    // The placement of the current model, computed once per version.
+    // The placement of the current model, computed once per version, and once more when the
+    // tab a group shows changes (showTab) - never at any other announcement.
     function placement() {
         if (opened === null) return emptyLayout();
-        if (layoutVersion !== version) {
-            layout = layoutOf(current());
+        if (layoutVersion !== version || shownDirty) {
+            layout = layoutOf(current(), shownTabs);
             layoutVersion = version;
+            shownDirty = false;
         }
         return layout;
     }
@@ -336,11 +353,12 @@ export function createSession() {
             undoStack.length = 0;
             redoStack.length = 0;
             selection = [];
+            shownTabs.clear();         // a new file opens on its own tab, not the one picked before
             saveTime = null;
             version += 1;
             currentModel = model;          // the file as opened is the current model
             currentVersion = version;
-            layout = layoutOf(model);
+            layout = layoutOf(model, shownTabs);      // shownTabs was cleared above
             layoutVersion = version;
             // The zoom the file opens at: the fitting step of the app root in the view the page
             // measured, 1 without a view or without an app root.
@@ -497,7 +515,7 @@ export function createSession() {
             version += 1;
             currentModel = model;
             currentVersion = version;
-            layout = layoutOf(model);
+            layout = layoutOf(model, shownTabs);      // a save keeps the picks of the tabs
             layoutVersion = version;
             notify();
         },
@@ -525,6 +543,20 @@ export function createSession() {
             selection = rest.length === selection.length ? [...selection, name] : rest;
             notify();
             return selection.slice();
+        },
+
+        // The tab of a tab group the page draws (Task 23): the owner's pick, kept per group and
+        // for the eye alone - the model did not change, so the version does not grow and
+        // nothing of a pick is ever saved. The change is announced with subscribe, and the
+        // placement is computed again at the next state(). A pick that is already the one held
+        // announces nothing. A group without a pick keeps the tab its literal SelectedTab
+        // names, else its first, as until now.
+        showTab(group, tab) {
+            if (typeof group !== 'string' || typeof tab !== 'string') return;
+            if (shownTabs.get(group) === tab) return;
+            shownTabs.set(group, tab);
+            shownDirty = true;
+            notify();
         },
 
         setZoom(value) {
@@ -561,8 +593,10 @@ export function createSession() {
 
 // ===========================================================================
 // The placement of the current model on the canvas: the app root, one entry per control, and the
-// diagnostics of what cannot be placed. Nothing here touches the DOM.
-function layoutOf(model) {
+// diagnostics of what cannot be placed. SHOWN is the Map of the tabs the owner has picked,
+// group name to tab name - the tab a group shows is the pick, else its literal SelectedTab,
+// else the first. Nothing here touches the DOM.
+function layoutOf(model, shown) {
     if (model === null) return emptyLayout();
     const figure = model.controls.find((control) => control.type === 'uifigure');
     if (figure === undefined) return emptyLayout();
@@ -639,13 +673,21 @@ function layoutOf(model) {
         entries.get(control.name).rect = [row.x, row.y, row.w, row.h];
     }
 
-    // --- the tab a group shows: its literal SelectedTab, else the first -----------
+    // --- the tab a group shows: the owner's pick, else its literal SelectedTab, else the first
     const selected = new Map();
     for (const group of model.controls) {
         if (group.type !== 'uitabgroup') continue;
         const tabs = model.controls.filter((tab) => tab.type === 'uitab'
             && tab.parent === group.name);
         if (tabs.length === 0) continue;
+        const picked = shown.get(group.name);
+        const pickedTab = typeof picked === 'string'
+            ? tabs.find((tab) => tab.name === picked)
+            : undefined;
+        if (pickedTab !== undefined) {
+            selected.set(group.name, pickedTab.name);
+            continue;
+        }
         const named = literalOf(group, 'SelectedTab');
         const chosen = typeof named === 'string'
             ? tabs.find((tab) => tab.name === named || literalOf(tab, 'Title') === named)
