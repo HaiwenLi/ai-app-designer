@@ -1,12 +1,14 @@
-// The gestures of the page (Tasks 14, 16 and 17): a press selects the smallest control under the
-// point, a drag moves the selection inside its parents and snaps it, a press on a resize handle
-// resizes the single selection, and the release records one operation per control. No node:
-// import and no file access - the page loads this module.
-import { rectsOf, canMove } from '../core/rectsOf.mjs';
+// The gestures of the page (Tasks 14, 16, 17 and 18): a press selects the smallest control under
+// the point, a drag moves the selection inside its parents and snaps it, a press on a resize
+// handle resizes the single selection, the arrow keys nudge the selection and Esc ends a gesture
+// in progress, and the release records one operation per control. No node: import and no file
+// access - the page loads this module.
+import { rectsOf, canMove, clampDelta } from '../core/rectsOf.mjs';
 import { resizeRect, clampResizeDelta } from '../core/resizeRect.mjs';
 import { controlRects } from '../core/controlRects.mjs';
 import { selectAt } from '../core/selectAt.mjs';
 import { dragDelta } from '../core/snapMove.mjs';
+import { METRICS } from '../core/metrics.mjs';
 
 /**
  * BIND = bindGestures(ROOT, SESSION, OPTIONS = {}) binds the pointer gestures of the canvas.
@@ -20,7 +22,10 @@ import { dragDelta } from '../core/snapMove.mjs';
  *                  A press whose target is a resize handle (a .hh with data-handle) starts a
  *                  resize of the single selected control instead of a drag: the selection stays
  *                  as it is, and the gesture holds the handle and the control's row as the press
- *                  caught it. A press on a handle changes no selection.
+ *                  caught it. A press on a handle changes no selection. Every press is
+ *                  cancelled - preventDefault - and the cancel keeps the browser from taking the
+ *                  focus out of a field, so the press blurs first whatever holds the focus
+ *                  outside ROOT: a press on the canvas gives the canvas its keys back.
  *   - pointermove  a drag moves the selection as one: the delta of EVERY drag is dragDelta(rows,
  *                  the names that move, the pointer's delta, { snap: options.snapOn(),
  *                  grid: options.gridOn() }) - the grid first, the snap second, clampDelta
@@ -44,10 +49,25 @@ import { dragDelta } from '../core/snapMove.mjs';
  *                  operation's reason is said on the status line.
  *   - pointercancel, lostpointercapture
  *                  the gesture ends without a record, and the elements go back where they stood.
+ *   - keydown      the keyboard of the canvas, bound on the document: an arrow key moves every
+ *                  selected control that canMove by METRICS.nudge, or METRICS.nudgeFast with
+ *                  Shift, up towards the top of the app - ArrowUp is [0, 1] in the file, whose y
+ *                  counts up - each keydown one move, so a key held down repeats. The delta is
+ *                  clampDelta's alone: a nudge is never snapped and the grid does not catch it,
+ *                  it is worth exactly its pixels, and a delta clamped to [0, 0] records nothing.
+ *                  Otherwise the move becomes one applyEdit per control, a setPosition in the
+ *                  parent's frame, as a drag's release does. Esc ends a gesture that is live - a
+ *                  drag, a resize - as a cancelled pointer does: the elements go back and nothing
+ *                  is recorded, and the pointerup that follows finds no gesture. A key with Ctrl,
+ *                  Alt or Meta held - the page's shortcuts are Ctrl's - a key whose target is a
+ *                  field (an input, a textarea, a select, anything contentEditable), and a key
+ *                  that comes while a dialog is open (#dlgSave in the document) are left to the
+ *                  page, as is every key the canvas does not use.
  *
  * OPTIONS is { snapOn, gridOn }: two functions without arguments, which the page binds to the
  * switches #swSnap and #swGrid. Without it the defaults of the page hold - 吸附 on and 网格
- * off. The gesture layer reads no element of the page by its id.
+ * off. The gesture layer reads no element of the page by its id, save #dlgSave, whose presence
+ * in the document tells the keyboard that a dialog has the keys.
  *
  * While a gesture is live, the events that end it - pointerup, pointercancel and
  * lostpointercapture - are heard on the document, not on ROOT, so a release anywhere in the page
@@ -84,8 +104,8 @@ import { dragDelta } from '../core/snapMove.mjs';
  * that sentence, so nothing else is global.
  *
  * Nothing is written anywhere and nothing from the file is evaluated. destroy() removes the
- * pointer listeners, clears any translation or resize that is on the screen and drops the gesture
- * in progress; it is idempotent.
+ * pointer listeners and the keyboard's keydown, clears any translation or resize that is on the
+ * screen and drops the gesture in progress; it is idempotent.
  */
 export function bindGestures(root, session, { snapOn = () => true, gridOn = () => false } = {}) {
     let stopped = false;
@@ -101,8 +121,21 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         doc[method]('lostpointercapture', onPointerCancel, true);
     }
 
+    // A press on the canvas is cancelled - preventDefault, the drag's rule since Task 14 - and
+    // the cancel keeps the browser from taking the focus out of whatever holds it outside the
+    // canvas, as a click elsewhere would: a click on a field of the status bar left the focus
+    // there after a press on a control, and the keys that followed were the field's. The press
+    // blurs it itself, before anything else of the press, so a press gives the canvas its keys
+    // back; a focus the canvas already holds is left alone.
+    function giveKeysBack() {
+        const active = doc.activeElement;
+        if (!(active instanceof Element) || active === doc.body || root.contains(active)) return;
+        active.blur();
+    }
+
     function onPointerDown(event) {
         if (stopped || event.button !== 0) return;
+        giveKeysBack();
         const canvas = root.querySelector('#appRoot');
         const model = session.current();
         if (canvas === null || model === null) return;
@@ -309,6 +342,78 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         placeResize(ended.element, ended.row, view.root[1]);
     }
 
+    // The arrows the keyboard moves the selection by, in file pixels: up is towards the top of
+    // the app, and the file counts y up from the app root's bottom, so ArrowUp is [0, 1].
+    const ARROWS = new Map([
+        ['ArrowLeft', [-1, 0]],
+        ['ArrowUp', [0, 1]],
+        ['ArrowRight', [1, 0]],
+        ['ArrowDown', [0, -1]],
+    ]);
+
+    // One keydown on the document: an arrow moves the selection, Esc ends a gesture that is
+    // live, and every other key - with Ctrl, Alt or Meta held (the page's shortcuts are Ctrl's),
+    // on a field, while a dialog is open, or one the canvas does not use - is left to the page.
+    function onKeyDown(event) {
+        if (stopped) return;
+        if (event.ctrlKey || event.altKey || event.metaKey) return;
+        if (isField(event.target)) return;
+        if (doc.querySelector('#dlgSave') !== null) return;
+        if (event.key === 'Escape') {
+            if (gesture !== null) {
+                onPointerCancel();
+                event.preventDefault();
+            }
+            return;
+        }
+        const way = ARROWS.get(event.key);
+        if (way === undefined) return;
+        event.preventDefault();
+        const step = event.shiftKey ? METRICS.nudgeFast : METRICS.nudge;
+        nudgeSelection([way[0] * step, way[1] * step]);
+    }
+
+    // One arrow's move: clampDelta alone on the rows of the placement - a nudge is never snapped
+    // and the grid does not catch it, it is worth exactly its pixels - then one applyEdit per
+    // selected control that can be moved, a setPosition in the parent's frame, as a drag's
+    // release does. A delta of [0, 0] records nothing.
+    function nudgeSelection(delta) {
+        const model = session.current();
+        if (model === null || root.querySelector('#appRoot') === null) return;
+        const view = session.state();
+        if (view.root.length !== 2 || view.selection.length === 0) return;
+        const table = placementRows(model, view);
+        if (table === null) return;
+
+        const byName = new Map(model.controls.map((control) => [control.name, control]));
+        const names = [];
+        for (const name of view.selection) {
+            const control = byName.get(name);
+            if (control === undefined || !canMove(control)) continue;
+            if (table.absolute.get(name) === undefined) continue;
+            names.push(name);
+        }
+        if (names.length === 0) return;
+
+        const clamped = clampDelta(table.rows, names, delta);
+        if (clamped[0] === 0 && clamped[1] === 0) return;
+        let failure = '';
+        for (const name of names) {
+            const value = filePositionOf(table.absolute.get(name), clamped, table.absolute);
+            const answer = session.applyEdit({ kind: 'setPosition', control: name, value });
+            if (answer.ok !== true && failure === '') failure = answer.why;
+        }
+        if (failure !== '') say(root, failure);
+    }
+
+    // True when TARGET is a field the keys belong to: an input, a textarea, a select, or anything
+    // contentEditable. The keyboard of the canvas leaves such a key to the page.
+    function isField(target) {
+        if (!(target instanceof Element)) return false;
+        const tag = target.tagName;
+        return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    }
+
     // The end of a gesture, every way it ends: the guides come down and the snap text is said
     // empty, so the bar's default comes back - beside the handles, which are shown again.
     function endSnap() {
@@ -337,6 +442,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
 
     root.addEventListener('pointerdown', onPointerDown);
     root.addEventListener('pointermove', onPointerMove);
+    doc.addEventListener('keydown', onKeyDown);
 
     return {
         destroy() {
@@ -344,6 +450,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             stopped = true;
             root.removeEventListener('pointerdown', onPointerDown);
             root.removeEventListener('pointermove', onPointerMove);
+            doc.removeEventListener('keydown', onKeyDown);
             listenForEnd(false);
             if (gesture !== null) {
                 const ended = gesture;
