@@ -177,6 +177,14 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 .pf,.pdd{height:20px;font-size:var(--fs9);flex:1;min-width:0}
 .pdd{line-height:18px}
 .pdd.w,.pf.w{flex:none;width:86px}
+/* The dropdown of the enum rows, as the mock draws it (mock's .dd): the field the words open
+   under. .pdd above keeps the row's own height and width. */
+.dd{height:var(--ctl-h);border:1px solid var(--ctl);background:#fff;padding:0 20px 0 4px;position:relative;flex:none;line-height:var(--ctl-h)}
+.dd::after{content:"";position:absolute;right:4px;top:9px;width:0;height:0;border-left:3px solid transparent;border-right:3px solid transparent;border-top:4px solid #555}
+/* The open list of words (Task 31's fold): a white sheet under the field, one word a row. */
+.dd-list{position:absolute;left:-1px;top:var(--ctl-h);min-width:100%;background:#fff;border:1px solid var(--ctl);z-index:20}
+.dd-item{padding:0 20px 0 4px;line-height:20px;font-size:var(--fs9);white-space:nowrap}
+.dd-item:hover{background:#e4eff9}
 .sw{width:13px;height:13px;border:1px solid #8c8c8c;flex:none;display:inline-block}
 
 /* ---------- 底部：诊断 + 状态栏 ---------- */
@@ -199,3 +207,6 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 .status .sf{height:18px;width:46px;font-size:var(--fs9);padding:0 3px}
 .status .sp{flex:1}
 .diaglnk{color:#8a5a00}
+/* The empty state's open-failure line (Task 31): the message a failed open shows inside the
+   centred box, above its actions - the diagnostics line itself sits behind the backdrop. */
+.dlg-empty-error{padding:10px 16px 2px;color:#a33;font-size:var(--fs9);text-align:center}

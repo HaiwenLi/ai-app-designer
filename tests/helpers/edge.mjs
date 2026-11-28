@@ -67,7 +67,9 @@ const NAMED_KEYS = {
  *                                               of type mouseWheel - with the modifiers of click
  *   drag(x0, y0, x1, y1, { steps = 8 })          a trusted left drag in STEPS moves
  *   key(key, { modifiers = [] })                'ArrowLeft', 'Escape', 's', ...
- *   screenshot(): Promise<Uint8Array>           a PNG of the viewport
+ *   screenshot(clip?): Promise<Uint8Array>      a PNG of the viewport; with a
+ *                                               { x, y, w, h } clip, of that rectangle
+ *                                               alone, which may reach past the viewport
  *   close(): Promise<void>                      kills Edge and removes the profile folder
  *
  * ENV is what findEdge reads, so a test can name a folder that does not exist.
@@ -268,12 +270,19 @@ export async function launchEdge({ width = 1600, height = 1000, env = process.en
         await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common });
     }
 
-    async function screenshot() {
+    // Without CLIP: a PNG of the whole viewport, as the launch sized it. With CLIP
+    // ({ x, y, w, h } in CSS pixels): a PNG of that rectangle alone - the surface is laid
+    // out again past the viewport, so a clip may reach below the fold (the reference build
+    // of Task 31 crops the mock's chrome this way).
+    async function screenshot(clip) {
+        const rect = clip === undefined
+            ? { x: 0, y: 0, width, height }
+            : { x: clip.x, y: clip.y, width: clip.w, height: clip.h };
         const result = await send('Page.captureScreenshot', {
             format: 'png',
             fromSurface: true,
-            captureBeyondViewport: false,
-            clip: { x: 0, y: 0, width, height, scale: 1 },
+            captureBeyondViewport: clip === undefined ? false : true,
+            clip: { ...rect, scale: 1 },
         });
         return new Uint8Array(Buffer.from(result.data, 'base64'));
     }

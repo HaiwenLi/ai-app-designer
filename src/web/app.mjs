@@ -407,7 +407,7 @@ async function openFileAnswer(file) {
 // server's gate, or { path, file } - and the file goes through openFileAnswer like a boot open.
 // While one ask is live a further ask is turned away: the native dialog is asked for once, not
 // once per click. An ask that fails leaves the page as it stands and says why on the diagnostics
-// line, describe's way.
+// line and, while the empty state stands, in its box (failOpen), describe's way.
 let opening = false;
 
 async function openFromDialog() {
@@ -419,8 +419,7 @@ async function openFromDialog() {
             return;                    // { path: null } - the owner cancelled the dialog
         }
         if (answer.error !== null && typeof answer.error === 'object') {
-            fileDiagnostics = [describe(errorOfBody(answer.error))];
-            render();
+            failOpen(describe(errorOfBody(answer.error)));
             return;
         }
         if (answer.file === null || typeof answer.file !== 'object') return;
@@ -428,8 +427,7 @@ async function openFromDialog() {
         await openFileAnswer(answer.file);
         render();
     } catch (err) {
-        fileDiagnostics = [describe(err)];
-        render();
+        failOpen(describe(err));
     } finally {
         opening = false;
     }
@@ -447,11 +445,33 @@ async function openRecent(id) {
         await openFileAnswer(file);
         render();
     } catch (err) {
-        fileDiagnostics = [describe(err)];
-        render();
+        failOpen(describe(err));
     } finally {
         opening = false;
     }
+}
+
+// What an open failure shows (Task 31, folding Task 30's deferred minor): the message lands on
+// the diagnostics line as before - and, while the empty state stands, in the centred box too,
+// for the line sits behind the empty state's backdrop, so the box is where the owner reads it.
+// The message stays until the next open or the state goes away with the file that opens.
+function failOpen(message) {
+    fileDiagnostics = [message];
+    if (empty !== null) {
+        const box = document.querySelector('#emptyState .dlg-box');
+        if (box !== null) {
+            let note = document.querySelector('#emptyError');
+            if (note === null) {
+                note = document.createElement('div');
+                note.id = 'emptyError';
+                note.className = 'dlg-empty-error';
+                const actions = box.querySelector('.dlg-actions');
+                box.insertBefore(note, actions);
+            }
+            note.textContent = message;
+        }
+    }
+    render();
 }
 
 // The empty state's layer, when it stands. Taken down before a file opens, never after: while

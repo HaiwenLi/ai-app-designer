@@ -356,6 +356,11 @@ function boolEditor(controlName, row, valueText, session, pv) {
     return wrap;
 }
 
+// The enum editor, as the mock's dropdown (Task 31, folding Task 24's deferred minor): the field
+// carries the mock's .dd.pdd look and shows the word of the value; a click opens the list of
+// words (spec 9.9), a pick commits the value and closes the list, and a click outside closes it.
+// A refusal keeps the old value and says why in the row, showFieldError's way. The list lives
+// inside the field, so a redraw that replaces the row takes both away together.
 function enumEditor(controlName, row, valueText, session, pv) {
     const wrap = document.createElement('div');
     wrap.className = 'dd pdd w';
@@ -363,26 +368,54 @@ function enumEditor(controlName, row, valueText, session, pv) {
     const items = row.values;
     let cur = stripQuotes(valueText);
     if (cur === '' || !items.includes(cur)) cur = items[0];
-    wrap.textContent = ENUM_ZH.get(cur) ?? cur;
+    const wordOf = (value) => ENUM_ZH.get(value) ?? value;
+    wrap.textContent = wordOf(cur);
     wrap.dataset.inspValue = cur;
     wrap.dataset.inspEditor = row.name;
-    wrap.addEventListener('click', () => {
-        const now = wrap.dataset.inspValue ?? cur;
-        const idx = items.indexOf(now);
-        const next = items[(idx + 1) % items.length];
-        const matlab = `'${next}'`;
+
+    let list = null;
+    function onDocumentClick(event) {
+        if (list !== null && event.target instanceof Node && wrap.contains(event.target)) return;
+        close();
+    }
+    function close() {
+        if (list !== null) {
+            list.remove();
+            list = null;
+        }
+        document.removeEventListener('click', onDocumentClick, true);
+    }
+    function commit(value) {
+        close();
         const answer = session.applyEdit({
             kind: 'setProperty',
             control: controlName,
             prop: row.name,
-            value: matlab,
+            value: `'${value}'`,
         });
         if (answer.ok === true) {
-            wrap.dataset.inspValue = next;
-            wrap.textContent = ENUM_ZH.get(next) ?? next;
+            wrap.dataset.inspValue = value;
+            wrap.textContent = wordOf(value);
         } else {
             showFieldError(wrap, reasonToChinese(answer.why));
         }
+    }
+    wrap.addEventListener('click', () => {
+        if (list !== null) {
+            close();                       // a second click of the field takes the list back
+            return;
+        }
+        list = document.createElement('div');
+        list.className = 'dd-list';
+        for (const value of items) {
+            const item = document.createElement('div');
+            item.className = 'dd-item';
+            item.textContent = wordOf(value);
+            item.addEventListener('click', () => commit(value));
+            list.append(item);
+        }
+        wrap.append(list);
+        document.addEventListener('click', onDocumentClick, true);
     });
     return wrap;
 }

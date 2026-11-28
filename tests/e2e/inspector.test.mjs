@@ -123,7 +123,17 @@ test('of three identical assignments only the last is changed', async (t) => {
         return true;
     })()`;
     assert.equal(await tool.page.evaluate(clickAlign), true);
-    assert.equal(await tool.page.evaluate(clickAlign), true);
+    // The enum editor is the mock's dropdown since Task 31: the first click opens the words, and
+    // picking 右 is what commits - the file's last of the three identical lines is the one the
+    // save changes, to 'right'.
+    const pickRight = `(() => {
+        const item = [...document.querySelectorAll('#inspector .dd-item')]
+            .find((el) => el.textContent === '右');
+        if (!item) return false;
+        item.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        return true;
+    })()`;
+    assert.equal(await tool.page.evaluate(pickRight), true);
     const state = await stateOf(tool);
     assert.equal(state.dirty, true);
     const before = await readFile(tool.filePath, 'utf8');
