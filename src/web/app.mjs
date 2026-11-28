@@ -70,6 +70,7 @@ import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
 import { bindReload } from './reload.mjs';
 import { journalKey, readJournal, writeJournal, clearJournal } from './journal.mjs';
 import { positionOf } from '../core/rectsOf.mjs';
+import { blankAppBytes, classNameIsLegal } from '../core/blankTemplate.mjs';
 
 const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App Designer 导出风格的 app';
 
@@ -219,6 +220,8 @@ function describe(err, saving = false) {
         if (err.code === 'NotUtf8') return '文件不是 UTF-8 编码';
         if (err.code === 'NotFound') return '服务器上已经没有这个文件';
         if (err.code === 'FileChanged') return '文件在磁盘上已更改，请先重新加载';
+        if (err.code === 'Exists') return '文件已存在，没有写入';
+        if (err.code === 'ClassMismatch') return '文件名和模板的类名不一致';
         if (err.code === 'SaveFailed') {
             return typeof err.message === 'string' && err.message !== ''
                 ? `保存失败：${err.message}`
@@ -387,6 +390,9 @@ async function boot() {
             onOpen: () => {
                 void openFromDialog();
             },
+            onNew: () => {
+                void newFromDialog();
+            },
             onRecent: (id) => {
                 void openRecent(id);
             },
@@ -443,6 +449,47 @@ async function openFromDialog() {
     } finally {
         opening = false;
     }
+}
+
+// 新建空白应用 (Task 38, design 7.7): the server's dialog in the save mode asks for the path -
+// the native SaveFileDialog with its overwrite prompt stays, and the tool refuses an existing
+// answer at the writer. The page takes the base name, refuses a name that is not a legal MATLAB
+// class name before any bytes are built, writes the skeleton template through POST /api/new, and
+// opens the window on the answer exactly the way 打开 opens its answer. A refusal's message
+// reaches the diagnostics and, while the empty state stands, its box, failOpen's way.
+async function newFromDialog() {
+    if (opening) return;
+    opening = true;
+    try {
+        const answer = await client.dialog({ mode: 'save' });
+        if (answer === null || typeof answer !== 'object' || typeof answer.path !== 'string') {
+            return;                    // { path: null } - the owner cancelled the dialog
+        }
+        if (answer.error !== null && typeof answer.error === 'object') {
+            failOpen(describe(errorOfBody(answer.error)));
+            return;
+        }
+        const base = baseNameOf(answer.path);
+        if (!classNameIsLegal(base)) {
+            failOpen('文件名须是合法的 MATLAB 类名');
+            return;
+        }
+        const file = await client.newFile(answer.path, blankAppBytes(base));
+        closeEmpty();
+        await openFileAnswer(file);
+        render();
+    } catch (err) {
+        failOpen(describe(err));
+    } finally {
+        opening = false;
+    }
+}
+
+// The name a path carries without its folder and without its .m extension, as a Windows or a
+// POSIX path spells them. The page names no path of its own - this only reads the answer's.
+function baseNameOf(value) {
+    const name = value.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '';
+    return name.replace(/\.m$/i, '');
 }
 
 // A click on a file of the empty state's list: the server reads it again, by the id it already

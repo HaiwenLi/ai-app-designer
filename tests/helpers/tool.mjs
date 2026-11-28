@@ -32,11 +32,14 @@ export async function writeTempFile(name, text) {
 
 /**
  * TOOL = await startTool({ fixture = 'mini_app.m', filePath = null,
- *                          width = 1600, height = 1000 }) opens one fixture in one headless Edge:
+ *                          width = 1600, height = 1000, dialogScript = null }) opens one fixture
+ * in one headless Edge:
  *
  *   1. a fresh folder under os.tmpdir() receives the fixture's bytes as tests/fixtures/<fixture>,
  *      or the file filePath names, copied under its own basename;
- *   2. startServer({ port: 0, token: 'e2e-token' }) starts the local server in this process;
+ *   2. startServer({ port: 0, token: 'e2e-token' }) starts the local server in this process -
+ *      with dialogScript named, that stand-in replaces the native dialog script, so a POST
+ *      /api/dialog answers the path the stand-in was given without ever showing anything;
  *   3. the copy is opened through POST /api/open from Node, with the token in x-designer-token and
  *      no Origin header, as the launcher does;
  *   4. launchEdge({ width, height }) starts one headless Edge, which navigates to
@@ -52,7 +55,7 @@ export async function writeTempFile(name, text) {
  * error, if there is one, is thrown after the last step has run.
  */
 export async function startTool({ fixture = 'mini_app.m', filePath = null,
-    width = 1600, height = 1000 } = {}) {
+    width = 1600, height = 1000, dialogScript = null } = {}) {
     const { folder, cleanup } = await makeTempFolder('ai-app-designer-e2e-');
     const fileFolder = filePath === null ? null : path.dirname(filePath);
     let server = null;
@@ -97,7 +100,11 @@ export async function startTool({ fixture = 'mini_app.m', filePath = null,
             await fs.copyFile(filePath, target);
         }
 
-        server = await startServer({ port: 0, token: TOKEN });
+        server = await startServer({
+            port: 0,
+            token: TOKEN,
+            ...(dialogScript === null ? {} : { dialogScript }),
+        });
         const answer = await fetch(`${server.origin}/api/open`, {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'x-designer-token': TOKEN },

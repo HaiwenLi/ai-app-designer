@@ -18,7 +18,13 @@ import {
  * its LINE names, and inserts the empty method at the end of the callbacks block as the replay
  * has left it: a method an earlier 'addCallback' of the same replay inserted is the last callback
  * method then, so two pending operations land their methods in the order they stand in, after
- * the last real callback.
+ * the last real callback. When NO method of the class is a callback, the method goes right
+ * before the close-request function (the method whose name ends 'CloseRequest'), after the
+ * method that precedes it in the block that holds it - Decision N of the shelved design's 7.7;
+ * a replay that reaches an addCallback on a class with neither a callback method nor a
+ * close-request function skips the operation with its reason (makeAddCallback refuses it at
+ * the press already). The anchor is resolved before the binding line is inserted, so a
+ * skipped operation leaves the lines untouched.
  *
  * An operation of kind 'addControl' is the exception: it carries no line number, and its two
  * anchors are FOUND IN THE LINES THE REPLAY HOLDS at every apply - the properties (Access =
@@ -114,6 +120,49 @@ export function applyOps(model, ops) {
                     continue;
                 }
 
+                // The place the empty method goes, decided BEFORE anything is inserted: the
+                // anchor is resolved on the replay's lines as they stand here, so a skipped
+                // operation leaves them untouched, and the binding insert below shifts it.
+                const callbackNames = callbackMethodNames(model).concat(insertedNames);
+                let lastEnd = -1;
+                for (const method of methods) {
+                    if (callbackNames.includes(method.name)) {
+                        lastEnd = Math.max(lastEnd, method.endLine);
+                    }
+                }
+                // The line the new method's indent is read from: the function line of the
+                // method the block is anchored on.
+                let indentLine = -1;
+                if (lastEnd >= 0) {
+                    indentLine = methods.filter((method) => method.endLine === lastEnd)
+                        .map((m) => m.startLine)[0];
+                } else {
+                    // Decision N: no method of the class is a callback, so the new one goes
+                    // right before the close-request function, after the method that precedes
+                    // it in the block that holds it. A class with neither a callback method
+                    // nor a close-request function is skipped here with its reason - the
+                    // press refused it already; the replay stays the safety net.
+                    const close = methods
+                        .filter((method) => typeof method.name === 'string'
+                            && method.name.endsWith('CloseRequest'))
+                        .sort((a, b) => a.startLine - b.startLine)[0];
+                    if (close === undefined) {
+                        noteSkip(skipped, applied, i + 1,
+                            'the class has no callback method and no close-request function, '
+                            + 'so the callback method has no place');
+                        continue;
+                    }
+                    lastEnd = closeRequestAnchor(lines, close.startLine);
+                    if (lastEnd < 0) {
+                        noteSkip(skipped, applied, i + 1,
+                            'the close-request function has no method before it and no block header above it');
+                        continue;
+                    }
+                    const at = methods.filter((method) => method.endLine === lastEnd)
+                        .map((m) => m.startLine);
+                    indentLine = at.length > 0 ? at[0] : close.startLine;
+                }
+
                 const anchor = op.line;
 
                 insertAfter(lines, terminators, anchor, [op.text], fallbackEol);
@@ -125,21 +174,12 @@ export function applyOps(model, ops) {
                     }
                 }
                 methods = shiftMethods(methods, anchor, 1);
+                // the anchors were found before the binding went in: the lines it moved shift
+                // with it, the way shiftMethods shifts the methods
+                if (lastEnd > anchor) lastEnd += 1;
+                if (indentLine > anchor) indentLine += 1;
 
-                // the last callback method as the replay has left it: the methods the earlier
-                // addCallback operations of this replay inserted are callback methods too
-                const callbackNames = callbackMethodNames(model).concat(insertedNames);
-                let lastEnd = -1;
-                for (const method of methods) {
-                    if (callbackNames.includes(method.name)) {
-                        lastEnd = Math.max(lastEnd, method.endLine);
-                    }
-                }
-                if (lastEnd < 0) {
-                    lastEnd = Math.max(...methods.map((method) => method.endLine));
-                }
-                const fnLine = methods.filter((method) => method.endLine === lastEnd).map((m) => m.startLine);
-                const indentMatch = /^[ \t]*/.exec(lines[fnLine[0] - 1]);
+                const indentMatch = /^[ \t]*/.exec(lines[indentLine - 1]);
                 const fnIndent = indentMatch === null ? '' : indentMatch[0];
                 const block = [
                     `${fnIndent}% ${humanWords(op.prop)} function: ${op.control}`,
@@ -236,6 +276,22 @@ function shiftMethods(methods, p, count) {
         if (next.endLine > p) next.endLine += count;
         return next;
     });
+}
+
+// ===========================================================================
+// The line the new callback method anchors on when no method of the class is a callback
+// (Decision N): going up from the close-request function's line, the first line that is
+// neither blank nor a comment is the end of the method that precedes it in the block that
+// holds it - or, when the close-request function is the block's first method, the block's
+// methods header. -1 when neither is there. Scanned on the lines, because the parsed methods
+// carry no block of their own.
+function closeRequestAnchor(lines, closeLine) {
+    for (let n = closeLine - 1; n >= 1; n -= 1) {
+        const trimmed = lines[n - 1].trim();
+        if (trimmed === '' || trimmed.startsWith('%')) continue;
+        return n;
+    }
+    return -1;
 }
 
 function callbackMethodNames(model) {

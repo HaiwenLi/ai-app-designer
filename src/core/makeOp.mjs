@@ -245,6 +245,29 @@ function makeAddCallback(model, control, propName) {
         return [op, reason];
     }
 
+    // Decision N (Task 38, the shelved design's 7.7): the two impossible cases refuse here, at
+    // the press, so nothing is queued for a Save to silently drop. The methods the class holds
+    // decide where the empty method can go: after the last method that is a callback, or -
+    // when no method of the class is a callback - right before the close-request function. A
+    // class with neither, and a class with no methods of its own at all, have no place.
+    const boundNames = [];
+    for (const entry of model.controls) {
+        for (const callback of entry.callbacks) {
+            if (typeof callback.method === 'string' && callback.method !== '') boundNames.push(callback.method);
+        }
+    }
+    if (!Array.isArray(model.methods) || model.methods.length === 0) {
+        reason = 'the file has no methods block to add the callback method to';
+        return [op, reason];
+    }
+    if (boundNames.length === 0
+            && !model.methods.some((method) => typeof method.name === 'string'
+                && method.name.endsWith('CloseRequest'))) {
+        reason = 'the class has no callback method and no close-request function, '
+            + 'so the callback method has no place';
+        return [op, reason];
+    }
+
     const line = control.props.length === 0
         ? control.createLine
         : Math.max(...control.props.map((prop) => prop.line));

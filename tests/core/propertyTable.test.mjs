@@ -234,6 +234,8 @@ test('make op refuses a callback the kind does not have', async () => {
 });
 
 test('make op resolves the style from the creation args', () => {
+    // Decision N (Task 38): the class has no callback method, so the close-request function
+    // gives a new callback method its place and the operations here can be planned.
     const text = [
         'classdef VariantApp < matlab.apps.AppBase',
         '    methods (Access = public)',
@@ -247,6 +249,10 @@ test('make op resolves the style from the creation args', () => {
         '    end',
         '    methods (Access = private)',
         '        function UnusedFcn(app, event)',
+        '        end',
+        '        % Close function',
+        '        function UIFigureCloseRequest(app, event)',
+        '            delete(app)',
         '        end',
         '    end',
         'end',

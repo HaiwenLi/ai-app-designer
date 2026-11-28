@@ -99,7 +99,9 @@ test('an unedited file gives back its own bytes', async (t) => {
 });
 
 // A small app whose lines mix CRLF and LF, with no final newline. The terminators are written
-// here as the escapes '\r\n' and '\n', the way readAppSource builds them.
+// here as the escapes '\r\n' and '\n', the way readAppSource builds them. The close-request
+// function is there because Decision N (Task 38) anchors a first callback method right before
+// it: the class has no method that is a callback.
 function mixedAppText() {
     return 'classdef MixedApp < matlab.apps.AppBase\r\n' +
         '    methods (Access = public)\r\n' +
@@ -113,6 +115,10 @@ function mixedAppText() {
         '    methods (Access = private)\n' +
         '        function LabelButtonPushedFcn(app, event)\r\n' +
         '        end\r\n' +
-        '    end\n' +
+        '        % Close function\n' +
+        '        function UIFigureCloseRequest(app, event)\r\n' +
+        '            delete(app)\r\n' +
+        '        end\n' +
+        '    end\r\n' +
         'end';
 }

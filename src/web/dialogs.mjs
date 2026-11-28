@@ -361,7 +361,7 @@ export function confirmSave(root, plan) {
  * answer to give while no file is open. HANDLE is `{ close() }`: it takes the listeners and the
  * layer away and frees the guard; app.mjs closes it when a file has opened.
  */
-export function showEmptyState(root, { onOpen, onRecent, recents = [] } = {}) {
+export function showEmptyState(root, { onOpen, onNew, onRecent, recents = [] } = {}) {
     const doc = root.ownerDocument ?? document;
     if (liveDialog !== null) return null;
     installStyles(doc);
@@ -407,6 +407,14 @@ export function showEmptyState(root, { onOpen, onRecent, recents = [] } = {}) {
 
     const actions = doc.createElement('div');
     actions.className = 'dlg-actions';
+    // 新建空白应用 stands at the left of 打开 (Task 38): a New file starts from the skeleton
+    // template through the server's dialog save mode and POST /api/new.
+    const fresh = doc.createElement('button');
+    fresh.type = 'button';
+    fresh.id = 'emptyNew';
+    fresh.className = 'dlg-btn';
+    fresh.textContent = '新建空白应用';
+    actions.append(fresh);
     const open = doc.createElement('button');
     open.type = 'button';
     open.id = 'emptyOpen';
@@ -421,7 +429,7 @@ export function showEmptyState(root, { onOpen, onRecent, recents = [] } = {}) {
     root.append(layer);
     liveDialog = layer;
 
-    const focusable = [open, ...recentButtons];
+    const focusable = [fresh, open, ...recentButtons];
 
     function onKeyDown(event) {
         if (event.key !== 'Tab') return;
@@ -442,6 +450,10 @@ export function showEmptyState(root, { onOpen, onRecent, recents = [] } = {}) {
         if (typeof onOpen === 'function') onOpen();
     };
     open.addEventListener('click', onOpenClick);
+    const onNewClick = () => {
+        if (typeof onNew === 'function') onNew();
+    };
+    fresh.addEventListener('click', onNewClick);
     doc.addEventListener('keydown', onKeyDown, true);
     open.focus();
 
@@ -450,6 +462,7 @@ export function showEmptyState(root, { onOpen, onRecent, recents = [] } = {}) {
             if (liveDialog === layer) liveDialog = null;
             doc.removeEventListener('keydown', onKeyDown, true);
             open.removeEventListener('click', onOpenClick);
+            fresh.removeEventListener('click', onNewClick);
             recentButtons.forEach((button, index) => {
                 button.removeEventListener('click', recentClicks[index]);
             });

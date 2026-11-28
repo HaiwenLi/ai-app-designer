@@ -33,13 +33,15 @@ const CONTENT_TYPES = {
 };
 
 /**
- * SERVER = startServer({ port = 0, token = <24 random bytes in hex>, stateFile = null }) starts the
- * local server and answers when it is listening on 127.0.0.1. SERVER is
- * `{ port, token, origin, close() }`: the port it got (0 asks the system for a free one), the token
- * every API call must send, 'http://127.0.0.1:<port>' for the page, and close(), which stops the
- * server and removes the state file. With a stateFile the server writes
- * `{ port, token, pid, startedAt }` there at start and removes it in close(); the launcher (Task
- * 11) reads it. Nothing is written to the file system otherwise.
+ * SERVER = startServer({ port = 0, token = <24 random bytes in hex>, stateFile = null,
+ * dialogScript = null }) starts the local server and answers when it is listening on
+ * 127.0.0.1. SERVER is `{ port, token, origin, close() }`: the port it got (0 asks the system
+ * for a free one), the token every API call must send, 'http://127.0.0.1:<port>' for the page,
+ * and close(), which stops the server and removes the state file. With a stateFile the server
+ * writes `{ port, token, pid, startedAt }` there at start and removes it in close(); the
+ * launcher (Task 11) reads it. Nothing is written to the file system otherwise. A dialogScript
+ * names a stand-in for the native dialog script, for tests: it is started the same way, and a
+ * test's stub answers a fixed path without showing anything.
  *
  * The token travels in the header x-designer-token. A call of the API without it is answered
  * `403 { code: 'NoToken' }` and nothing else happens; only the health call and the static files are
@@ -59,7 +61,24 @@ const CONTENT_TYPES = {
  *                                    200 { ok: true, sha256, backupPath, savedAt }
  *                                    409 { code: 'FileChanged' }
  *                                    500 { code: 'SaveFailed', step, message }
- *   POST /api/dialog                 200 { path, file?, error? }
+ *   POST /api/dialog                 200 { path }                        the save mode (Task 38):
+ *                                        the New flow's path alone - the write and the
+ *                                        registration are POST /api/new's
+ *                                    200 { path, file }                  the open mode, the file
+ *                                        read and registered
+ *                                    200 { path: null }                  the dialog was cancelled
+ *                                    200 { path, error }                 the open mode's answer the
+ *                                        tool cannot open
+ *   POST /api/new    { path, bytes } 200 the open answer of the file it wrote (Task 38)
+ *                                    400 { code: 'NotAbsolute' }            path is not absolute
+ *                                    400 { code: 'BadBytes' }               bytes is not base64 text
+ *                                    400 { code: 'SourceHasSyntaxError', line }
+ *                                    400 { code: 'ClassMismatch' }          the base name is not the
+ *                                        bytes' class name (the .m extension either case)
+ *                                    409 { code: 'Exists' }                 the file exists; nothing
+ *                                        is written
+ *                                    415 { code: 'NotUtf8' }
+ *                                    500 { code: 'WriteFailed' }
  *   GET  /, /<file>, /core/<file>    the static files: src/web/index.html for /, a file directly
  *                                    under src/web/ for /<file>, a file directly under src/core/
  *                                    for /core/<file>. Nothing below those two folders and no '..'
@@ -90,9 +109,12 @@ export async function startServer({
     port = 0,
     token = crypto.randomBytes(24).toString('hex'),
     stateFile = null,
+    dialogScript: dialogScriptOption = null,
 } = {}) {
     const files = new Map();
     let nextId = 1;
+    // The dialog script a /api/dialog ask starts: the real one, or the stand-in a test named.
+    const script = dialogScriptOption ?? dialogScript;
 
     // --- reading a path the server may open ------------------------------------
     async function readOpened(filePath) {
@@ -258,13 +280,75 @@ export async function startServer({
 
         // --- POST /api/dialog --------------------------------------------------------
         if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'dialog') {
-            await readBody(req);
-            const chosen = await showDialog();
+            // An empty body is the open ask the page has always made; { mode: 'save' } asks for
+            // the SaveFileDialog the New flow of Task 38 takes.
+            const body = await readJson(req);
+            const mode = body !== null && typeof body === 'object' && body.mode === 'save'
+                ? 'save' : 'open';
+            const chosen = await showDialog(mode, script);
             if (chosen === null) return sendJson(res, 200, { path: null });
+            if (mode === 'save') {
+                // The save answer is the path alone: there is nothing to read and nothing to
+                // register yet - the write and the registration are POST /api/new's, so a
+                // fresh path is answered as it is and an existing one is refused there.
+                return sendJson(res, 200, { path: chosen });
+            }
             const opened = await readOpened(chosen);
             if (opened.error) return sendJson(res, 200, { path: chosen, error: opened.error.body });
             const { id, entry } = await register(opened);
             return sendJson(res, 200, { path: chosen, file: openAnswer(id, entry) });
+        }
+
+        // --- POST /api/new -----------------------------------------------------------
+        // The write a New file takes (Task 38, design 7.7): the page sends the path the
+        // save-mode dialog answered and the skeleton template's bytes. New only ever creates a
+        // file: an existing file is refused with nothing written, and a path whose base name is
+        // not the bytes' class name is refused too. Otherwise the file is written and
+        // registered the way an open registers it, and the open answer goes back.
+        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'new') {
+            const body = await readJson(req);
+            if (body === null || typeof body !== 'object' || typeof body.path !== 'string'
+                    || body.path === '' || typeof body.bytes !== 'string') {
+                throw badRequest();
+            }
+            if (!isBase64Text(body.bytes)) return sendJson(res, 400, { code: 'BadBytes' });
+            // A relative path would resolve against the server's working directory; the page
+            // only ever sends an absolute path the dialog answered, the way open gates.
+            if (!path.isAbsolute(body.path)) return sendJson(res, 400, { code: 'NotAbsolute' });
+            const resolved = path.resolve(body.path);
+            const content = Buffer.from(body.bytes, 'base64');
+            let src;
+            try {
+                src = readAppSource(new Uint8Array(content), resolved);
+            } catch (err) {
+                if (err.code === 'SourceNotUtf8') return sendJson(res, 415, { code: 'NotUtf8' });
+                return sendJson(res, 400, {
+                    code: 'SourceHasSyntaxError',
+                    line: Number.isInteger(err.line) ? err.line : undefined,
+                });
+            }
+            // The base name must be the bytes' class name; the extension is checked without its
+            // case, the way readOpened spells it, so a dialog answer of .M is not refused.
+            const base = path.basename(resolved);
+            const ext = path.extname(base);
+            if (ext.toLowerCase() !== '.m'
+                    || base.slice(0, base.length - ext.length) !== src.className) {
+                return sendJson(res, 400, { code: 'ClassMismatch' });
+            }
+            let there = null;
+            try {
+                there = await fs.stat(resolved);
+            } catch {
+                // nothing there yet: New may create the file
+            }
+            if (there !== null) return sendJson(res, 409, { code: 'Exists' });
+            try {
+                await fs.writeFile(resolved, content);
+            } catch {
+                return sendJson(res, 500, { code: 'WriteFailed' });
+            }
+            const { id, entry } = await register({ path: resolved, bytes: new Uint8Array(content) });
+            return sendJson(res, 200, openAnswer(id, entry));
         }
 
         // --- the static files ------------------------------------------------------
@@ -471,15 +555,17 @@ if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href)
 }
 
 // ===========================================================================
-// The path the owner chose in the native Open dialog, or null when the dialog was cancelled. It is
-// a window: it is started only here, only when the page asked for it, through Windows PowerShell
-// found from %SystemRoot%, with the console window hidden.
-async function showDialog() {
+// The path the owner chose in the native Open dialog - or, when MODE is 'save', in the native
+// Save dialog the New flow of Task 38 takes - or null when the dialog was cancelled. It is a
+// window: it is started only here, only when the page asked for it, through Windows PowerShell
+// found from %SystemRoot%, with the console window hidden. SCRIPT is the script to start: the
+// real dialog.ps1, or the stand-in a test named in startServer's dialogScript option.
+async function showDialog(mode = 'open', script = dialogScript) {
     const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT;
     if (!systemRoot) throw new Error('SystemRoot is not set; Windows PowerShell cannot be located');
     const powershell = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const child = spawn(powershell,
-        ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', dialogScript],
+        ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, mode],
         { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const out = [];
     let errors = '';

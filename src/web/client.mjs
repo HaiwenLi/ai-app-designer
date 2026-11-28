@@ -115,7 +115,22 @@ export function createClient({ token, fetchImpl = fetch, timeoutMs = TIMEOUT_MS 
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ bytes: toBase64(bytes), expectedSha256 }),
         }),
-        dialog: () => request('/api/dialog', { method: 'POST' }),
+        dialog: (options = {}) => request('/api/dialog', options.mode === undefined
+            ? { method: 'POST' }
+            : {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ mode: options.mode }),
+            }),
+
+        // The write a New file takes (Task 38): the path the save-mode dialog answered and the
+        // template's bytes. The server refuses an existing file and a base name that is not the
+        // bytes' class name, then registers the file the way an open registers it.
+        newFile: (newPath, bytes) => requestInTime('/api/new', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path: newPath, bytes: toBase64(bytes) }),
+        }),
     };
 }
 

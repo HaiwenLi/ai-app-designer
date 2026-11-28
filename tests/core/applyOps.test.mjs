@@ -279,6 +279,8 @@ test('callback method goes beside the callbacks', () => {
 });
 
 test('add callback follows the creation line when there are no properties', () => {
+    // Decision N (Task 38): the class has no callback method, so the close-request function
+    // gives the new method its place; this text pins the binding line's anchor only.
     const text = [
         'classdef BareApp < matlab.apps.AppBase',
         '    methods (Access = public)',
@@ -289,6 +291,10 @@ test('add callback follows the creation line when there are no properties', () =
         '    end',
         '    methods (Access = private)',
         '        function UnusedFcn(app, event)',
+        '        end',
+        '        % Close function',
+        '        function UIFigureCloseRequest(app, event)',
+        '            delete(app)',
         '        end',
         '    end',
         'end',
@@ -446,6 +452,46 @@ test('add control operation is skipped when its fields are missing', async () =>
     assert.equal(report.skipped.length, 1);
     assert.match(report.skipped[0].reason, /makeAddControl/);
     assert.deepEqual(m2.lines, m.lines);
+});
+
+test('a replayed add callback without a callback or a close-request function is skipped', () => {
+    // Decision N's replay-side safety net (Task 38): the press refuses this class already, but
+    // an operation that reaches the replay anyway is skipped with its reason - and, because
+    // the anchor is resolved before the binding line is inserted, the skipped operation
+    // leaves the lines untouched.
+    const text = [
+        'classdef NoAnchorApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.B = uibutton(app.UIFigure);',
+        '        end',
+        '    end',
+        '    methods (Access = private)',
+        '        function UnusedFcn(app, event)',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+    const m = parseComponents(sourceOf(text));
+
+    const control = m.controls.find((entry) => entry.name === 'B');
+    const op = {
+        kind: 'addCallback',
+        control: 'B',
+        prop: 'ButtonPushedFcn',
+        line: control.createLine,
+        expect: m.lines[control.createLine - 1],
+        text: '            app.B.ButtonPushedFcn = createCallbackFcn(app, @BButtonPushed, true);',
+        method: 'BButtonPushed',
+    };
+
+    const [m2, report] = applyOps(m, op);
+    assert.equal(report.applied[0], false);
+    assert.equal(report.skipped.length, 1);
+    assert.match(report.skipped[0].reason, /no callback method and no close-request function/);
+    assert.deepEqual(m2.lines, m.lines, 'the skipped operation wrote nothing');
 });
 
 // v1's readFixtureModel: the model of the fixture app. The bytes come from the committed fixture;

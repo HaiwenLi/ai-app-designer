@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../../src/server/server.mjs';
+import { blankAppBytes } from '../../src/core/blankTemplate.mjs';
 import { makeTempFolder } from '../helpers/tmp.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
 
@@ -348,4 +349,68 @@ test('the dialog is refused without the token', async (t) => {
     const response = await post(server, '/api/dialog', undefined, { token: null });
     assert.equal(response.status, 403);
     assert.deepEqual(await response.json(), { code: 'NoToken' });
+});
+
+// The stand-in dialog script the seam names (Task 38's review round): the real /api/dialog
+// route starts it the way it starts the native script, and it answers the path the
+// environment variable names. It never shows anything.
+const DIALOG_STUB = path.join(repo, 'tests', 'helpers', 'dialog-stub.ps1');
+
+test('the dialog answers the save path without reading or registering', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t, { dialogScript: DIALOG_STUB });
+    const fresh = path.join(folder, 'Stub1.m');          // a path nothing has created yet
+
+    process.env.DESIGNER_DIALOG_STUB_PATH = fresh;
+    t.after(() => { delete process.env.DESIGNER_DIALOG_STUB_PATH; });
+
+    // The save mode answers the path alone: nothing is read, nothing is registered - the
+    // write and the registration are /api/new's, so a fresh path is not an error here.
+    const save = await post(server, '/api/dialog', { mode: 'save' });
+    assert.equal(save.status, 200);
+    assert.deepEqual(await save.json(), { path: fresh });
+
+    // The save answer registered nothing.
+    const registered = await get(server, '/api/file/f1');
+    assert.equal(registered.status, 404);
+
+    // The open mode stands as it was: the same answer goes through readOpened, and a fresh
+    // path comes back as the error answer, as it always did.
+    const open = await post(server, '/api/dialog', undefined);
+    assert.equal(open.status, 200);
+    assert.deepEqual(await open.json(), { path: fresh, error: { code: 'NotAFile' } });
+});
+
+test('a new file whose class does not match its path is refused', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const target = path.join(folder, 'Other.m');
+
+    const response = await post(server, '/api/new',
+        { path: target, bytes: Buffer.from(blankAppBytes('Blank1')).toString('base64') });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { code: 'ClassMismatch' });
+    await assert.rejects(fs.stat(target), 'nothing was written');
+});
+
+test('a new file is written for an uppercase .M when the stem matches', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const target = path.join(folder, 'Upper.M');
+
+    const response = await post(server, '/api/new',
+        { path: target, bytes: Buffer.from(blankAppBytes('Upper')).toString('base64') });
+    assert.equal(response.status, 200);
+    const answer = await response.json();
+    assert.equal(answer.name, 'Upper.M');
+    assert.deepEqual([...(await fs.readFile(target))], [...blankAppBytes('Upper')]);
+});
+
+test('a new file refuses a relative path', async (t) => {
+    const server = await serverOn(t);
+
+    const response = await post(server, '/api/new',
+        { path: 'relative.m', bytes: Buffer.from(blankAppBytes('relative')).toString('base64') });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { code: 'NotAbsolute' });
 });
