@@ -358,7 +358,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             type: armed.type, variant: armed.variant, parent, point,
         });
         if (op === null) {
-            say(root, reason);
+            say(root, reasonToChinese(reason));
             return false;
         }
         const answer = session.applyEdit({
@@ -368,7 +368,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             components: op.components,
         });
         if (answer.ok !== true) {
-            say(root, answer.why);
+            say(root, reasonToChinese(answer.why));
             return false;
         }
         session.select([op.components[0].name]);
@@ -823,6 +823,46 @@ export function refusalFor(controls) {
     if (controls.some((control) => control.type === 'uitab')) return '选项卡不能拖动';
     if (controls.some((control) => control.gridPlaced === true)) return '此控件由网格布局放置';
     return '此控件没有 Position 行，不能拖动';
+}
+
+// ===========================================================================
+// The sentence a place refusal says on the status line. The core answers in English - the
+// drop's own reasons (makeAddControl) and the replay's skip reasons (the session's
+// applyAddControl answers with what applyOps skipped the operation for) - and the page shows
+// Chinese, like every other path that says a core reason (spec section 8, C.UI). The name a
+// sentence carries - the parent's, the figure's - is kept. The palette arms only placeable
+// kinds and the page plans every drop itself, so the not-placeable and the malformed-edit
+// sentences answer calls the page does not make. A sentence that maps to nothing here comes
+// through as it is, the way the inspector's reasonToChinese leaves an unknown one.
+function reasonToChinese(reason) {
+    let hit = reason.match(/the file has no control (\S+) to place the control in/);
+    if (hit !== null) return `文件里没有控件 ${hit[1]}，无法放置其中`;
+    hit = reason.match(/the parent (\S+) is not a container/);
+    if (hit !== null) return `父控件 ${hit[1]} 不是按像素放置子控件的容器`;
+    hit = reason.match(/the parent (\S+) has no drawable area/);
+    if (hit !== null) return `父控件 ${hit[1]} 在文件里没有可绘制区域`;
+    hit = reason.match(/the drawable area of (.+?) is under (\d+) px in one direction/);
+    if (hit !== null) {
+        const label = hit[1] === 'the app root' ? '应用根' : hit[1];
+        return `${label}的可绘制区域在某一方向不足 ${hit[2]} 像素`;
+    }
+    hit = reason.match(/the name (\S+) is taken in the file/);
+    if (hit !== null) return `名字 ${hit[1]} 已被文件占用`;
+    hit = reason.match(/the app root( \S+)? is gone from the file/);
+    if (hit !== null) return hit[1] === undefined ? '文件里已没有应用根' : `文件里已没有应用根${hit[1]}`;
+    hit = reason.match(/the parent (\S+) is gone from the file/);
+    if (hit !== null) return `文件里已没有父控件 ${hit[1]}`;
+    hit = reason.match(/the parent (\S+) is no longer a container/);
+    if (hit !== null) return `父控件 ${hit[1]} 已不再是按像素放置子控件的容器`;
+    if (reason.includes('is not placeable')) return '此版本还不能放置该控件';
+    if (reason.includes('drop point is not two numbers')) return '放置点不在应用坐标系内';
+    if (reason.includes('every candidate name is taken')) return '文件里所有候选名称都已被占用';
+    if (reason.includes('is already pending as a new control')) {
+        return `${reason.replace(' is already pending as a new control', '')} 已是待保存的新控件`;
+    }
+    if (reason.includes('does not carry the fields')) return '操作缺少放置所需的字段';
+    if (reason.includes('the operation was not applied')) return '操作未能应用';
+    return reason;
 }
 
 // ===========================================================================

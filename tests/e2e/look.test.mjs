@@ -6,8 +6,8 @@
 // and the fields that depend on the open file (the file name with its 已修改 badge, the
 // selection, X, Y, 宽, 高) plus the zoom, the one thing the tool adds to the mock's status bar.
 // Three rectangles go further, for reasons the report carries: the palette's hint block (the
-// tool says this version cannot place a control yet; the mock describes the finished
-// interactions), the diagnostics line's message band (the messages depend on the open file, and
+// tool's footer invites placing - pick a control, place it on the canvas; the mock's footer
+// words are the mock's own), the diagnostics line's message band (the messages depend on the open file, and
 // the mock's two lines are sample content no fixture reproduces), and the diagonal shift those
 // file-dependent status fields take between the mock's layout and the tool's, which the zoom
 // display's width causes.

@@ -48,7 +48,7 @@ test('the two layer buttons are disabled, and the palette only says why', async 
     const one = await marked();
     assert.equal(one.filter((on) => on).length, 1);
     assert.equal(one[2], true);                     // the leaf clicked holds the class
-    assert.equal(await tool.page.text('#palette .p-hint'), '此版本还不能放置控件');
+    assert.equal(await tool.page.text('#palette .p-hint'), '选择控件，在画布上放置');
 
     // the class leaves the first leaf at the next click on a leaf
     const second = await leafBox(3);

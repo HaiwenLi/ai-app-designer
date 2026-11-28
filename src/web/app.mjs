@@ -13,9 +13,10 @@
  * and the controls are the session's placement of the file, dirty and selection are the session's
  * edits and selection, and diagnostics holds the layout's messages first and the file's own after
  * them. A file that is not 2xx, and an app with no uifigure in createComponents, puts a message on
- * the diagnostics line and draws nothing; a click on a leaf of the palette marks that leaf and the
- * status line says that this version cannot place a control, and a press anywhere on the canvas
- * takes the mark off. renderCanvas draws the controls,
+ * the diagnostics line and draws nothing; a click on a leaf of the palette marks that leaf and
+ * says the leaf's word on the status line - a placeable leaf arms the place tool, a leaf that
+ * cannot place yet says so - and a click or a drop on the canvas places the armed kind, a press
+ * anywhere else takes the arm off. renderCanvas draws the controls,
  * renderTree fills the component tree, bindInspector fills the property pane, bindGestures gives
  * the canvas its click and drag, and bindCommands gives the toolbar its alignment commands; all
  * five read the session, and render()

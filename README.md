@@ -19,16 +19,18 @@ that fits it.
 Delivered: opening a file from the page (the empty state's 打开 and the recent files of the
 session), the property inspector with typed X/Y/width/height, adding a callback, the diagnostics
 list, reload with the edits reapplied, the journal across a page reopen, undo and redo, zoom,
-rulers, all 26 kinds of the palette drawn on the canvas, grids solved and their controls drawn, and
-the golden-image look.
+rulers, all 26 kinds of the palette drawn on the canvas, grids solved and their controls drawn,
+placing a control - a click on the palette arms a placeable kind, a click or a drop on the
+canvas places it, and the draft is one pending operation that every later edit folds into, until
+the first save inserts its declaration and its creation block through the one save path -
+starting a blank app with a figure only, which the empty state's 新建空白应用 writes and opens,
+and the golden-image look.
 
-Not delivered: placing a control - a click on the palette marks the kind, and the footer says this
-version cannot place one yet - and starting a blank app with a figure only; running the app, or
-showing what MATLAB really draws, for the canvas is the tool's own drawing of the file; editing the
-rows and columns of a grid layout; deleting, renaming, reparenting a control, or changing its draw
-order; callback bodies, or any code; `.mlapp` files, menus, toolbars, dialog figures, and apps that
-are plain `handle` classes; any MATLAB release other than R2021b; and a way for a model to give
-layout commands.
+Not delivered: running the app, or showing what MATLAB really draws, for the canvas is the
+tool's own drawing of the file; editing the rows and columns of a grid layout; deleting,
+renaming, reparenting a control, or changing its draw order; callback bodies, or any code;
+`.mlapp` files, menus, toolbars, dialog figures, and apps that are plain `handle` classes; any
+MATLAB release other than R2021b; and a way for a model to give layout commands.
 
 ## Tests
 
