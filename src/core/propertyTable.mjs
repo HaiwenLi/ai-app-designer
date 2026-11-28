@@ -130,9 +130,7 @@ function callbackReason() {
 }
 
 function styleReason() {
-    return 'the style is fixed when the button is created; a uibutton on '
-        + 'R2021b has no Style property, so the value comes from the creation '
-        + 'line and is never set';
+    return '样式在创建时定死；R2021b 的按钮没有 Style 属性，值来自创建行，不能在此修改';
 }
 
 function gridReason() {

@@ -265,7 +265,7 @@ function appendRow(parent, control, row, model, controlName, session) {
             pv.append(btn);
         }
     } else if (!assigned) {
-        pv.append(readOnlyNote('(not set)', '文件没有对应行，无法在此编辑'));
+        pv.append(readOnlyNote('未设置', '文件没有对应行，无法在此编辑'));
     } else if (!row.editable) {
         const note = control.type === 'uifigure' && row.name === 'Position'
             ? '应用窗口的位置由文件决定，画布大小由此处显示'

@@ -9,16 +9,26 @@ by the tool at all, so nothing ever steals the window focus.
 ## Running
 
 `designer.cmd App.m` starts the local server and opens the designer page in a browser tab with that
-app already loaded. Without a file, `designer.cmd` opens the page with no file; the 打开 button is
-drawn and does nothing in this slice, so the file argument is the way to open one. An app larger
-than the canvas opens at the largest zoom step that fits it.
+app already loaded. Without a file, `designer.cmd` opens the page with no file; the empty state's
+打开 button asks the server for the native open dialog, and the files opened earlier in the session
+stand in the same box, one click each. An app larger than the canvas opens at the largest zoom step
+that fits it.
 
-## What this slice does not do
+## What this version does and does not do
 
-打开 from the page (the button is drawn and does nothing yet); the controls a grid places are listed
-in the component tree and not drawn on the canvas; a callback cannot be added; there is no reload
-after the file is edited outside the page; and the four fields of the position in the status bar
-cannot be typed in.
+Delivered: opening a file from the page (the empty state's 打开 and the recent files of the
+session), the property inspector with typed X/Y/width/height, adding a callback, the diagnostics
+list, reload with the edits reapplied, the journal across a page reopen, undo and redo, zoom,
+rulers, all 26 kinds of the palette drawn on the canvas, grids solved and their controls drawn, and
+the golden-image look.
+
+Not delivered: placing a control - a click on the palette marks the kind, and the footer says this
+version cannot place one yet - and starting a blank app with a figure only; running the app, or
+showing what MATLAB really draws, for the canvas is the tool's own drawing of the file; editing the
+rows and columns of a grid layout; deleting, renaming, reparenting a control, or changing its draw
+order; callback bodies, or any code; `.mlapp` files, menus, toolbars, dialog figures, and apps that
+are plain `handle` classes; any MATLAB release other than R2021b; and a way for a model to give
+layout commands.
 
 ## Tests
 
