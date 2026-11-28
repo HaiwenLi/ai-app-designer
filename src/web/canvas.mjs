@@ -284,6 +284,77 @@ function fill(drawing, control, kind, byName, stateByName, model) {
             }
             break;
         }
+        // The ten kinds of the last slice (Task 33): what the file sets is drawn, the rest is
+        // MATLAB's default for the kind. The faces themselves are controls.css's approximations.
+        case 'image': {
+            // The server does not serve the image file, so the face is a placeholder frame
+            // that carries the source's name; no <img> is ever loaded.
+            drawing.textContent = textOf(control, 'ImageSource');
+            break;
+        }
+        case 'hyperlink': {
+            const text = textOf(control, 'Text');
+            drawing.textContent = text === '' ? 'Hyperlink' : text;
+            break;
+        }
+        case 'spinner': {
+            const value = literalOf(control, 'Value');
+            drawing.textContent = typeof value === 'number' ? displayOf(value) : '0';
+            break;
+        }
+        case 'switch': {
+            // A switch's Value is an element of its Items, whose defaults are Off and On.
+            if (literalOf(control, 'Value') === 'On') drawing.classList.add('on');
+            const knob = document.createElement('span');
+            knob.className = 'knob';
+            drawing.append(knob);
+            break;
+        }
+        case 'datepicker': {
+            drawing.textContent = textOf(control, 'Placeholder');
+            break;
+        }
+        case 'table': {
+            const names = literalOf(control, 'ColumnName');
+            if (Array.isArray(names)) {
+                const head = document.createElement('div');
+                head.className = 'head';
+                for (const item of names) {
+                    const cell = document.createElement('div');
+                    cell.className = 'hcell';
+                    cell.textContent = String(item);
+                    head.append(cell);
+                }
+                drawing.append(head);
+            }
+            break;
+        }
+        case 'tree': {
+            // The nodes are child objects, not properties of the tree: the face is the frame.
+            break;
+        }
+        case 'lamp': {
+            const color = rgbOf(literalOf(control, 'Color'));
+            if (color !== null) drawing.style.background = color;
+            break;
+        }
+        case 'gauge': {
+            // The approximate face is the scale ring alone; the value is not drawn.
+            break;
+        }
+        case 'knob': {
+            // The pointer turns with the value inside the limits (MATLAB's defaults 0 of
+            // [0 100]; the CSS var holds the same -135 degrees then).
+            const value = literalOf(control, 'Value');
+            const limits = numbersOf(literalOf(control, 'Limits'));
+            if (typeof value === 'number' && limits !== null && limits.length === 2
+                    && limits[0] < limits[1]) {
+                const part = (value - limits[0]) / (limits[1] - limits[0]);
+                const turn = -135 + Math.max(0, Math.min(1, part)) * 270;
+                drawing.style.setProperty('--turn', `${turn}deg`);
+            }
+            break;
+        }
         case 'tabgroup': {
             const strip = document.createElement('div');
             strip.className = 'strip';

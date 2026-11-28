@@ -64,6 +64,56 @@
 #appRoot .d-axes .axistitle{position:absolute;left:0;right:0;top:4px;text-align:center;font-size:12px;
                             white-space:nowrap;overflow:hidden}
 
+/* ---------- 后十种（Task 33）：精确的框，近似的面 ---------- */
+/* uiimage: a placeholder frame - the server does not serve the image file its ImageSource
+   names, so the face carries the name and loads no image. */
+#appRoot .d-image{border:1px solid var(--ctl);background:#f5f5f5;display:flex;align-items:center;
+                  justify-content:center;color:var(--mut);font-size:12px;white-space:nowrap;
+                  overflow:hidden}
+#appRoot .d-hyperlink{display:flex;align-items:center;padding:0 2px;color:#0000ee;
+                      text-decoration:underline;white-space:pre;overflow:hidden}
+#appRoot .d-spinner{border:1px solid var(--ctl);background:#fff;display:flex;align-items:center;
+                    padding:0 18px 0 4px;white-space:nowrap;color:var(--ink)}
+#appRoot .d-spinner::before,#appRoot .d-spinner::after{content:"";position:absolute;right:5px;
+                    width:0;height:0;border-left:3px solid transparent;
+                    border-right:3px solid transparent}
+#appRoot .d-spinner::before{top:3px;border-bottom:4px solid #555}
+#appRoot .d-spinner::after{bottom:3px;border-top:4px solid #555}
+#appRoot .d-datepicker{border:1px solid var(--ctl);background:#fff;display:flex;align-items:center;
+                       padding:0 18px 0 4px;white-space:nowrap;color:var(--ink)}
+#appRoot .d-datepicker::after{content:"";position:absolute;right:4px;top:calc(50% - 5px);
+                              width:10px;height:9px;border:1px solid #555;border-radius:1px;
+                              background:linear-gradient(to bottom,#c9c9c9 0,#c9c9c9 2px,
+                              transparent 2px)}
+#appRoot .d-switch{border:1px solid var(--ctl);border-radius:3px;background:#cfcfcf;
+                   position:relative}
+#appRoot .d-switch.on{background:#8fc98f}
+#appRoot .d-switch .knob{position:absolute;left:2px;top:calc(50% - 7px);width:12px;height:12px;
+                         border-radius:50%;background:#fff;border:1px solid #7f7f7f;display:block}
+#appRoot .d-switch.on .knob{left:calc(100% - 15px)}
+#appRoot .d-table{border:1px solid var(--ctl);background:#fff;overflow:hidden}
+#appRoot .d-table .head{position:absolute;left:0;right:0;top:0;height:20px;display:flex;
+                        background:#f0f0f0;border-bottom:1px solid #bfbfbf}
+#appRoot .d-table .hcell{flex:1;min-width:0;padding:0 4px;line-height:20px;font-size:12px;
+                         border-right:1px solid #ddd;white-space:nowrap;overflow:hidden}
+#appRoot .d-table::after{content:"";position:absolute;left:0;right:0;top:20px;bottom:0;
+                         background-image:linear-gradient(to bottom,#eee 1px,transparent 1px);
+                         background-size:100% 17px}
+#appRoot .d-tree{border:1px solid var(--ctl);background:#fff;
+                 background-image:repeating-linear-gradient(to bottom,transparent 0,
+                 transparent 16px,#e8e8e8 16px,#e8e8e8 17px)}
+/* a lamp's default colour is MATLAB's [0 1 0]; the file's Color paints over it */
+#appRoot .d-lamp{border:1px solid var(--ctl);border-radius:50%;background:#0f0}
+#appRoot .d-gauge{display:flex;align-items:center;justify-content:center}
+#appRoot .d-gauge::before{content:"";width:70%;height:70%;border-radius:50%;
+                          border:5px solid #d9d9d9;border-top-color:#555}
+#appRoot .d-knob{display:flex;align-items:center;justify-content:center}
+#appRoot .d-knob::before{content:"";width:72%;height:72%;border-radius:50%;background:var(--btn);
+                         border:1px solid var(--ctl)}
+#appRoot .d-knob::after{content:"";position:absolute;left:calc(50% - 1px);top:14%;width:2px;
+                        height:36%;background:#555;transform-origin:50% 100%;
+                        transform:rotate(var(--turn,-135deg))}
+
 /* ---------- 容器 ---------- */
 #appRoot .d-panel,#appRoot .d-buttongroup{border:1px solid var(--line);background:#f6f6f6}
 #appRoot .d-panel>.title,#appRoot .d-buttongroup>.title{position:absolute;left:0;right:0;top:0;

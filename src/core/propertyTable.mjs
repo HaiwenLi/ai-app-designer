@@ -139,6 +139,28 @@ function gridReason() {
     return 'the control is placed by a grid, and editing the grid is not part of version 1';
 }
 
+// The read-only reasons of the ten new kinds: values the page cannot commit from the page's
+// editors, as design 14 leaves the exact property list to the builder.
+function imageReason() {
+    return 'the source names an image file on disk; the page does not serve the file, '
+        + 'so the line is read-only';
+}
+
+function vectorReason() {
+    return 'the value is a two-number vector, and the page edits one number per row, '
+        + 'so the line is read-only';
+}
+
+function datetimeReason() {
+    return 'the value is a datetime, and the page does not write datetime literals, '
+        + 'so the line is read-only';
+}
+
+function tableDataReason() {
+    return 'the data is a matrix or a cell of values, and the page does not edit a table '
+        + 'array, so the line is read-only';
+}
+
 // ===========================================================================
 function resolveVariant(controlType, v) {
     if (v !== '') return v;
@@ -147,6 +169,14 @@ function resolveVariant(controlType, v) {
             return 'push';
         case 'uieditfield':
             return 'text';
+        // The ten of the last slice (Task 33): the defaults R2021b has. A knob is continuous
+        // or discrete, a gauge circular, linear, ninetydegree or semicircular; their tables
+        // are variant-less and hold for every style. A uiswitch has style variants on R2021b
+        // too, but the words of the release were not pinned, so its default alone is recorded.
+        case 'uiknob':
+            return 'continuous';
+        case 'uigauge':
+            return 'circular';
         default:
             return '';
     }
@@ -228,6 +258,63 @@ function propertyData() {
         ['uifigure', '', 'Visible', 'bool', onOff, true, ''],
         ['uigridlayout', '', 'RowHeight', 'textlist', [], true, ''],
         ['uigridlayout', '', 'ColumnWidth', 'textlist', [], true, ''],
+        // The ten kinds of the last slice (Task 33). Their property lists are the builder's
+        // (design 14), with every property on R2021b; a value the page cannot commit is
+        // editable: false with the reason.
+        ['uiimage', '', 'ImageSource', 'text', [], false, imageReason()],
+        ['uiimage', '', 'ScaleMethod', 'enum',
+            ['fit', 'fill', 'none', 'scaledown', 'scaleup', 'stretch'], true, ''],
+        ['uiimage', '', 'HorizontalAlignment', 'enum', ['left', 'center', 'right'], true, ''],
+        ['uiimage', '', 'VerticalAlignment', 'enum', ['top', 'center', 'bottom'], true, ''],
+        ['uiimage', '', 'BackgroundColor', 'color', [], true, ''],
+        ['uiimage', '', 'Position', 'number', [], true, ''],
+        ['uiimage', '', 'Visible', 'bool', onOff, true, ''],
+        ['uihyperlink', '', 'Text', 'text', [], true, ''],
+        ['uihyperlink', '', 'URL', 'text', [], true, ''],
+        ['uihyperlink', '', 'FontSize', 'number', [], true, ''],
+        ['uihyperlink', '', 'FontColor', 'color', [], true, ''],
+        ['uihyperlink', '', 'Position', 'number', [], true, ''],
+        ['uihyperlink', '', 'Visible', 'bool', onOff, true, ''],
+        ['uispinner', '', 'Value', 'number', [], true, ''],
+        ['uispinner', '', 'Limits', 'number', [], false, vectorReason()],
+        ['uispinner', '', 'Step', 'number', [], true, ''],
+        ['uispinner', '', 'ValueDisplayFormat', 'text', [], true, ''],
+        ['uispinner', '', 'FontSize', 'number', [], true, ''],
+        ['uispinner', '', 'FontColor', 'color', [], true, ''],
+        ['uispinner', '', 'Position', 'number', [], true, ''],
+        ['uispinner', '', 'Visible', 'bool', onOff, true, ''],
+        // A switch's Value is an element of its Items, and the default Items are {'Off','On'},
+        // so the value is a word, not a logical: the row takes any word the file writes.
+        ['uiswitch', '', 'Value', 'text', [], true, ''],
+        ['uiswitch', '', 'Items', 'textlist', [], true, ''],
+        ['uiswitch', '', 'Position', 'number', [], true, ''],
+        ['uiswitch', '', 'Visible', 'bool', onOff, true, ''],
+        ['uidatepicker', '', 'Value', 'text', [], false, datetimeReason()],
+        ['uidatepicker', '', 'DisplayFormat', 'text', [], true, ''],
+        ['uidatepicker', '', 'Placeholder', 'text', [], true, ''],
+        ['uidatepicker', '', 'FontSize', 'number', [], true, ''],
+        ['uidatepicker', '', 'Position', 'number', [], true, ''],
+        ['uidatepicker', '', 'Visible', 'bool', onOff, true, ''],
+        ['uitable', '', 'Data', 'textlist', [], false, tableDataReason()],
+        ['uitable', '', 'ColumnName', 'textlist', [], true, ''],
+        ['uitable', '', 'RowName', 'textlist', [], true, ''],
+        ['uitable', '', 'ColumnFormat', 'textlist', [], true, ''],
+        ['uitable', '', 'Position', 'number', [], true, ''],
+        ['uitable', '', 'Visible', 'bool', onOff, true, ''],
+        ['uitree', '', 'Multiselect', 'bool', onOff, true, ''],
+        ['uitree', '', 'Position', 'number', [], true, ''],
+        ['uitree', '', 'Visible', 'bool', onOff, true, ''],
+        ['uilamp', '', 'Color', 'color', [], true, ''],
+        ['uilamp', '', 'Position', 'number', [], true, ''],
+        ['uilamp', '', 'Visible', 'bool', onOff, true, ''],
+        ['uigauge', '', 'Value', 'number', [], true, ''],
+        ['uigauge', '', 'Limits', 'number', [], false, vectorReason()],
+        ['uigauge', '', 'Position', 'number', [], true, ''],
+        ['uigauge', '', 'Visible', 'bool', onOff, true, ''],
+        ['uiknob', '', 'Value', 'number', [], true, ''],
+        ['uiknob', '', 'Limits', 'number', [], false, vectorReason()],
+        ['uiknob', '', 'Position', 'number', [], true, ''],
+        ['uiknob', '', 'Visible', 'bool', onOff, true, ''],
     ];
 }
 
@@ -248,6 +335,18 @@ function callbackData() {
         ['uitabgroup', '', ['ButtonDownFcn', 'SelectionChangedFcn', 'SizeChangedFcn']],
         ['uigridlayout', '', []],
         ['uilistbox', '', ['ValueChangedFcn']],
+        // The ten kinds of the last slice (Task 33), as R2021b has them: a lamp has no
+        // callback, and the tree's three are the node selection and expand/collapse pair.
+        ['uiimage', '', ['ImageClickedFcn']],
+        ['uihyperlink', '', ['HyperlinkClickedFcn']],
+        ['uispinner', '', ['ValueChangedFcn', 'ValueChangingFcn']],
+        ['uiswitch', '', ['ValueChangedFcn']],
+        ['uidatepicker', '', ['ValueChangedFcn']],
+        ['uitable', '', ['CellEditCallback', 'CellSelectionCallback']],
+        ['uitree', '', ['SelectionChangedFcn', 'NodeExpandedFcn', 'NodeCollapsedFcn']],
+        ['uilamp', '', []],
+        ['uigauge', '', ['ValueChangedFcn', 'ValueChangingFcn']],
+        ['uiknob', '', ['ValueChangedFcn', 'ValueChangingFcn']],
         ['uifigure', '', [
             'ButtonDownFcn', 'SizeChangedFcn',
             'WindowButtonDownFcn', 'WindowButtonUpFcn',
