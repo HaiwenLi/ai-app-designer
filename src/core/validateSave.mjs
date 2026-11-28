@@ -25,11 +25,13 @@ import { syntaxCheck } from './syntaxCheck.mjs';
  *      controls, property values and callbacks as the intended result. The intended result is
  *      the opened model with every operation the replay APPLIED reflected at the level of
  *      values: a setProperty or setPosition operation changes the value text of the last
- *      assignment it names, and an addCallback operation adds the binding and the method. A
- *      mismatch is a problem with the line where the two differ, so an operation whose text is
- *      legal MATLAB but does not say what the operation claims - a value that turns into a call
- *      and makes the property uneditable - is caught here even though the syntax check passes.
- *      Line NUMBERS are not compared: insertions shift them by design.
+ *      assignment it names, an addCallback operation adds the binding and the method, and an
+ *      addControl operation adds the components it creates, in order, with their Position and
+ *      their properties as the written block holds them - so the save path's re-read proves
+ *      the result. A mismatch is a problem with the line where the two differ, so an operation
+ *      whose text is legal MATLAB but does not say what the operation claims - a value that
+ *      turns into a call and makes the property uneditable - is caught here even though the
+ *      syntax check passes. Line NUMBERS are not compared: insertions shift them by design.
  *   3. Every unowned statement of MODEL.UNOWNED is BYTE-IDENTICAL in the new text over its whole
  *      line span, its terminators included. The statements are matched IN ORDER, so the line
  *      shift the applied operations caused - a binding and a method inserted above an unowned
@@ -313,6 +315,54 @@ function intendedModel(model, pending, applyReport) {
                 }
                 expected.methods.push({ name: op.method, startLine: 0, endLine: 0, body: [''] });
                 break;
+            case 'addControl': {
+                // the components the operation creates, in order, appended after the opened
+                // file's controls: the written block stands after the last component's block,
+                // so the re-parse reads the new creations last. The reparse comparison reads
+                // only the names, the types, the parents and the property names and value
+                // texts, in file order - Position first, then the properties of the block.
+                const figure = model.controls.find((control) => control.type === 'uifigure');
+                const parentName = op.parent === '' || op.parent === '$root'
+                    ? (figure === undefined ? '' : figure.name)
+                    : op.parent;
+                op.components.forEach((comp, index) => {
+                    const props = [];
+                    if (index === 0 && Array.isArray(op.position) && op.position.length === 4) {
+                        props.push({
+                            name: 'Position',
+                            valueText: `[${op.position.join(' ')}]`,
+                            line: 0,
+                            isLiteral: true,
+                            literal: null,
+                            assignmentCount: 1,
+                        });
+                    }
+                    for (const prop of Array.isArray(comp.props) ? comp.props : []) {
+                        props.push({
+                            name: prop.name,
+                            valueText: prop.value,
+                            line: 0,
+                            isLiteral: true,
+                            literal: null,
+                            assignmentCount: 1,
+                        });
+                    }
+                    expected.controls.push({
+                        name: comp.name,
+                        type: comp.type,
+                        parent: parentName,
+                        createLine: 0,
+                        indent: '',
+                        args: [],
+                        props,
+                        callbacks: [],
+                        gridPlaced: false,
+                        row: NaN,
+                        column: NaN,
+                    });
+                });
+                break;
+            }
             default:
                 break;
         }

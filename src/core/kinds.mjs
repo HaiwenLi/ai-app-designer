@@ -29,8 +29,19 @@
  * Position where its doc names one (image 100x100, hyperlink 70x22, spinner 100x22, switch
  * 45x20 without its state labels, date picker 150x22, lamp 20x20), and the builder's choice
  * where it does not (table 300x200, tree 150x150 after the doc's example, gauge 100x100, knob
- * 60x60 after the knob doc's examples). The first 16 carry no size: placing a control is not
- * part of version 1, and G13 will record theirs when it needs them.
+ * 60x60 after the knob doc's examples).
+ *
+ * Nine more kinds carry size since Task 37, because the drop that places a control starts at
+ * the kind's default size. The R2021b doc's stated default Position where the doc names one
+ * (checked on the release's own doc pages on 2026-11-28): uibutton 100x22, push and state
+ * alike; uilabel 31x22, the label autosizing to its text; uieditfield 100x22, text and numeric
+ * alike; uidropdown 100x22; uicheckbox 84x22; uitextarea 150x60; uiaxes 400x300. The builder's
+ * choice where the doc names no default: uipanel 320x240 - chosen to fit the 640x480 blank
+ * app with room around it; uitabgroup 200x200, after the tab group doc's own example. The
+ * remaining kinds carry no size because a drop never creates them: the uifigure is the root
+ * itself, a uitab is placed by its tab group, a uigridlayout is never a parent, and
+ * uibuttongroup, uiradiobutton, uislider and uilistbox are not placeable (no committed fixture
+ * pins their declaration class, or their inspector table is empty).
  *
  * Variants of the ten (R2021b): a uiknob is continuous (default) or discrete, a uigauge
  * circular (default), linear, ninetydegree or semicircular; propertyTable resolves those
@@ -42,21 +53,21 @@
  */
 export const KINDS = Object.freeze({
     uifigure: Object.freeze({ container: 'figure', draw: 'figure' }),
-    uipanel: Object.freeze({ container: 'panel', draw: 'panel' }),
+    uipanel: Object.freeze({ container: 'panel', draw: 'panel', size: [320, 240] }),
     uibuttongroup: Object.freeze({ container: 'panel', draw: 'buttongroup' }),
-    uitabgroup: Object.freeze({ container: 'tabgroup', draw: 'tabgroup' }),
+    uitabgroup: Object.freeze({ container: 'tabgroup', draw: 'tabgroup', size: [200, 200] }),
     uitab: Object.freeze({ container: 'tab', draw: 'tab' }),
     uigridlayout: Object.freeze({ container: 'grid', draw: 'grid' }),
-    uilabel: Object.freeze({ container: null, draw: 'label' }),
-    uieditfield: Object.freeze({ container: null, draw: 'editfield' }),
-    uidropdown: Object.freeze({ container: null, draw: 'dropdown' }),
-    uibutton: Object.freeze({ container: null, draw: 'button' }),
-    uicheckbox: Object.freeze({ container: null, draw: 'checkbox' }),
+    uilabel: Object.freeze({ container: null, draw: 'label', size: [31, 22] }),
+    uieditfield: Object.freeze({ container: null, draw: 'editfield', size: [100, 22] }),
+    uidropdown: Object.freeze({ container: null, draw: 'dropdown', size: [100, 22] }),
+    uibutton: Object.freeze({ container: null, draw: 'button', size: [100, 22] }),
+    uicheckbox: Object.freeze({ container: null, draw: 'checkbox', size: [84, 22] }),
     uiradiobutton: Object.freeze({ container: null, draw: 'radiobutton' }),
     uislider: Object.freeze({ container: null, draw: 'slider' }),
-    uitextarea: Object.freeze({ container: null, draw: 'textarea' }),
+    uitextarea: Object.freeze({ container: null, draw: 'textarea', size: [150, 60] }),
     uilistbox: Object.freeze({ container: null, draw: 'listbox' }),
-    uiaxes: Object.freeze({ container: null, draw: 'axes' }),
+    uiaxes: Object.freeze({ container: null, draw: 'axes', size: [400, 300] }),
     uiimage: Object.freeze({ container: null, draw: 'image', size: [100, 100] }),
     uihyperlink: Object.freeze({ container: null, draw: 'hyperlink', size: [70, 22] }),
     uispinner: Object.freeze({ container: null, draw: 'spinner', size: [100, 22] }),

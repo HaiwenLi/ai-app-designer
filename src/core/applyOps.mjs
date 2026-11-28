@@ -1,5 +1,8 @@
 // Replaying edits on a model: no node: import, no DOM, no file is written, and nothing of a file's
 // text is ever evaluated. The model given is never changed; the answer is a new one.
+import {
+    findAddControlAnchors, addControlLines, addControlNameTaken, addControlParentProblem,
+} from './place.mjs';
 
 /**
  * [MODEL2, REPORT] = applyOps(MODEL, OPS) replays the operations in the order they are given and
@@ -10,11 +13,24 @@
  * OPINDEX and REASON, one entry per operation that was not applied. OPINDEX is 1-based, as every
  * line number is.
  *
- * Every operation is anchored by LINE NUMBER, never by content. An operation of kind
- * 'addCallback' inserts the binding line after the line its LINE names, and inserts the empty
- * method at the end of the callbacks block as the replay has left it: a method an earlier
- * 'addCallback' of the same replay inserted is the last callback method then, so two pending
- * operations land their methods in the order they stand in, after the last real callback.
+ * Every operation of kind setProperty, setPosition and addCallback is anchored by LINE NUMBER,
+ * never by content. An operation of kind 'addCallback' inserts the binding line after the line
+ * its LINE names, and inserts the empty method at the end of the callbacks block as the replay
+ * has left it: a method an earlier 'addCallback' of the same replay inserted is the last callback
+ * method then, so two pending operations land their methods in the order they stand in, after
+ * the last real callback.
+ *
+ * An operation of kind 'addControl' is the exception: it carries no line number, and its two
+ * anchors are FOUND IN THE LINES THE REPLAY HOLDS at every apply - the properties (Access =
+ * public) block's last declaration, and the last line of the last component's block in
+ * createComponents (findAddControlAnchors). It re-checks every name the operation creates - a
+ * name now taken skips the whole operation with its reason, both components of a Tab Group
+ * alike - and re-checks the parent: it must still exist and still be a container that
+ * positions its children by pixels, and a vanished or changed parent skips the operation with
+ * its reason. It inserts the declaration(s) after the properties anchor, then a blank line and
+ * the block after the components anchor, and shifts the later operations' lines and the method
+ * records by both insertions. The control records of MODEL2 are STALE - the reader computed
+ * them from the file as it was opened - so the caller re-parses the text before it uses them.
  *
  * MODEL2 is a new model, and the model given is never changed.
  *
@@ -26,7 +42,7 @@
  * Errors:
  *   ApplyFailed   the argument is not the model that parseComponents returned.
  *
- * See also makeOp, serializeModel, parseComponents.
+ * See also makeOp, place, serializeModel, parseComponents.
  */
 export function applyOps(model, ops) {
     if (model === null || typeof model !== 'object' || !Array.isArray(model.lines) ||
@@ -58,7 +74,9 @@ export function applyOps(model, ops) {
         const op = live[i];
         if (!hasOpFields(op)) {
             noteSkip(skipped, applied, i + 1,
-                'the operation does not carry the fields makeOp makes');
+                op !== null && op.kind === 'addControl'
+                    ? 'the operation does not carry the fields makeAddControl makes'
+                    : 'the operation does not carry the fields makeOp makes');
             continue;
         }
 
@@ -145,9 +163,52 @@ export function applyOps(model, ops) {
                 applied[i] = true;
                 break;
             }
+            case 'addControl': {
+                // anchored by content: the two anchors are found on the lines the replay
+                // holds, at every apply, never line numbers stored in the operation
+                const anchors = findAddControlAnchors(lines, model.methods);
+                if (anchors === null) {
+                    noteSkip(skipped, applied, i + 1,
+                        'the file has no properties (Access = public) block or no createComponents block to anchor the new control on');
+                    break;
+                }
+                let taken = '';
+                for (const comp of op.components) {
+                    if (addControlNameTaken(lines, methods, comp.name)) {
+                        taken = comp.name;
+                        break;
+                    }
+                }
+                if (taken !== '') {
+                    noteSkip(skipped, applied, i + 1,
+                        `the name ${taken} is taken in the file as it stands now, so the whole operation is skipped`);
+                    break;
+                }
+                const parentProblem = addControlParentProblem(lines, op.parent, anchors.style.figureName);
+                if (parentProblem !== '') {
+                    noteSkip(skipped, applied, i + 1, parentProblem);
+                    break;
+                }
+
+                const written = addControlLines(op, anchors.style);
+                insertAfter(lines, terminators, anchors.properties, written.declarations, fallbackEol);
+                for (let j = i + 1; j < live.length; j += 1) {
+                    if (live[j].line > anchors.properties) live[j].line += written.declarations.length;
+                }
+                methods = shiftMethods(methods, anchors.properties, written.declarations.length);
+
+                const blockAt = anchors.components + written.declarations.length;
+                insertAfter(lines, terminators, blockAt, written.block, fallbackEol);
+                for (let j = i + 1; j < live.length; j += 1) {
+                    if (live[j].line > blockAt) live[j].line += written.block.length;
+                }
+                methods = shiftMethods(methods, blockAt, written.block.length);
+                applied[i] = true;
+                break;
+            }
             default:
                 noteSkip(skipped, applied, i + 1,
-                    `the operation kind ${op.kind} is not one of setProperty, setPosition, addCallback`);
+                    `the operation kind ${op.kind} is not one of setProperty, setPosition, addCallback, addControl`);
         }
     }
 
@@ -201,6 +262,12 @@ function humanWords(propName) {
 
 function hasOpFields(op) {
     if (op === null || typeof op !== 'object') return false;
+    if (op.kind === 'addControl') {
+        return ['kind', 'parent', 'position', 'components']
+            .every((field) => Object.prototype.hasOwnProperty.call(op, field))
+            && Array.isArray(op.position) && op.position.length === 4
+            && Array.isArray(op.components) && op.components.length > 0;
+    }
     return ['kind', 'control', 'prop', 'line', 'expect', 'text']
         .every((field) => Object.prototype.hasOwnProperty.call(op, field));
 }

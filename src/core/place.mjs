@@ -1,0 +1,763 @@
+// The pure core of placing a control (Task 37): no node: import, no DOM, no file is written, and
+// nothing of a file's text is ever evaluated. The drop gesture of the page (Dispatch 37b) calls
+// makeAddControl and gets back one pending operation; at Save, applyOps applies it as two
+// insertions in the file.
+
+import { KINDS } from './kinds.mjs';
+import { rectsOf } from './rectsOf.mjs';
+import { controlRects } from './controlRects.mjs';
+import { propertyTable } from './propertyTable.mjs';
+
+// A parent whose drawable area is under this many pixels in a direction refuses the drop
+// (the shelved design's rule of 7.2: too small to hold a 20 px control).
+const MIN_DRAWABLE = 20;
+
+/**
+ * The placeable leaves of the palette, one row per kind and variant the drop may create. A leaf
+ * is placeable when a committed fixture pins its typed declaration class (the class MATLAB
+ * enforces on the property declaration - a wrong class passes checkcode and fails only when the
+ * app runs) and its inspector table is not empty. Every row's class is pinned by the fixture
+ * and line its pinnedAt names - never another value:
+ *
+ *   type        variant  class                              base         pinned at
+ *   uibutton    push     matlab.ui.control.Button           Button       tests/fixtures/AApp.m:15
+ *   uibutton    state    matlab.ui.control.StateButton      StateButton  tests/fixtures/AApp.m:69
+ *   uilabel     -        matlab.ui.control.Label            Label        tests/fixtures/AApp.m:13
+ *   uieditfield text     matlab.ui.control.TextEditField    EditField    tests/fixtures/AApp.m:14
+ *   uieditfield numeric  matlab.ui.control.NumericEditField EditField    tests/fixtures/AApp.m:27
+ *   uidropdown  -        matlab.ui.control.DropDown         DropDown     tests/fixtures/AApp.m:67
+ *   uicheckbox  -        matlab.ui.control.CheckBox         CheckBox     tests/fixtures/AApp.m:65
+ *   uitextarea  -        matlab.ui.control.TextArea         TextArea     tests/fixtures/AApp.m:96
+ *   uipanel     -        matlab.ui.container.Panel          Panel        tests/fixtures/AApp.m:23
+ *   uitabgroup  -        matlab.ui.container.TabGroup       TabGroup     tests/fixtures/AApp.m:11
+ *   uiaxes      -        matlab.ui.control.UIAxes           UIAxes       tests/fixtures/AApp.m:94
+ *
+ * arg is the extra positional argument the creation line carries ('State' and 'numeric', the
+ * words the release takes; the other kinds create from the parent alone). textProp and
+ * textValue are the default text the block of the operation writes - a kind whose identity is
+ * its text - where the table has one ('Button', 'State Button', 'Label', 'CheckBox', and the
+ * tab's 'Tab'; a uitab has no Text property, its text is its Title). The tab of a new Tab Group
+ * is its own row: a tab group is one operation with two components, the group and its tab.
+ *
+ * Not placeable, and answered with null: uilistbox and the ten kinds Task 33 added (no
+ * committed fixture pins their class), uiradiobutton, uibuttongroup and uislider (their
+ * inspector tables are empty), uigridlayout (a grid is never a parent, and a grid the tool
+ * placed would leave its children unsolved and undraggable), and the uifigure (it is the root
+ * itself). The refusal wording is the page's concern.
+ */
+const PLACEABLE = [
+    Object.freeze({
+        type: 'uibutton', variant: 'push', class: 'matlab.ui.control.Button',
+        base: 'Button', arg: '', textProp: 'Text', textValue: "'Button'",
+        pinnedAt: 'AApp.m:15',
+    }),
+    Object.freeze({
+        type: 'uibutton', variant: 'state', class: 'matlab.ui.control.StateButton',
+        base: 'StateButton', arg: "'State'", textProp: 'Text', textValue: "'State Button'",
+        pinnedAt: 'AApp.m:69',
+    }),
+    Object.freeze({
+        type: 'uilabel', variant: '', class: 'matlab.ui.control.Label',
+        base: 'Label', arg: '', textProp: 'Text', textValue: "'Label'",
+        pinnedAt: 'AApp.m:13',
+    }),
+    Object.freeze({
+        type: 'uieditfield', variant: 'text', class: 'matlab.ui.control.TextEditField',
+        base: 'EditField', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'AApp.m:14',
+    }),
+    Object.freeze({
+        type: 'uieditfield', variant: 'numeric', class: 'matlab.ui.control.NumericEditField',
+        base: 'EditField', arg: "'numeric'", textProp: '', textValue: '',
+        pinnedAt: 'AApp.m:27',
+    }),
+    Object.freeze({
+        type: 'uidropdown', variant: '', class: 'matlab.ui.control.DropDown',
+        base: 'DropDown', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'AApp.m:67',
+    }),
+    Object.freeze({
+        type: 'uicheckbox', variant: '', class: 'matlab.ui.control.CheckBox',
+        base: 'CheckBox', arg: '', textProp: 'Text', textValue: "'CheckBox'",
+        pinnedAt: 'AApp.m:65',
+    }),
+    Object.freeze({
+        type: 'uitextarea', variant: '', class: 'matlab.ui.control.TextArea',
+        base: 'TextArea', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'AApp.m:96',
+    }),
+    Object.freeze({
+        type: 'uipanel', variant: '', class: 'matlab.ui.container.Panel',
+        base: 'Panel', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'AApp.m:23',
+    }),
+    Object.freeze({
+        type: 'uitabgroup', variant: '', class: 'matlab.ui.container.TabGroup',
+        base: 'TabGroup', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'AApp.m:11',
+        tab: Object.freeze({
+            type: 'uitab', variant: '', class: 'matlab.ui.container.Tab',
+            base: 'Tab', arg: '', textProp: 'Title', textValue: "'Tab'",
+            pinnedAt: 'AApp.m:12',
+        }),
+    }),
+    Object.freeze({
+        type: 'uiaxes', variant: '', class: 'matlab.ui.control.UIAxes',
+        base: 'UIAxes', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'AApp.m:94',
+    }),
+].map((row) => Object.freeze(row));
+
+/**
+ * ROW = placeableOf(TYPE, VARIANT?) answers the placeable row of the kind TYPE and variant
+ * VARIANT, or null when the drop may not create it. A missing or empty VARIANT is the kind's
+ * own default ('push' for a uibutton, 'text' for a uieditfield), as resolveVariant reads the
+ * creation args. A row whose inspector table is empty is not placeable, whatever its class.
+ */
+export function placeableOf(type, variant) {
+    if (typeof type !== 'string' || type === '') return null;
+    if (typeof variant !== 'string') variant = '';
+    if (variant === '') {
+        if (type === 'uibutton') variant = 'push';
+        else if (type === 'uieditfield') variant = 'text';
+    }
+    const row = PLACEABLE.find((entry) => entry.type === type && entry.variant === variant);
+    if (row === undefined) return null;
+    if (propertyTable(type, false, variant).length === 0) return null;
+    return row;
+}
+
+/**
+ * [OP, REASON] = makeAddControl(MODEL, REQUEST) plans one pending operation that creates a
+ * control of the kind REQUEST names. REQUEST holds TYPE, VARIANT, PARENT and POINT: PARENT is a
+ * control name or '' for the figure, POINT is the drop point in the root's file frame [x y],
+ * y up. OP is
+ *
+ *   { kind: 'addControl', parent, position: [x y w h],
+ *     components: [{ name, type, variant, props: [{ name, value }] }] }
+ *
+ * PARENT is '' or '$root' for the figure, a control name otherwise. POSITION is the rectangle
+ * of the first component in the parent's frame - the frame the file's Position lines are
+ * measured from - and PROPS are the literal texts as the inspector writes them ('Button' with
+ * the quotes), the Position excluded (it is POSITION). A Tab Group is one operation with two
+ * components, the group and its tab; POSITION is the group's.
+ *
+ * The rectangle is the kind's default size (KINDS' size, metrics.mjs) centred on the point,
+ * shrunk on an axis only where the parent's drawable size in that axis is smaller, then moved,
+ * until it lies inside the parent's drawable area; a parent whose drawable area is under 20 px
+ * in a direction refuses the drop. A parent that is not there, or that is not a container
+ * which positions its children by pixels - a uipanel or a uitab - refuses too.
+ *
+ * The names follow 7.4: a base per kind, then _2, _3 and so on. A candidate is refused when it
+ * is already a control name of the model, a declared property in any properties block, a
+ * method of the class, or appears anywhere in the file as app.<Name> - unowned code included.
+ * The two names of a Tab Group are chosen together in one index: a clash on either refuses
+ * both, and the next index is tried for the pair.
+ *
+ * REASON is '' when the operation was made, and an English sentence otherwise (the page maps
+ * the reasons to Chinese, as makeOp's reasons are); OP is then null. The operation is plain
+ * JSON-able: it survives a JSON round-trip unchanged.
+ *
+ * Errors:
+ *   BadModel  the argument is not the model parseComponents answered (rectsOf refuses it).
+ *
+ * See also placeableOf, parentUnderPointer, applyOps, KINDS.
+ */
+export function makeAddControl(model, request) {
+    const ask = request === null || typeof request !== 'object' ? {} : request;
+    const type = typeof ask.type === 'string' ? ask.type : '';
+    const variant = typeof ask.variant === 'string' ? ask.variant : '';
+    const parentName = typeof ask.parent === 'string' ? ask.parent : '';
+    const point = Array.isArray(ask.point) ? ask.point : null;
+    const refuse = (reason) => [null, reason];
+
+    const row = placeableOf(type, variant);
+    if (row === null) {
+        return refuse(variant === ''
+            ? `a ${type} is not placeable, so the drop is refused`
+            : `a ${type} of style ${variant} is not placeable, so the drop is refused`);
+    }
+    if (point === null || point.length !== 2
+            || !point.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+        return refuse('the drop point is not two numbers in the file frame, so the drop is refused');
+    }
+
+    // the parent, and its drawable area, absolute in app-root pixels
+    const absolute = controlRects(rectsOf(model));
+    const isRoot = parentName === '' || parentName === '$root';
+    let draw = null;
+    let drawLabel = '';
+    if (isRoot) {
+        const root = absolute.find((entry) => entry.name === '$root');
+        draw = { x: root.drawX, y: root.drawY, w: root.drawW, h: root.drawH };
+        drawLabel = 'the app root';
+    } else {
+        const control = model.controls.find((entry) => entry.name === parentName);
+        if (control === undefined) {
+            return refuse(`the file has no control ${parentName} to place the control in, so the drop is refused`);
+        }
+        if (control.type !== 'uipanel' && control.type !== 'uitab') {
+            return refuse(`the parent ${parentName} is not a container that positions its children by pixels, so the drop is refused`);
+        }
+        const parentRow = absolute.find((entry) => entry.name === parentName);
+        if (parentRow === undefined
+                || [parentRow.drawX, parentRow.drawY, parentRow.drawW, parentRow.drawH]
+                    .some((value) => typeof value !== 'number')) {
+            return refuse(`the parent ${parentName} has no drawable area in the file, so the drop is refused`);
+        }
+        draw = { x: parentRow.drawX, y: parentRow.drawY, w: parentRow.drawW, h: parentRow.drawH };
+        drawLabel = parentName;
+    }
+    if (draw.w < MIN_DRAWABLE || draw.h < MIN_DRAWABLE) {
+        return refuse(`the drawable area of ${drawLabel} is under ${MIN_DRAWABLE} px in one direction, so the drop is refused`);
+    }
+
+    // the names, chosen together on one index
+    const names = freeNames(row, model);
+    if (names === null) {
+        return refuse('every candidate name is taken in the file, so the drop is refused');
+    }
+
+    // the rectangle: the kind's default size, shrunk on the smaller axis, moved inside
+    const size = KINDS[type].size;
+    const w = Math.min(size[0], draw.w);
+    const h = Math.min(size[1], draw.h);
+    const x = Math.round(Math.max(draw.x, Math.min(point[0] - w / 2, draw.x + draw.w - w)));
+    const y = Math.round(Math.max(draw.y, Math.min(point[1] - h / 2, draw.y + draw.h - h)));
+
+    const components = [{
+        name: names[0],
+        type: row.type,
+        variant: row.variant,
+        props: row.textProp === ''
+            ? []
+            : [{ name: row.textProp, value: row.textValue }],
+    }];
+    if (row.tab !== undefined) {
+        components.push({
+            name: names[1],
+            type: row.tab.type,
+            variant: row.tab.variant,
+            props: [{ name: row.tab.textProp, value: row.tab.textValue }],
+        });
+    }
+
+    const op = {
+        kind: 'addControl',
+        parent: isRoot ? '' : parentName,
+        position: [x - draw.x, y - draw.y, w, h],
+        components,
+    };
+    return [op, ''];
+}
+
+/**
+ * NAME = parentUnderPointer(ROWS, HITNAME) answers the parent the rule of 7.3 names
+ * for a hit: the uipanel under the pointer; a tab, or anything that lies on a tab, the tab
+ * showing there; otherwise the first uipanel among the ancestors of what was hit; otherwise
+ * the figure. Never a uigridlayout, never a control that is not a container.
+ *
+ * ROWS are the model's controls - each row carries name, type and parent (rectsOf's rows carry
+ * no kind, so the caller passes the controls). The rule reads only the control graph: no
+ * absolute rect is consulted, so the caller passes nothing beside the rows. A tab row may
+ * carry shown: true; the tab showing in a group is the shown one, else the group's first tab
+ * in file order - the caller that knows the owner's pick sets the flag, the core never reads
+ * the file for it.
+ *
+ * The answer is a control name, or '$root' for the figure (makeAddControl takes '' or '$root').
+ * A hit the rows do not name - the pointer over the background - answers the figure.
+ */
+export function parentUnderPointer(rows, hitName) {
+    if (!Array.isArray(rows)) return '$root';
+    const hit = typeof hitName === 'string' && hitName !== '' && hitName !== '$root'
+        ? rows.find((row) => row.name === hitName)
+        : undefined;
+    if (hit === undefined) return '$root';
+    if (hit.type === 'uipanel') return hit.name;
+
+    // the tab a group shows: the shown flag of the caller's pick, else the first tab
+    const showingTabOf = (groupName) => {
+        const tabs = rows.filter((row) => row.type === 'uitab' && row.parent === groupName);
+        if (tabs.length === 0) return '';
+        const shown = tabs.find((tab) => tab.shown === true);
+        return (shown ?? tabs[0]).name;
+    };
+
+    if (hit.type === 'uitab') return showingTabOf(hit.parent) || '$root';
+    const parentRow = rows.find((row) => row.name === hit.parent);
+    if (parentRow !== undefined && parentRow.type === 'uitab') {
+        return showingTabOf(parentRow.parent) || '$root';
+    }
+
+    // the first uipanel among the ancestors of what was hit
+    const seen = new Set([hit.name]);
+    let row = parentRow;
+    while (row !== undefined && !seen.has(row.name)) {
+        seen.add(row.name);
+        if (row.type === 'uipanel') return row.name;
+        row = rows.find((entry) => entry.name === row.parent);
+    }
+    return '$root';
+}
+
+/**
+ * ANCHORS = findAddControlAnchors(LINES, METHODS) finds the two anchors the addControl
+ * operation inserts at, on the lines as they stand now - never line numbers stored in the
+ * operation - or null when the file refuses the operation.
+ *
+ * ANCHORS.PROPERTIES is the last line of the properties (Access = public) block that holds the
+ * file's component declarations: the last declaration line, where the declaration(s) are
+ * inserted. ANCHORS.COMPONENTS is the last line of the block of the component the file creates
+ * last, the figure not counted, where a blank line and the new block are inserted. A
+ * component's block is its creation comment, its creation line, and the lines that follow up
+ * to the next component's creation comment or creation line, a line that assigns a property of
+ * the figure, or the end of the method; a line that is not the component's own assignment ends
+ * the block, so an unowned statement after the last block is not part of it. The insertion is
+ * never after the line that shows the figure: on a text whose createComponents creates only
+ * the figure, the anchor is the last figure line before the lines that show it.
+ *
+ * ANCHORS.STYLE is what the written lines need: declStyle ('typed', 'comment' or 'bare', the
+ * style the properties block already uses), declIndent, classColumn and commentColumn (the
+ * columns the block's classes and comments start at), codeIndent (the indentation of the
+ * creation lines) and figureName (the app root the creation lines name).
+ *
+ * METHODS is the model's method records; the scan does not need them today (createComponents is
+ * not among them), they come in because applyOps holds them beside the lines.
+ *
+ * A file without the properties block, or with no component and no figure block to anchor on,
+ * answers null.
+ */
+export function findAddControlAnchors(lines, methods) {
+    if (!Array.isArray(lines)) return null;
+    const blocks = propertiesBlocks(lines)
+        .filter((block) => isPublicHeader(block.header) && block.decls.length > 0);
+    if (blocks.length === 0) return null;
+    const block = blocks[blocks.length - 1];
+    const properties = block.decls[block.decls.length - 1].line;
+
+    const span = createComponentsSpan(lines);
+    if (span === null) return null;
+    const pick = pickComponentsAnchor(lines, span);
+    if (pick === null) return null;
+
+    return {
+        properties,
+        components: pick.anchor,
+        style: {
+            ...blockStyleOf(block),
+            codeIndent: pick.indent,
+            figureName: pick.figureName,
+        },
+    };
+}
+
+/**
+ * LINES = addControlLines(OP, STYLEOF) answers the two parts the operation writes, from 7.6:
+ * DECLARATIONS, one per component in order, and BLOCK, the blank line and then, for each
+ * component in order, the comment '% Create <Base>', the creation line, the Position line,
+ * then one line per property, in the inspector's row order - with the default Text line where
+ * the table has one. Nothing else is invented; a Layout line is never written. STYLEOF is the
+ * STYLE object findAddControlAnchors answered. The first component carries OP.POSITION (the
+ * tab of a Tab Group is placed by its group and has none), and a later component - today only
+ * that tab - is created in the first component.
+ */
+export function addControlLines(op, styleOf) {
+    const style = styleOf === null || typeof styleOf !== 'object' ? {} : styleOf;
+    const declarations = op.components.map((comp) => declarationLine(comp, style));
+
+    const block = [''];
+    const outerParent = op.parent === '' ? (style.figureName ?? '') : op.parent;
+    op.components.forEach((comp, index) => {
+        const row = placeableOf(comp.type, comp.variant);
+        const base = row === null ? comp.type : row.base;
+        const arg = row === null || row.arg === '' ? '' : `, ${row.arg}`;
+        const creationParent = index === 0 ? outerParent : op.components[0].name;
+        block.push(`${style.codeIndent ?? ''}% Create ${base}`);
+        block.push(`${style.codeIndent ?? ''}app.${comp.name} = ${comp.type}(app.${creationParent}${arg});`);
+        if (index === 0 && Array.isArray(op.position) && op.position.length === 4) {
+            block.push(`${style.codeIndent ?? ''}app.${comp.name}.Position = [${op.position.join(' ')}];`);
+        }
+        for (const prop of comp.props) {
+            block.push(`${style.codeIndent ?? ''}app.${comp.name}.${prop.name} = ${prop.value};`);
+        }
+    });
+    return { declarations, block };
+}
+
+/**
+ * TAKEN = addControlNameTaken(LINES, METHODS, NAME) answers whether NAME is taken in the file
+ * as it stands now: a control name of the model, a declared property in any properties block,
+ * a method of the class, or appearing anywhere in the file as app.<Name> - unowned code
+ * included. makeAddControl refuses a candidate and applyOps re-checks the names at every
+ * apply, so a name the agent introduced in the meantime skips the whole operation.
+ */
+export function addControlNameTaken(lines, methods, name) {
+    if (!/^[A-Za-z]\w*$/.test(name)) return true;
+    for (const line of lines) {
+        for (const hit of line.matchAll(APP_NAME)) {
+            if (hit[1] === name) return true;
+        }
+    }
+    for (const block of propertiesBlocks(lines)) {
+        for (const decl of block.decls) {
+            if (decl.name === name) return true;
+        }
+    }
+    if (Array.isArray(methods)) {
+        for (const method of methods) {
+            if (method.name === name) return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * PROBLEM = addControlParentProblem(LINES, PARENT, FIGURENAME) re-checks, at apply time, that
+ * the operation's parent still exists and is still a container that positions its children by
+ * pixels - a uipanel or a uitab creation in the lines as they stand now. PARENT is '' or
+ * '$root' for the figure, a control name otherwise. The answer is '' when the parent is good,
+ * and the skip reason otherwise.
+ */
+export function addControlParentProblem(lines, parent, figureName) {
+    if (parent === '' || parent === '$root') {
+        if (figureName === undefined || figureName === '') {
+            return 'the app root is gone from the file, so the operation is skipped';
+        }
+        for (const line of lines) {
+            const hit = FIGURE_CREATION.exec(line);
+            if (hit !== null && hit[1] === figureName) return '';
+        }
+        return `the app root ${figureName} is gone from the file, so the operation is skipped`;
+    }
+    for (const line of lines) {
+        const hit = CREATION.exec(line);
+        if (hit !== null && hit[1] === parent) {
+            if (hit[2] === 'uipanel' || hit[2] === 'uitab') return '';
+            return `the parent ${parent} is no longer a container that positions its children by pixels, so the operation is skipped`;
+        }
+    }
+    return `the parent ${parent} is gone from the file, so the operation is skipped`;
+}
+
+// ===========================================================================
+// The names of the operation: the base per kind, then _2, _3 and so on, the two names of a
+// Tab Group advancing together on one index. Answers null when every candidate is taken.
+function freeNames(row, model) {
+    const lines = Array.isArray(model.lines) ? model.lines : model.src.lines;
+    const methods = Array.isArray(model.methods) ? model.methods : [];
+    for (let k = 1; k <= 1000; k += 1) {
+        const suffix = k === 1 ? '' : `_${k}`;
+        const group = row.base + suffix;
+        if (row.tab !== undefined) {
+            const tab = row.tab.base + suffix;
+            if (!addControlNameTaken(lines, methods, group)
+                    && !addControlNameTaken(lines, methods, tab)) {
+                return [group, tab];
+            }
+        } else if (!addControlNameTaken(lines, methods, group)) {
+            return [group];
+        }
+    }
+    return null;
+}
+
+// ===========================================================================
+// One declaration line, in the style the properties block already uses: a typed block gets the
+// name plus the class in the block's own column style, a block with comments gets the comment,
+// a bare block the bare name.
+function declarationLine(comp, style) {
+    const row = placeableOf(comp.type, comp.variant);
+    const cls = row === null ? '' : row.class;
+    const indent = style.declIndent ?? '';
+    if (style.declStyle === 'typed' && cls !== '') {
+        const pad = Math.max(1, (style.classColumn ?? 0) - indent.length - comp.name.length);
+        return `${indent}${comp.name}${' '.repeat(pad)}${cls}`;
+    }
+    if (style.declStyle === 'comment' && cls !== '') {
+        const pad = Math.max(1, (style.commentColumn ?? 0) - indent.length - comp.name.length);
+        return `${indent}${comp.name}${' '.repeat(pad)}% ${cls}`;
+    }
+    return `${indent}${comp.name}`;
+}
+
+// ===========================================================================
+// The code part of a line: the text up to its first % comment, outside strings. Positions in
+// the answer are positions in the line, so a column measured here is a column of the file.
+function codePartOf(line) {
+    let out = '';
+    let inString = false;
+    for (let k = 0; k < line.length; k += 1) {
+        const c = line[k];
+        if (inString) {
+            out += c;
+            if (c === "'") {
+                if (line[k + 1] === "'") {
+                    out += "'";
+                    k += 1;
+                } else {
+                    inString = false;
+                }
+            }
+            continue;
+        }
+        if (c === "'") {
+            inString = true;
+            out += c;
+            continue;
+        }
+        if (c === '%') break;
+        out += c;
+    }
+    return out;
+}
+
+// The first keyword of the line's code, or ''.
+function firstWordOf(line) {
+    const t = codePartOf(line).trim();
+    const hit = /^([A-Za-z]\w*)/.exec(t);
+    return hit === null ? '' : hit[1];
+}
+
+const BLOCK_OPENERS = new Set([
+    'classdef', 'properties', 'methods', 'events', 'enumeration', 'function',
+    'if', 'for', 'while', 'switch', 'try', 'parfor', 'arguments',
+]);
+
+// ===========================================================================
+// Every properties block of the file, found with a light scan: the blocks open with their
+// keyword as the line's first code word and close with an end as the first code word, so the
+// scan never needs MATLAB's parser. Each block carries its header line, its first and last
+// line numbers, and its declarations - the name, the line, the class token of a typed
+// declaration, the class of a comment-style declaration, the indent.
+function propertiesBlocks(lines) {
+    const blocks = [];
+    const stack = [];
+    for (let i = 0; i < lines.length; i += 1) {
+        const word = firstWordOf(lines[i]);
+        if (word === '') continue;
+        if (word === 'end') {
+            const top = stack.pop();
+            if (top !== undefined && top.kind === 'properties') {
+                top.endLine = i + 1;
+                blocks.push(top);
+            }
+            continue;
+        }
+        if (BLOCK_OPENERS.has(word)) {
+            stack.push(word === 'properties'
+                ? { kind: 'properties', header: codePartOf(lines[i]).trim(), firstLine: i + 1, decls: [] }
+                : { kind: word });
+            continue;
+        }
+        const top = stack[stack.length - 1];
+        if (top !== undefined && top.kind === 'properties') {
+            const decl = declarationOf(lines[i], i + 1);
+            if (decl !== null) top.decls.push(decl);
+        }
+    }
+    return blocks;
+}
+
+// One declaration line of a properties block, or null for a line that declares nothing.
+function declarationOf(line, lineNo) {
+    const code = codePartOf(line);
+    const trimmed = code.trim();
+    if (trimmed === '' || trimmed.startsWith('%')) return null;
+    const hit = /^([A-Za-z]\w*)(\s+(.*))?$/.exec(trimmed);
+    if (hit === null) return null;
+
+    let cls = '';
+    let clsIndex = -1;
+    const tokens = trimmed.split(/\s+/);
+    if (tokens.length >= 2 && /^[A-Za-z][A-Za-z0-9.]*$/.test(tokens[1]) && tokens[1].includes('.')) {
+        cls = tokens[1];
+        clsIndex = code.indexOf(cls);
+    }
+    let commentCls = '';
+    const hash = line.indexOf('%');
+    if (hash >= 0) {
+        const inComment = /matlab\.[A-Za-z][A-Za-z0-9.]*/.exec(line.slice(hash));
+        if (inComment !== null) commentCls = inComment[0];
+    }
+    return {
+        name: hit[1],
+        line: lineNo,
+        cls,
+        clsIndex,
+        commentCls,
+        commentIndex: hash,
+        indent: /^[\t ]*/.exec(line)[0],
+    };
+}
+
+// A properties block is the component block when its header names Access = public.
+function isPublicHeader(header) {
+    return /^properties\b/.test(header) && /Access\s*=\s*public/.test(header);
+}
+
+// ===========================================================================
+// The style a properties block writes its declarations in, with the columns the new
+// declaration joins: the start index the classes (or the comments) share, the most common one
+// winning when a block is not perfectly aligned.
+function blockStyleOf(block) {
+    const declIndent = block.decls[0].indent;
+    const typed = block.decls.filter((decl) => decl.cls !== '');
+    if (typed.length > 0) {
+        return {
+            declStyle: 'typed',
+            declIndent,
+            classColumn: commonColumnOf(typed.map((decl) => decl.clsIndex)),
+        };
+    }
+    const commented = block.decls.filter((decl) => decl.commentCls !== '');
+    if (commented.length > 0) {
+        return {
+            declStyle: 'comment',
+            declIndent,
+            commentColumn: commonColumnOf(commented.map((decl) => decl.commentIndex)),
+        };
+    }
+    return { declStyle: 'bare', declIndent };
+}
+
+// The column most answers share; the larger column wins a tie, so no existing alignment is
+// broken. A column of -1 (never found) is ignored; without a usable column the fallback is
+// one space after the longest name.
+function commonColumnOf(columns) {
+    const counts = new Map();
+    for (const column of columns) {
+        if (column >= 0) counts.set(column, (counts.get(column) ?? 0) + 1);
+    }
+    let best = -1;
+    let bestCount = 0;
+    for (const [column, count] of counts) {
+        if (count > bestCount || (count === bestCount && column > best)) {
+            best = column;
+            bestCount = count;
+        }
+    }
+    return best;
+}
+
+// ===========================================================================
+// The lines of the createComponents method: its function line and its matching end, found with
+// the same light scan. Answers null when the file has no such method or its block never ends.
+function createComponentsSpan(lines) {
+    let start = -1;
+    for (let i = 0; i < lines.length; i += 1) {
+        if (/^\s*function\s+createComponents\s*\(/.test(lines[i])) {
+            start = i;
+            break;
+        }
+    }
+    if (start < 0) return null;
+    let depth = 1;
+    for (let i = start + 1; i < lines.length; i += 1) {
+        const word = firstWordOf(lines[i]);
+        if (word === 'end') {
+            depth -= 1;
+            if (depth === 0) return { start: start + 1, end: i + 1 };
+        } else if (BLOCK_OPENERS.has(word)) {
+            depth += 1;
+        }
+    }
+    return null;
+}
+
+// The line `app.<Name>.Visible = 'on'` inside the span, or 0 when the span shows no figure.
+function showFigureLine(lines, first, last, figureName) {
+    for (let n = first; n <= last; n += 1) {
+        const show = SHOW_FIGURE.exec(lines[n - 1]);
+        if (show !== null && show[1] === figureName) return n;
+    }
+    return 0;
+}
+
+// ===========================================================================
+// The anchor inside createComponents: after the last line of the block of the component the
+// file creates last, the figure not counted, never after the line that shows the figure; on a
+// figure-only text, before the lines that show it. Also answers the figure's name and the
+// creation lines' indent.
+function pickComponentsAnchor(lines, span) {
+    const first = span.start + 1;
+    const last = span.end - 1;
+    const creation = /^\s*app\.([A-Za-z]\w*)\s*=\s*(u[A-Za-z]\w*)\s*\(/;
+    let figureName = '';
+    let figureLine = -1;
+    let lastCreation = null;
+    for (let n = first; n <= last; n += 1) {
+        const hit = creation.exec(lines[n - 1]);
+        if (hit === null) continue;
+        if (hit[2] === 'uifigure') {
+            if (figureLine < 0) {
+                figureName = hit[1];
+                figureLine = n;
+            }
+        } else {
+            lastCreation = { name: hit[1], line: n };
+        }
+    }
+
+    if (lastCreation !== null) {
+        // the lines that follow: only the component's own assignments, so the next
+        // component's comment or creation line, a line that assigns a property of the
+        // figure, an unowned statement, or the end of the method all end the block
+        let anchor = lastCreation.line;
+        for (let n = lastCreation.line + 1; n <= last; n += 1) {
+            const own = OWN_ASSIGNMENT.exec(lines[n - 1]);
+            if (own === null || own[1] !== lastCreation.name) break;
+            anchor = n;
+        }
+        // never after the line that shows the figure: a text whose last component's block
+        // sits below the lines that show the figure anchors above them, banner included
+        const showLine = showFigureLine(lines, first, last, figureName);
+        if (showLine > 0 && anchor >= showLine) {
+            anchor = showLine - 1;
+            while (anchor > first) {
+                const trimmed = lines[anchor - 1].trim();
+                if (trimmed !== '' && !trimmed.startsWith('%')) break;
+                anchor -= 1;
+            }
+        }
+        return {
+            anchor,
+            figureName,
+            indent: /^[\t ]*/.exec(lines[lastCreation.line - 1])[0],
+        };
+    }
+
+    if (figureLine < 0) return null;
+    const showLine = showFigureLine(lines, first, last, figureName);
+    if (showLine > 0) {
+        // the first code line above the lines that show the figure decides: the comment of
+        // the showing lines and the blank before it are skipped, never landed in
+        let anchor = figureLine;
+        for (let n = showLine - 1; n >= first; n -= 1) {
+            const trimmed = lines[n - 1].trim();
+            if (trimmed === '' || trimmed.startsWith('%')) continue;
+            const hit = OWN_ASSIGNMENT.exec(lines[n - 1]);
+            if (hit !== null && hit[1] === figureName) anchor = n;
+            break;
+        }
+        return { anchor, figureName, indent: /^[\t ]*/.exec(lines[figureLine - 1])[0] };
+    }
+    // no line that shows the figure: the figure's block runs to its last assignment
+    let anchor = figureLine;
+    for (let n = figureLine + 1; n <= last; n += 1) {
+        const hit = OWN_ASSIGNMENT.exec(lines[n - 1]);
+        if (hit === null || hit[1] !== figureName) break;
+        anchor = n;
+    }
+    return { anchor, figureName, indent: /^[\t ]*/.exec(lines[figureLine - 1])[0] };
+}
+
+// The shapes of the creation lines, matched once and named apart in code, so no pattern is
+// built from a name the file holds: CREATION matches app.<Name> = <u...>(, OWN_ASSIGNMENT an
+// assignment that starts app.<Name>.<anything>, SHOW_FIGURE the line that shows the figure,
+// and APP_NAME every app.<Name> the file names. Static patterns only: a pattern built by
+// interpolating a name would hold backslash runs that read like a machine's paths.
+const CREATION = /^\s*app\.([A-Za-z]\w*)\s*=\s*(u\w+)\s*\(/;
+const FIGURE_CREATION = /^\s*app\.([A-Za-z]\w*)\s*=\s*uifigure\s*\(/;
+const OWN_ASSIGNMENT = /^\s*app\.([A-Za-z]\w*)(?:\.\w+)+\s*=/;
+const SHOW_FIGURE = /^\s*app\.([A-Za-z]\w*)\.Visible\s*=\s*'on'/;
+const APP_NAME = /\bapp\.([A-Za-z]\w*)/g;

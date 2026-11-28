@@ -436,6 +436,18 @@ test('two add callbacks of one control keep both binding lines in order', () => 
     assert.ok(c1 < c2, 'the methods stand in the order of the operations');
 });
 
+test('add control operation is skipped when its fields are missing', async () => {
+    // an addControl operation carries kind, parent, position and components - the fields
+    // makeAddControl makes. Anything else is skipped with its reason, and nothing is written.
+    const m = await readFixtureModel();
+
+    const [m2, report] = applyOps(m, { kind: 'addControl', parent: '', position: [1, 2, 3, 4] });
+    assert.equal(report.applied[0], false);
+    assert.equal(report.skipped.length, 1);
+    assert.match(report.skipped[0].reason, /makeAddControl/);
+    assert.deepEqual(m2.lines, m.lines);
+});
+
 // v1's readFixtureModel: the model of the fixture app. The bytes come from the committed fixture;
 // a run that reads them is asynchronous.
 async function readFixtureModel() {
