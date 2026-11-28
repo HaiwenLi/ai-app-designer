@@ -1,9 +1,9 @@
 // What every end-to-end test of the page needs (Task 16, lifted out of move.test.mjs; Step 0 of
 // Task 18 takes in what three tests had copied): the state, a control's rectangle, a file point
 // on the screen, a trusted click at a file point, one dispatched pointer event, a trusted click
-// of an element, a trusted drag from a file rectangle, a press and a move left live, the lines
-// and the terminators of a text, and the save dialog's wait and changes. A test of the page
-// imports these and writes none of its own.
+// of an element, a trusted drag from a file rectangle, a press and a move left live, the page's
+// frame counter, the lines and the terminators of a text, and the save dialog's wait and
+// changes. A test of the page imports these and writes none of its own.
 
 // The page's state, as window.designer.state() holds it.
 export async function stateOf(tool) {
@@ -106,4 +106,28 @@ export async function saveDialogChanges(tool) {
 // Waits until `#dlgReload` is in the document.
 export async function waitForReloadDialog(tool) {
     await tool.page.waitFor("document.querySelector('#dlgReload') !== null", 6000);
+}
+
+// The page's frame counter (Task 35). startFrameCounter installs a requestAnimationFrame tick in
+// the page through its evaluate: window.__frames counts the frames since the install. The
+// install is idempotent - a second call finds window.__frames already there and stacks no second
+// counter. readFrames(TOOL, MS) reads window.__frames back and pairs it with MS, the elapsed
+// time the caller measured around the window it wants the frames of (performance.now() taken
+// before and after, say, a paced drag), answering { frames, ms }.
+export async function startFrameCounter(tool) {
+    return tool.page.evaluate(`(() => {
+        if (window.__frames !== undefined) return false;    // installed once: no second counter
+        window.__frames = 0;
+        const tick = () => {
+            window.__frames += 1;
+            requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        return true;
+    })()`);
+}
+
+export async function readFrames(tool, ms) {
+    const frames = await tool.page.evaluate('window.__frames');
+    return { frames, ms };
 }

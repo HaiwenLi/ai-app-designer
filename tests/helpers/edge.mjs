@@ -65,7 +65,9 @@ const NAMED_KEYS = {
  *   click(x, y, { modifiers = [] })             a trusted left click; 'ctrl', 'shift', 'alt'
  *   wheel(x, y, deltaY, { modifiers = [] })     a trusted wheel event - Input.dispatchMouseEvent
  *                                               of type mouseWheel - with the modifiers of click
- *   drag(x0, y0, x1, y1, { steps = 8 })          a trusted left drag in STEPS moves
+ *   drag(x0, y0, x1, y1, { steps = 8, paceMs = 0 })  a trusted left drag in STEPS moves, PACE_MS
+ *                                                    between two moves (0: as fast as the
+ *                                                    protocol takes them)
  *   key(key, { modifiers = [] })                'ArrowLeft', 'Escape', 's', ...
  *   screenshot(clip?): Promise<Uint8Array>      a PNG of the viewport; with a
  *                                               { x, y, w, h } clip, of that rectangle
@@ -230,7 +232,7 @@ export async function launchEdge({ width = 1600, height = 1000, env = process.en
         });
     }
 
-    async function drag(x0, y0, x1, y1, { steps = 8 } = {}) {
+    async function drag(x0, y0, x1, y1, { steps = 8, paceMs = 0 } = {}) {
         const count = Math.max(1, Math.trunc(steps));
         await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0 });
         await send('Input.dispatchMouseEvent', {
@@ -242,6 +244,10 @@ export async function launchEdge({ width = 1600, height = 1000, env = process.en
             await send('Input.dispatchMouseEvent', {
                 type: 'mouseMoved', x, y, button: 'left', buttons: 1,
             });
+            // A pace between the moves, so a test can stretch a drag across a real window of
+            // time (Task 35's fps reads the frames of about one second of dragging); 0 delivers
+            // the moves as fast as the protocol takes them.
+            if (paceMs > 0 && step < count) await sleep(paceMs);
         }
         await send('Input.dispatchMouseEvent', {
             type: 'mouseReleased', x: x1, y: y1, button: 'left', buttons: 0, clickCount: 1,
