@@ -58,7 +58,7 @@
 import { createClient } from './client.mjs';
 import { createSession } from './session.mjs';
 import { createStatusBar, bindPositionFields } from './statusbar.mjs';
-import { renderCanvas, marginOf } from './canvas.mjs';
+import { renderCanvas, marginOf, measureFace } from './canvas.mjs';
 import { bindRulers } from './rulers.mjs';
 import { renderTree } from './tree.mjs';
 import { bindGestures, isField } from './gestures.mjs';
@@ -80,7 +80,9 @@ const fileId = new URLSearchParams(location.hash.replace(/^#/, '')).get('file');
 // /api/dialog then goes through whatever window.fetch stands there when the click comes, which
 // is how a test answers the seam without ever opening the real dialog (Task 30).
 const client = createClient({ token, fetchImpl: (input, init) => fetch(input, init) });
-const session = createSession();
+// The measurer goes to the session (Task 34): the grid solver's 'fit' sizes are the faces
+// canvas.mjs builds, measured in the browser through measureFace.
+const session = createSession({ measure: measureFace });
 const bar = createStatusBar(document);
 bindPositionFields(document, session);
 renderCanvas(document.getElementById('canvas'), session);

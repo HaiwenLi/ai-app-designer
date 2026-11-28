@@ -2,7 +2,8 @@
 // them. No node: import and no file access - the page loads this module, and the texts of the
 // file go in as text.
 import { kindOf } from '../core/kinds.mjs';
-import { canMove } from '../core/rectsOf.mjs';
+import { canMove, literalOf, numbersOf } from '../core/rectsOf.mjs';
+import { METRICS } from '../core/metrics.mjs';
 
 /**
  * VIEW = renderCanvas(ROOT, SESSION) draws the app the session holds into ROOT - the page's
@@ -384,14 +385,8 @@ function fill(drawing, control, kind, byName, stateByName, model) {
 }
 
 // ===========================================================================
-// The effective literal value of a property: the last assignment when it is a literal, or null.
-function literalOf(control, name) {
-    let value = null;
-    for (const prop of control.props) {
-        if (prop.name === name && prop.isLiteral) value = prop.literal;
-    }
-    return value;
-}
+// textOf and the readings below take the one literalOf the core exports (rectsOf.mjs): the
+// copies this module kept until Task 34 are folded into it.
 
 // ===========================================================================
 function textOf(control, name) {
@@ -474,9 +469,46 @@ function rgbOf(literal) {
     return `rgb(${byte(numbers[0])}, ${byte(numbers[1])}, ${byte(numbers[2])})`;
 }
 
-// ===========================================================================
-function numbersOf(literal) {
-    if (!Array.isArray(literal)) return null;
-    const flat = literal.length === 1 && Array.isArray(literal[0]) ? literal[0] : literal;
-    return flat.every((value) => typeof value === 'number') ? flat : null;
+/**
+ * SIZE = measureFace(CONTROL) answers the natural size [w, h] of the control's face, in file
+ * pixels - what the grid solver's 'fit' rows and columns are computed from (Task 34). The
+ * face is built exactly as the canvas builds it, controlElement's div.ctl holding one .d
+ * d-<kind> filled from the file's properties - and hung for a moment off #appRoot, where
+ * the kinds' stylesheet lives, then read and taken down again, all inside this one call.
+ *
+ * The face is sized by nature, not by the cell it would land in: position static, its width
+ * max-content - the text's own width, the kinds' white-space rules keeping it one line -
+ * and its height the kind's natural height, METRICS.controlHeight (the one-row height
+ * MATLAB gives a control), or the kind spec's own default where it carries one (the ten
+ * kinds of Task 33). Deviations from MATLAB, said once here: a container's natural size is
+ * its contents' in MATLAB, and is the one-row height here - a 'fit' row holding a panel is
+ * 22 high; the axes title is not part of the measure (the stub model carries no labels); and
+ * the first solve of a file runs before the canvas has drawn its first #appRoot, so it
+ * measures on the body, where the kinds' padding and border do not reach - a 'fit' WIDTH
+ * from that one measure can sit a few pixels off, and the next version's solve corrects it.
+ * The heights, and every exact and '1x' size, are exact at every solve.
+ *
+ * Null answers for a control that is not an object, and [0, 0] does not answer: a measure
+ * of nothing is not a size. This is the page's DOM work and nothing else; the solver in
+ * src/core/grid.mjs stays pure and takes the numbers.
+ */
+export function measureFace(control) {
+    if (control === null || typeof control !== 'object') return null;
+    const spec = kindOf(control.type);
+    const kind = spec === null ? 'frame' : spec.draw;
+    const height = spec !== null && Array.isArray(spec.size) ? spec.size[1] : METRICS.controlHeight;
+
+    const host = document.createElement('div');
+    host.style.cssText = 'position:absolute;left:-99999px;top:0;visibility:hidden';
+    const face = document.createElement('div');
+    face.className = `d d-${kind}`;
+    face.style.cssText = 'position:static;inset:auto;width:max-content;'
+        + `height:${height}px;box-sizing:border-box`;
+    styleOf(face, control);
+    fill(face, control, kind, new Map(), new Map(), { axesLabels: [] });
+    host.append(face);
+    (document.querySelector('#appRoot') ?? document.body).append(host);
+    const size = [face.offsetWidth, face.offsetHeight];
+    host.remove();
+    return size;
 }

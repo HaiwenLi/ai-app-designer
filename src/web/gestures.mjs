@@ -672,15 +672,31 @@ function filePoint(event, box, zoom) {
 // ===========================================================================
 // The table of the placed controls, absolute: controlRects' rows, cut down to what the page draws,
 // with the '$root' row kept for selectAt's exclusion rule and for the parents' drawable areas.
+// The rows a grid places carry the rectangles the solver answered (Task 34) - rectsOf alone
+// gives them the [0 0 0 0] placeholder, and the entries of the state hold the solved numbers,
+// so the table takes its placed rows from there: the same rectangles the canvas drew, of the
+// one solve per version. A click selects a placed control through this table, and a drag of
+// it refuses with the sentence of refusalFor.
 // Exported for the commands of Task 20, which place a selection on the same table.
 export function placementRows(model, view) {
     const onCanvas = new Set(view.controls.filter((control) => control.onCanvas).map((control) => control.name));
     if (view.root.length !== 2) return null;
     const absoluteRows = controlRects(rectsOf(model));
-    const rows = absoluteRows.filter((row) => row.name === '$root' || onCanvas.has(row.name));
+    const solved = new Map();
+    for (const entry of view.controls) {
+        if (entry.placedByGrid === true && Array.isArray(entry.rect)) {
+            solved.set(entry.name, entry.rect);
+        }
+    }
+    const patched = absoluteRows.map((row) => {
+        const rect = solved.get(row.name);
+        return rect === undefined ? row
+            : { ...row, x: rect[0], y: rect[1], w: rect[2], h: rect[3] };
+    });
+    const rows = patched.filter((row) => row.name === '$root' || onCanvas.has(row.name));
     return {
         rows,
-        absolute: new Map(absoluteRows.map((row) => [row.name, row])),
+        absolute: new Map(patched.map((row) => [row.name, row])),
     };
 }
 

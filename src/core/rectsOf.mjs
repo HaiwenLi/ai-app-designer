@@ -1,10 +1,11 @@
 // The rows of rectangles of an app, computed from the file: no node: import, no DOM - the
 // same module runs in Node, in the server and in the page.
 import { METRICS } from './metrics.mjs';
+import { literalInfo } from './literalInfo.mjs';
 
 /**
- * ROWS = rectsOf(MODEL) turns the model that parseComponents read from an app file into the
- * rows of rectangles that v1's buildCanvas measured on live components - computed here from
+ * ROWS = rectsOf(MODEL, CELLS?) turns the model that parseComponents read from an app file into
+ * the rows of rectangles that v1's buildCanvas measured on live components - computed here from
  * the file, where no figure is created and no component is touched.
  *
  * The rows, in file order:
@@ -18,13 +19,23 @@ import { METRICS } from './metrics.mjs';
  *   - one row per uigridlayout that has no literal Position, at its parent's drawable area -
  *     [0 0 W H] under the figure - because MATLAB sizes a grid to fill its parent. Its own
  *     drawable area is that less its Padding;
- *   - no row for the figure, and no row for a control a uigridlayout places (a control with a
- *     literal Layout.Row or Layout.Column): its rectangle belongs to Task 34.
+ *   - one row per control a uigridlayout places (a control with a literal Layout.Row or
+ *     Layout.Column), with gridPlaced and placed true. Its rectangle belongs to the grid
+ *     solver (Task 34), not to the file: CELLS carries it.
  *
- * A row holds name, parent, x, y, w, h and gridPlaced (false: a grid-placed control has no
- * row, and v1's table is what controlRects reads). parent is the parent control's name, '' for
- * a child of the figure - the model names the figure itself, rectsOf folds that name to '' -
- * and the tab group's name for a tab. The '$root' row's parent is ''.
+ * CELLS is a Map from a placed control's name to its solved [x y w h] in the placing grid's
+ * drawable frame - what the page's solveGrid run answers for the version. A name CELLS holds
+ * puts the numbers on the row; everything else about the run is the same. Without CELLS (or
+ * without the name) a placed row stands at [0 0 0 0]: a placeholder with the right shape,
+ * never to be drawn. The page reads the grids' drawable sizes from one rectsOf(model) run,
+ * solves, and runs rectsOf(model, cells) again with the answer - the second run's tab rows
+ * are computed from the solved cells of grid-placed tab groups, where the first run's stand
+ * at the placeholder. Two pure runs per version, no measurement either time.
+ *
+ * A row holds name, parent, x, y, w, h, gridPlaced, placed (true for a grid-placed control's
+ * row alone) and the draw fields below. parent is the parent control's name, '' for a child
+ * of the figure - the model names the figure itself, rectsOf folds that name to '' - and the
+ * tab group's name for a tab. The '$root' row's parent is ''.
  *
  * A container's row also carries drawX, drawY, drawW and drawH: its drawable area in the
  * container's own frame, which is the frame its children's Positions are measured from. The
@@ -53,9 +64,9 @@ import { METRICS } from './metrics.mjs';
  * Errors:
  *   BadModel  the argument is not the model parseComponents answered.
  *
- * See also controlRects, positionOf, METRICS, parseComponents.
+ * See also controlRects, positionOf, solveGrid, sizeList, METRICS, parseComponents.
  */
-export function rectsOf(model) {
+export function rectsOf(model, cells = null) {
     if (model === null || typeof model !== 'object' || !Array.isArray(model.controls)) {
         throw Object.assign(new Error('rectsOf needs the model parseComponents returned.'),
             { code: 'BadModel' });
@@ -81,7 +92,26 @@ export function rectsOf(model) {
     const deferredGrids = [];
     for (const control of controls) {
         if (control.type === 'uifigure') continue;
-        if (control.gridPlaced) continue;
+
+        if (control.gridPlaced) {
+            // A control its grid places: the cell is the solver's answer (CELLS), or the
+            // placeholder until the page hands it over. The row exists in both runs, so a
+            // tab group that a grid places is found by name either way.
+            const cell = cells === null ? null : cells.get(control.name);
+            const row = {
+                name: control.name,
+                parent: parentNameOf(control, figureName),
+                x: Array.isArray(cell) ? cell[0] : 0,
+                y: Array.isArray(cell) ? cell[1] : 0,
+                w: Array.isArray(cell) ? cell[2] : 0,
+                h: Array.isArray(cell) ? cell[3] : 0,
+                gridPlaced: true,
+                placed: true,
+            };
+            rows.push(row);
+            rowByName.set(control.name, row);
+            continue;
+        }
 
         if (control.type === 'uitab') {
             if (addTabRow(control, rowByName, rows) === false) deferredTabs.push(control);
@@ -331,7 +361,9 @@ function parentNameOf(control, figureName) {
 
 // ===========================================================================
 // The effective literal value of a property: the last assignment when it is a literal, or null.
-function literalOf(control, name) {
+// THE one literal reading - rectsOf, session.mjs and canvas.mjs share this export, and no
+// module keeps a copy of its own.
+export function literalOf(control, name) {
     let value = null;
     for (const prop of control.props) {
         if (prop.name === name && prop.isLiteral) value = prop.literal;
@@ -341,19 +373,156 @@ function literalOf(control, name) {
 
 // ===========================================================================
 // A numeric literal as an array of numbers: literalInfo gives a vector or a matrix as an
-// array of rows, a scalar as a number.
-function numbersOf(literal) {
+// array of rows, a scalar as a number. THE one numeric reading, shared like literalOf.
+export function numbersOf(literal) {
     if (!Array.isArray(literal)) return null;
     const flat = literal.length === 1 && Array.isArray(literal[0]) ? literal[0] : literal;
     return flat.every((value) => typeof value === 'number') ? flat : null;
 }
 
 // ===========================================================================
-// A uigridlayout's Padding, the first number of it, or METRICS.gridPadding.
-function paddingOf(control) {
-    const literal = literalOf(control, 'Padding');
+// The first number of a property's literal, or FALLBACK: the reading of a uigridlayout's
+// Padding, RowSpacing and ColumnSpacing, which the file may hold as a bare number.
+export function numberPropOf(control, name, fallback) {
+    const literal = literalOf(control, name);
     const numbers = numbersOf(literal);
     if (numbers !== null && numbers.length > 0) return numbers[0];
     if (typeof literal === 'number') return literal;
-    return METRICS.gridPadding;
+    return fallback;
+}
+
+// ===========================================================================
+// A uigridlayout's Padding, the first number of it, or METRICS.gridPadding.
+function paddingOf(control) {
+    return numberPropOf(control, 'Padding', METRICS.gridPadding);
+}
+
+// ===========================================================================
+// SIZES = sizeList(MODEL, CONTROL, NAME) reads a grid size property - RowHeight,
+// ColumnWidth - as the list of sizes the file holds, one entry per element, the last
+// assignment to the property winning:
+//
+//   - a cell array ({80, 'fit'}) is read element by element: a number for a number, a string
+//     for a quoted string, null for anything else (a variable, a call - the reader evaluates
+//     nothing). A cell is the one MATLAB form that mixes sizes, and literalInfo reads a cell
+//     of strings alone, so a mixed cell is never an owned literal: its statement stands in
+//     MODEL's unowned list, and the value's text is what this function reads, element by
+//     element, through literalInfo.
+//   - a numeric vector or matrix ([80 90]) is its flat array of numbers.
+//   - a bare literal (a number, or 'fit') is a list of one.
+//   - a value that is not a literal is a list of one null: the grid's size is not known.
+//
+// null answers when no line of the file assigns NAME - not even an unowned one - so that the
+// caller can fall back to the kind's default. The entries go to solveGrid as they are: a
+// number is exact, 'fit' and '1x' are the words it knows, and anything else fails the grid.
+//
+// The statement is recognized by its shape - app.<CONTROL>.<NAME> = <value>; - and nothing
+// of it is evaluated: the value's text goes through literalInfo, the pure reader. An owned
+// literal and an unowned statement are compared by line, and the later line is the effective
+// assignment, as the model's own rule goes. Errors: none.
+export function sizeList(model, control, name) {
+    let best = null;                         // { line, literal } or { line, valueText }
+    for (const prop of control.props) {
+        if (prop.name === name && prop.isLiteral) {
+            best = { line: prop.line, literal: prop.literal };
+        }
+    }
+    if (model !== null && typeof model === 'object' && Array.isArray(model.unowned)) {
+        for (const entry of model.unowned) {
+            if (entry.kind !== 'notLiteral') continue;
+            const valueText = assignedValueText(entry.text, control.name, name);
+            if (valueText === null) continue;
+            const line = typeof entry.line === 'number' ? entry.line : 0;
+            if (best === null || line > best.line) best = { line, valueText };
+        }
+    }
+    if (best === null) return null;
+    if (best.valueText !== undefined) {
+        const text = best.valueText.trim();
+        if (text.startsWith('{')) return cellSizes(text);
+        const info = literalInfo(text);
+        return info.isLiteral ? flatLiteral(info.value) : [null];
+    }
+    return flatLiteral(best.literal);
+}
+
+// ===========================================================================
+// A literal as a list of one element, or its flat array of numbers - a matrix is an array of
+// rows, and a one-row matrix's row is the size list.
+function flatLiteral(value) {
+    if (Array.isArray(value)) {
+        return value.length === 1 && Array.isArray(value[0]) ? value[0] : value;
+    }
+    return [value];
+}
+
+// ===========================================================================
+// The value's text of an unowned statement - app.<CONTROL>.<NAME> = <value>; - or null when
+// the statement assigns something else. The text may span lines; the semicolon is the file's.
+// Exported beside sizeList: session.mjs's reading of a child's Layout.Row asks the same
+// question of an unowned statement, and the one reading serves both.
+//
+// The match is string work, not a RegExp: the head must open at a statement's beginning
+// (whitespace before it) and close at the assignment's equals sign, so that a longer property
+// name (RowHeightTwo), a head quoted inside a value, and a head that is only a prefix all let
+// the statement alone. No backslash pair is written in this file, which the guard reads like
+// any other.
+export function assignedValueText(text, controlName, name) {
+    if (typeof text !== 'string') return null;
+    const head = 'app.' + controlName + '.' + name;
+    let at = text.indexOf(head);
+    while (at !== -1) {
+        const before = at === 0 ? '\n' : text[at - 1];
+        const opens = before === ' ' || before === '\t' || before === '\n' || before === '\r';
+        if (opens) {
+            const rest = text.slice(at + head.length);
+            let k = 0;
+            while (k < rest.length && (rest[k] === ' ' || rest[k] === '\t')) k += 1;
+            if (rest[k] === '=' && rest[k + 1] !== '=') {
+                let value = rest.slice(k + 1).trim();
+                if (value.endsWith(';')) value = value.slice(0, -1).trim();
+                if (value !== '') return value;
+            }
+        }
+        at = text.indexOf(head, at + 1);
+    }
+    return null;
+}
+
+// ===========================================================================
+// The elements of a cell's text, each through literalInfo: a number, a string, or null when
+// the element is not a literal. An element that is itself a cell or a matrix comes back as
+// its parsed value - it is none of the three a size can be, and solveGrid fails the grid.
+function cellSizes(text) {
+    const inner = text.slice(1, text.lastIndexOf('}'));
+    const parts = [];
+    let depth = 0;
+    let inString = false;
+    let start = 0;
+    for (let i = 0; i < inner.length; i += 1) {
+        const c = inner[i];
+        if (inString) {
+            if (c === '\'') {
+                if (inner[i + 1] === '\'') i += 1;
+                else inString = false;
+            }
+            continue;
+        }
+        if (c === '\'') inString = true;
+        else if (c === '{' || c === '[' || c === '(') depth += 1;
+        else if (c === '}' || c === ']' || c === ')') depth -= 1;
+        else if (c === ',' && depth === 0) {
+            parts.push(inner.slice(start, i));
+            start = i + 1;
+        }
+    }
+    parts.push(inner.slice(start));
+    const sizes = [];
+    for (const part of parts) {
+        const trimmed = part.trim();
+        if (trimmed === '') continue;            // a trailing comma holds no element
+        const info = literalInfo(trimmed);
+        sizes.push(info.isLiteral ? info.value : null);
+    }
+    return sizes.length > 0 ? sizes : [null];    // an empty cell is no size at all
 }

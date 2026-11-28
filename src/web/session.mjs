@@ -3,7 +3,8 @@
 // the placement of every control on the canvas computed once per version by the pure core.
 import { readAppSource } from '../core/readAppSource.mjs';
 import { parseComponents } from '../core/parseComponents.mjs';
-import { rectsOf, positionOf } from '../core/rectsOf.mjs';
+import { rectsOf, positionOf, literalOf, numbersOf, numberPropOf, sizeList, assignedValueText } from '../core/rectsOf.mjs';
+import { solveGrid } from '../core/grid.mjs';
 import { controlRects } from '../core/controlRects.mjs';
 import { makeOp } from '../core/makeOp.mjs';
 import { applyOps } from '../core/applyOps.mjs';
@@ -11,6 +12,7 @@ import { validateSave } from '../core/validateSave.mjs';
 import { serializeModel } from '../core/serializeModel.mjs';
 import { sourceBytes } from '../core/readAppSource.mjs';
 import { diffLines } from '../core/diffLines.mjs';
+import { METRICS } from '../core/metrics.mjs';
 import { fittingStep } from './zoom.mjs';
 
 /**
@@ -174,24 +176,37 @@ import { fittingStep } from './zoom.mjs';
  *                   rect is the control's absolute rectangle in file pixels ([x y w h], y up
  *                   from the app root's bottom), or null when the control cannot be placed:
  *                   it has no literal Position (a uitab and a uigridlayout are excepted - the
- *                   tab's and the grid's rectangles are computed), a uigridlayout places it,
- *                   or its parent chain leaves the figure (its parent is not a control the file
- *                   creates, or has no rectangle of its own). onCanvas says whether the page
+ *                   tab's and the grid's rectangles are computed), or its parent chain leaves
+ *                   the figure (its parent is not a control the file creates, or has no
+ *                   rectangle of its own). A control a uigridlayout places carries the cell
+ *                   the grid solver answered for it (Task 34) - the solve runs once per
+ *                   version, keyed by the session's version, so a redraw measures no face
+ *                   again - and its rect is null when the grid's sizes cannot be computed.
+ *                   onCanvas says whether the page
  *                   draws it (a control on a tab that is not the one shown has a rectangle but
- *                   is not drawn); placedByGrid says that a uigridlayout places it, which this
- *                   version does not draw; visible says the file does not give it Visible
+ *                   is not drawn); placedByGrid says that a uigridlayout places it; visible
+ *                   says the file does not give it Visible
  *                   'off', in the creation's arguments or in a property assignment.
  *                   diagnostics names, in file order, every control that cannot be placed -
- *                   a control without a Position line, a control a grid places, and a control
- *                   whose parent has no rectangle - and says when the app root fell back to
- *                   800 x 600. When a grid places any control, one line stands before the
- *                   per-control lines: 「此版本不绘制由网格布局放置的控件（共 N 个）」, with the
- *                   count. (Task 13 fills root, controls and diagnostics; Task 14 adds the
+ *                   a control without a Position line, and a control whose parent has no
+ *                   rectangle - and says when the app root fell back to 800 x 600. Each grid
+ *                   whose sizes use 'fit' or '1x' says the one line of design 9.5,
+ *                   「<名称>：网格使用 fit 或 1x，大小为近似值」, and a grid whose sizes are none
+ *                   of number, 'fit' or '1x' says 「<名称>：网格行列的大小不可计算，其子控件不绘制」
+ *                   and places no child of its own; the diagnostics list gives each such line
+ *                   the grid's own line number, read from the name it starts with.
+ *                   (Task 13 fills root, controls and diagnostics; Task 14 adds the
  *                   rest of the state.)
+ *
+ * OPTIONS is { measure }: measure(control) answers the natural size [w, h] of the control's
+ * face, measured in the browser (canvas.mjs's measureFace), and is what the grid solver's
+ * 'fit' sizes are computed from. Without it the grids are not solved: no face is measured,
+ * a grid-placed control keeps rect null, and no grid line is said - the shape the tests of
+ * this module in Node see, where there is no browser to measure in.
  *
  * Nothing is written anywhere, and nothing from the file is evaluated.
  */
-export function createSession() {
+export function createSession({ measure = null } = {}) {
     let opened = null;
     let version = 0;
     let layout = emptyLayout();
@@ -215,6 +230,38 @@ export function createSession() {
     const shownTabs = new Map();
     let shownDirty = false;    // a pick changed: the placement is computed again at the next state()
 
+    // The grid solver's answers, one solve per version (Task 34): grid name to solveGrid's
+    // answer. A redraw of the same version - the canvas draws at every announcement - takes
+    // the answers from here, so no redraw measures a face again; a version bump recomputes
+    // once. Empty while there is no measurer (the Node tests of this module): no grid is
+    // solved, no grid-placed control is drawn.
+    let solveCache = { version: -1, answers: new Map() };
+
+    // SOLVE = solveOf(MODEL, ROUGHROWS) answers the map of the model's grids' answers. The
+    // grid's outer box comes from its row of ROUGHROWS - the first rectsOf run, where the
+    // placed rows are still placeholders but every grid's own row stands - and the sizes,
+    // padding and spacings from the file through sizeList and numberPropOf. A grid that has
+    // no row (its parent chain leaves the figure) is not solved: its children stay unplaced
+    // with no line of their own, the way an unplaced parent's children are said today.
+    function solveOf(model, roughRows) {
+        if (solveCache.version === version) return solveCache.answers;
+        const answers = new Map();
+        if (typeof measure === 'function') {
+            const byName = new Map(model.controls.map((control) => [control.name, control]));
+            for (const grid of model.controls) {
+                if (grid.type !== 'uigridlayout') continue;
+                const row = roughRows.find((entry) => entry.name === grid.name);
+                if (row === undefined) continue;
+                answers.set(grid.name, solveGrid(gridParamsOf(grid, row, model), (name) => {
+                    const control = byName.get(name);
+                    return control === undefined ? null : measure(control);
+                }));
+            }
+        }
+        solveCache = { version, answers };
+        return answers;
+    }
+
     function notify() {
         for (const listener of listeners) listener(session);
     }
@@ -234,7 +281,7 @@ export function createSession() {
     function placement() {
         if (opened === null) return emptyLayout();
         if (layoutVersion !== version || shownDirty) {
-            layout = layoutOf(current(), shownTabs);
+            layout = layoutOf(current(), shownTabs, solveOf);
             layoutVersion = version;
             shownDirty = false;
         }
@@ -430,7 +477,7 @@ function valueBefore(key, edit, prop) {
             version += 1;
             currentModel = model;          // the file as opened is the current model
             currentVersion = version;
-            layout = layoutOf(model, shownTabs);      // shownTabs was cleared above
+            layout = layoutOf(model, shownTabs, solveOf);      // shownTabs was cleared above
             layoutVersion = version;
             // The zoom the file opens at: the fitting step of the app root in the view the page
             // measured, 1 without a view or without an app root.
@@ -574,7 +621,7 @@ function valueBefore(key, edit, prop) {
             const [replayed] = applyOps(diskModel, [...pending.values()]);
             currentModel = parseComponents(replayed.src);
             currentVersion = version;
-            layout = layoutOf(currentModel, shownTabs);
+            layout = layoutOf(currentModel, shownTabs, solveOf);
             layoutVersion = version;
             zoom = layout.root.length === 2
                 && Number.isFinite(viewWidth) && Number.isFinite(viewHeight)
@@ -633,7 +680,7 @@ function valueBefore(key, edit, prop) {
             version += 1;
             currentModel = model;
             currentVersion = version;
-            layout = layoutOf(model, shownTabs);      // a save keeps the picks of the tabs
+            layout = layoutOf(model, shownTabs, solveOf);      // a save keeps the picks of the tabs
             layoutVersion = version;
             notify();
         },
@@ -713,13 +760,38 @@ function valueBefore(key, edit, prop) {
 // The placement of the current model on the canvas: the app root, one entry per control, and the
 // diagnostics of what cannot be placed. SHOWN is the Map of the tabs the owner has picked,
 // group name to tab name - the tab a group shows is the pick, else its literal SelectedTab,
-// else the first. Nothing here touches the DOM.
-function layoutOf(model, shown) {
+// else the first. SOLVE is the session's solveOf (Task 34): it answers the grids' answers,
+// once per version. Nothing here touches the DOM.
+function layoutOf(model, shown, solve) {
     if (model === null) return emptyLayout();
     const figure = model.controls.find((control) => control.type === 'uifigure');
     if (figure === undefined) return emptyLayout();
 
-    const relative = rectsOf(model);
+    // The first run: the grids' own rows stand, the placed rows are placeholders. The solve
+    // reads the grids' boxes from it, and the second run carries the solved cells, so that a
+    // grid-placed tab group's tabs are sized from the real cell.
+    const roughRows = rectsOf(model);
+    const answers = typeof solve === 'function' ? solve(model, roughRows) : new Map();
+    const cells = new Map();
+    const gridDiagnostics = [];
+    for (const grid of model.controls) {
+        if (grid.type !== 'uigridlayout') continue;
+        const answer = answers.get(grid.name);
+        if (answer === undefined) continue;          // no row, or no measurer: not solved here
+        if (answer.failed === true) {
+            gridDiagnostics.push(`${grid.name}：网格行列的大小不可计算，其子控件不绘制`);
+            continue;
+        }
+        if (answer.approximate === true) {
+            gridDiagnostics.push(`${grid.name}：网格使用 fit 或 1x，大小为近似值`);
+        }
+        for (const child of gridChildrenOf(model, grid)) {
+            const cell = cellIn(answer, child.row, child.column);
+            if (cell !== null) cells.set(child.name, cell);
+        }
+    }
+
+    const relative = rectsOf(model, cells);
     const rootRow = relative.find((row) => row.name === '$root');
     const rows = controlRects(relative);
     const rowByName = new Map(rows.map((row) => [row.name, row]));
@@ -729,11 +801,9 @@ function layoutOf(model, shown) {
         diagnostics.push(`${figure.name}：没有 Position 行，应用根按 ${rootRow.w} × ${rootRow.h} 显示`);
     }
 
-    // One line for the whole grid: the controls a grid places are listed, and not drawn.
-    const gridCount = model.controls.filter((control) => control.gridPlaced === true).length;
-    if (gridCount > 0) {
-        diagnostics.push(`此版本不绘制由网格布局放置的控件（共 ${gridCount} 个）`);
-    }
+    // One line per grid that uses fit or 1x, or whose sizes cannot be computed: the grid's
+    // own name leads the sentence, which is where the diagnostics list reads its line number.
+    for (const line of gridDiagnostics) diagnostics.push(line);
 
     const controls = [];
     const byControl = new Map(model.controls.map((control) => [control.name, control]));
@@ -775,7 +845,9 @@ function layoutOf(model, shown) {
         const parentHasRect = parentIsRoot || hasRect(control.parent);
 
         if (control.gridPlaced) {
-            diagnostics.push(`${control.name}：由网格布局放置，此版本不显示`);
+            // A control its grid places: its cell is the solver's answer, and the grid's own
+            // line - approximate, or not computable - is what Diagnostics says of it. No
+            // per-control line: the grid speaks for its children.
         } else {
             if (!parentHasRect) {
                 diagnostics.push(`${control.name}：父控件 ${control.parent} 没有矩形，无法放置`);
@@ -787,6 +859,7 @@ function layoutOf(model, shown) {
         }
 
         if (!parentHasRect || !hasRect(control.name)) continue;
+        if (control.gridPlaced && !cells.has(control.name)) continue;    // the grid failed, or the child's indexes do not name a cell
         const row = rowByName.get(control.name);
         entries.get(control.name).rect = [row.x, row.y, row.w, row.h];
     }
@@ -842,13 +915,99 @@ function emptyLayout() {
 }
 
 // ===========================================================================
-// The effective literal value of a property: the last assignment when it is a literal, or null.
-function literalOf(control, name) {
-    let value = null;
-    for (const prop of control.props) {
-        if (prop.name === name && prop.isLiteral) value = prop.literal;
+// The children of one grid, as solveGrid takes them: the controls the grid places, each with
+// its Layout.Row and Layout.Column. A property no line of the file assigns defaults to 1 -
+// the first row or column stands in, MATLAB's auto-placement into the first free cell is NOT
+// modelled - and a property whose last assignment is not a literal places nothing, for
+// nothing from the file is evaluated. A span ([1 2]) is carried as it is.
+function gridChildrenOf(model, grid) {
+    const children = [];
+    for (const control of model.controls) {
+        if (control.parent !== grid.name || control.gridPlaced !== true) continue;
+        const row = gridIndexOf(model, control, 'Layout.Row');
+        const column = gridIndexOf(model, control, 'Layout.Column');
+        if (row === null || column === null) continue;
+        children.push({ name: control.name, row, column });
     }
-    return value;
+    return children;
+}
+
+// ===========================================================================
+// A child's Layout.Row or Layout.Column as the solver takes it: a number, a [first, last]
+// pair, 1 when no line of the file assigns it, null when the last assignment that names it
+// is not a literal (the statement stands in the model's unowned list, and its value is a
+// variable or a call).
+function gridIndexOf(model, control, name) {
+    let owned = null;                        // the last literal assignment: { line, literal }
+    let unownedLine = -1;                    // the last assignment that is not a literal
+    for (const prop of control.props) {
+        if (prop.name !== name) continue;
+        if (prop.isLiteral) owned = { line: prop.line, literal: prop.literal };
+    }
+    if (model !== null && typeof model === 'object' && Array.isArray(model.unowned)) {
+        for (const entry of model.unowned) {
+            if (entry.kind !== 'notLiteral') continue;
+            if (assignedValueText(entry.text, control.name, name) === null) continue;
+            if (typeof entry.line === 'number' && entry.line > unownedLine) unownedLine = entry.line;
+        }
+    }
+    if (owned !== null && owned.line >= unownedLine) {
+        // literalInfo reads a vector [1 2] as an array of one row [[1 2]], and a span may
+        // also stand as a cell {1 2}'s array - both flatten to the pair.
+        const value = Array.isArray(owned.literal) && owned.literal.length === 1
+            && Array.isArray(owned.literal[0]) ? owned.literal[0] : owned.literal;
+        if (typeof value === 'number' && Number.isFinite(value)) return value;
+        if (Array.isArray(value) && value.length === 2
+                && value.every((number) => Number.isFinite(number))) {
+            return [value[0], value[1]];
+        }
+        return null;
+    }
+    if (unownedLine >= 0) return null;       // a variable holds the place: nothing is evaluated
+    return 1;
+}
+
+// ===========================================================================
+// One grid's input to solveGrid: the sizes as the file holds them (sizeList reads a cell
+// element by element), the grid's outer box from its row, the padding and the spacings
+// through the one literal reading, the defaults METRICS carries. A size line the file does
+// not assign is MATLAB's default '1x'.
+function gridParamsOf(grid, row, model) {
+    return {
+        rows: sizeList(model, grid, 'RowHeight') ?? ['1x'],
+        columns: sizeList(model, grid, 'ColumnWidth') ?? ['1x'],
+        width: row.w,
+        height: row.h,
+        padding: numberPropOf(grid, 'Padding', METRICS.gridPadding),
+        rowSpacing: numberPropOf(grid, 'RowSpacing', METRICS.gridSpacing),
+        columnSpacing: numberPropOf(grid, 'ColumnSpacing', METRICS.gridSpacing),
+        children: gridChildrenOf(model, grid),
+    };
+}
+
+// ===========================================================================
+// The cell one child fills, from the solver's lines: the union of its row span and its
+// column span, in the grid's drawable frame, y up. Null when an index is not a whole number
+// of 1 or more, or names no line the grid has - such a child is not placed.
+function cellIn(answer, row, column) {
+    const rows = spanBounds(row, answer.rows.length);
+    const columns = spanBounds(column, answer.columns.length);
+    if (rows === null || columns === null) return null;
+    const bottom = answer.rows[rows[1]].top;                              // the lowest row's bottom edge
+    const top = answer.rows[rows[0]].top + answer.rows[rows[0]].height;   // the highest row's top edge
+    const left = answer.columns[columns[0]].left;
+    const right = answer.columns[columns[1]].left + answer.columns[columns[1]].width;
+    return [left, bottom, right - left, top - bottom];
+}
+
+// ===========================================================================
+// A span as 0-based [first, last] into COUNT lines, or null when it names none of them.
+function spanBounds(span, count) {
+    const first = Array.isArray(span) ? span[0] : span;
+    const last = Array.isArray(span) ? span[1] : span;
+    if (!Number.isInteger(first) || !Number.isInteger(last)) return null;
+    if (first < 1 || last < first || last > count) return null;
+    return [first - 1, last - 1];
 }
 
 // ===========================================================================

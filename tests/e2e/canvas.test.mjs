@@ -28,12 +28,23 @@ test('a control that cannot be placed is not drawn and is said', async (t) => {
     const state = await tool.page.evaluate('window.designer.state()');
     assert.equal(state.controls.find((c) => c.name === 'StartButton').rect, null);
     assert.ok(state.diagnostics.some((d) => d.includes('StartButton') && d.includes('Position')));
-    assert.ok(state.diagnostics.some((d) => d.includes('TagLabel') && d.includes('网格')));   // placed by a grid: not drawn until Task 34
-    assert.equal(state.diagnostics[0], '此版本不绘制由网格布局放置的控件（共 3 个）');
-    assert.ok(state.diagnostics.findIndex((d) => d.includes('TagLabel')) > 0, state.diagnostics.join(' / '));
+    // TagLabel is drawn at its solved cell now: Layout.Row [1 2] with no Layout.Column spans
+    // both rows of the one column. The grid's drawable area is 780 x 580 at (10, 10), and its
+    // two '1x' rows share the 570 that is left after the spacing as 285 and 285, so the span
+    // is the whole drawable area.
+    const tag = state.controls.find((c) => c.name === 'TagLabel');
+    assert.deepEqual(tag.rect, [10, 10, 780, 580]);
+    assert.equal(tag.onCanvas, true);
+    assert.equal(await tool.page.evaluate("document.querySelector('[data-name=\"TagLabel\"]') !== null"), true);
+    // the grid's one approximate diagnostic replaces the aggregate line
+    assert.equal(state.diagnostics[0], 'GridLayout：网格使用 fit 或 1x，大小为近似值');
+    assert.equal(state.diagnostics.filter((d) => d.includes('GridLayout')).length, 1,
+        state.diagnostics.join(' / '));
     const grid = state.controls.find((c) => c.name === 'GridLayout');
     assert.deepEqual(grid.rect, [0, 0, state.root[0], state.root[1]]);                         // a grid fills its parent, as MATLAB places it
-    assert.ok(!state.diagnostics.some((d) => d.includes('GridLayout')), state.diagnostics.join(' / '));
+    // the tab group and the panel sit in their solved cells: rows 285 high, tops 295 and 0
+    assert.deepEqual(state.controls.find((c) => c.name === 'TabGroup').rect, [10, 305, 780, 285]);
+    assert.deepEqual(state.controls.find((c) => c.name === 'InfoPanel').rect, [10, 10, 780, 285]);
 });
 
 test('only the tab that is shown is on the canvas', async (t) => {
