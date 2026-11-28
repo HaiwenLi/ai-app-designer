@@ -66,7 +66,10 @@ const REFUSALS_ZH = new Map([
  * Deviations from v1 (buildWindow refreshInspector):
  *   - no live uifigure: refusal uses literalInfo, kindAccepts and makeOp instead of
  *     applyValueToComponent.
- *   - 添加回调 plans addCallback through session.applyEdit; refusal lands in the row.
+ *   - 添加回调 plans addCallback through session.applyEdit; refusal lands in the row. A draft -
+ *     a control a pending addControl op holds - is refused at the press with
+ *     「先保存，再添加回调」, nothing queued: a callback needs the control's lines in the file,
+ *     and no draft has them (Task 37b).
  *   - X/Y/宽/高 accept typing when canMove is true; Enter applies setPosition, Esc restores.
  *   - multi-select shows a short message, not v1's nudge row.
  */
@@ -225,6 +228,20 @@ function appendPositionRows(parent, control, row, model, controlName, session) {
 }
 
 // ===========================================================================
+// True when NAME is a component of a pending addControl operation: the control exists only as
+// the session's draft, and a callback binding needs its lines in the file, which no draft has.
+function isDraftOf(session, name) {
+    for (const op of session.pending.values()) {
+        if (op === null || typeof op !== 'object' || op.kind !== 'addControl') continue;
+        if (Array.isArray(op.components) && op.components.some((comp) => comp !== null
+                && typeof comp === 'object' && comp.name === name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ===========================================================================
 function appendRow(parent, control, row, model, controlName, session) {
     const arow = document.createElement('div');
     arow.className = 'arow attr';
@@ -253,6 +270,10 @@ function appendRow(parent, control, row, model, controlName, session) {
             btn.textContent = '添加回调';
             if (proposed !== '') btn.title = proposed;
             btn.addEventListener('click', () => {
+                if (isDraftOf(session, controlName)) {
+                    showFieldError(btn, '先保存，再添加回调');
+                    return;
+                }
                 const answer = session.applyEdit({
                     kind: 'addCallback',
                     control: controlName,

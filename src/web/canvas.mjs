@@ -45,6 +45,11 @@ import { METRICS } from '../core/metrics.mjs';
  * The drawing is made again after every change of the session - an open, an edit, a selection,
  * a zoom: renderCanvas subscribes with session.subscribe and draws once at once. destroy()
  * stops the subscription and empties ROOT; it is idempotent.
+ *
+ * The outline of the place gesture (Task 37b) lives here too: showPlaceOutline puts one
+ * div.place-outline into ROOT, and removePlaceOutline takes it down again. It is drawn in
+ * screen pixels - the kind's default size scaled by the zoom, centred on the pointer - and it
+ * takes no pointer, the rubber band's way.
  */
 export function renderCanvas(root, session) {
     let stopped = false;
@@ -149,6 +154,36 @@ export function marginOf(root) {
         left: style === null ? 0 : parseFloat(style.marginLeft) || 0,
         top: style === null ? 0 : parseFloat(style.marginTop) || 0,
     };
+}
+
+// ===========================================================================
+// The outline of the place gesture (Task 37b): one div.place-outline in the canvas host ROOT,
+// in screen pixels - the kind's default size (KINDS[TYPE].size) scaled by ZOOM, its centre at
+// the point X, Y relative to ROOT's box - with a dashed selection-colour border and no pointer
+// of its own, the rubber band's way. Any outline of before comes down first, so a drag that
+// crosses the viewport's edge leaves one outline behind. The page's redraws replace ROOT's
+// children; a drag from the palette makes no announcement, so the outline stands while the
+// drag is live, and the caller takes it down at every end.
+export function showPlaceOutline(root, { type, x, y, zoom }) {
+    removePlaceOutline(root);
+    const spec = typeof type === 'string' ? kindOf(type) : null;
+    const size = spec !== null && Array.isArray(spec.size) ? spec.size : [100, 22];
+    const scale = typeof zoom === 'number' && zoom > 0 ? zoom : 1;
+    const width = size[0] * scale;
+    const height = size[1] * scale;
+    const outline = root.ownerDocument.createElement('div');
+    outline.className = 'place-outline';
+    outline.style.cssText = 'position:absolute;pointer-events:none;'
+        + 'border:1px dashed var(--sel);box-sizing:border-box;'
+        + `left:${x - width / 2}px;top:${y - height / 2}px;`
+        + `width:${width}px;height:${height}px`;
+    root.append(outline);
+    return outline;
+}
+
+// Takes the outline of the place gesture off the canvas host, at every end of the gesture.
+export function removePlaceOutline(root) {
+    for (const element of root.querySelectorAll('.place-outline')) element.remove();
 }
 
 // ===========================================================================

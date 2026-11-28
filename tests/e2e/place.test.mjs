@@ -1,0 +1,545 @@
+// Placing on the page (Task 37b): the palette arms, the gesture places, the draft folds into
+// its one pending operation, and the rest of the page treats the draft like any control. The
+// page is driven in headless Edge; the server runs in this process and the fixture in a temp
+// folder. Every placement reads back through the page's own state and, where the brief names
+// it, through the file on disk and the journal in local storage.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { startTool } from '../helpers/tool.mjs';
+import {
+    stateOf, rectOf, clickElement, clickPoint, screenPoint, pointerEvent, dragRect,
+    linesOf, terminatorsOf, waitForSaveDialog, saveDialogChanges, waitForReloadDialog,
+} from '../helpers/page.mjs';
+import { sha256Hex } from '../helpers/env.mjs';
+import { journalKey } from '../../src/web/journal.mjs';
+import { readAppSource } from '../../src/core/readAppSource.mjs';
+import { parseComponents } from '../../src/core/parseComponents.mjs';
+import { rectsOf, positionOf, literalOf } from '../../src/core/rectsOf.mjs';
+import { controlRects } from '../../src/core/controlRects.mjs';
+import { makeAddControl, findAddControlAnchors, addControlLines } from '../../src/core/place.mjs';
+
+// The words the status line shows while the tool is armed and after a place.
+const ARMED = (word) => `在画布上单击放置${word}，Esc 取消`;
+const ADDED = (word, name) => `已添加${word} ${name}，未保存`;
+const OUTSIDE_ROOT = '请在应用内放置';
+
+// The model of the fixture copy as the server opened it, for computing the operation the page
+// plans from the same core functions the page calls.
+async function modelOf(tool, name) {
+    const bytes = await readFile(tool.filePath);
+    return parseComponents(readAppSource(bytes, name));
+}
+
+// The records the page holds in the journal of local storage, under the key of the open file's
+// path and the fingerprint of the file as opened.
+async function journalRecords(tool) {
+    const bytes = await readFile(tool.filePath);
+    const key = journalKey(tool.filePath, sha256Hex(bytes).toLowerCase());
+    const raw = await tool.page.evaluate(`localStorage.getItem(${JSON.stringify(key)})`);
+    return raw === null ? [] : JSON.parse(raw);
+}
+
+// A file point inside the drawn area of NAME that lies under no drawn control (a scan over the
+// page's own placement), for a drop that must hit NAME or one of the children it holds. The
+// containers that hold NAME whole - its ancestors, a root grid - are not in the way.
+function freePointIn(state, name) {
+    const rect = state.controls.find((control) => control.name === name).rect;
+    const holds = (outer, inner) => outer[0] <= inner[0] && outer[1] <= inner[1]
+        && outer[0] + outer[2] >= inner[0] + inner[2]
+        && outer[1] + outer[3] >= inner[1] + inner[3];
+    const taken = state.controls.filter((control) => control.name !== name
+        && control.rect !== null && control.onCanvas === true
+        && !holds(control.rect, rect));
+    for (let dy = 40; dy < rect[3] - 10; dy += 6) {
+        for (let dx = 40; dx < rect[2] - 40; dx += 6) {
+            const x = rect[0] + dx;
+            const y = rect[1] + dy;
+            const covered = taken.some((control) => x > control.rect[0] - 30
+                && x < control.rect[0] + control.rect[2] + 30
+                && y > control.rect[1] - 30
+                && y < control.rect[1] + control.rect[3] + 30);
+            if (!covered) return [x, y];
+        }
+    }
+    return null;
+}
+
+// The expected lines of a save that inserts exactly the operation's declaration(s) and block:
+// the same two insertions applyOps makes, computed here over the original lines.
+function expectedLinesOf(originalText, op) {
+    const anchors = findAddControlAnchors(linesOf(originalText), []);
+    const written = addControlLines(op, anchors.style);
+    const expected = linesOf(originalText).slice();
+    expected.splice(anchors.properties, 0, ...written.declarations);
+    expected.splice(anchors.components + written.declarations.length, 0, ...written.block);
+    return expected;
+}
+
+// The line endings of a save that only inserts: every line stays terminated (the final newline
+// kept), and the file gains exactly WRITTEN's lines' worth of its dominant terminator - the
+// original lines keep their own endings, the inserted ones carry the dominant one.
+function assertInsertedTerminators(afterText, beforeText, written) {
+    const beforeTerms = terminatorsOf(beforeText);
+    const afterTerms = terminatorsOf(afterText);
+    const inserted = written.declarations.length + written.block.length;
+    assert.equal(afterTerms.length, linesOf(afterText).length, 'the final newline is kept');
+    assert.equal(afterTerms.length, beforeTerms.length + inserted);
+    const dominant = beforeTerms.filter((term) => term === '\r\n').length * 2 >= beforeTerms.length
+        ? '\r\n' : '\n';
+    assert.equal(afterTerms.filter((term) => term === dominant).length,
+        beforeTerms.filter((term) => term === dominant).length + inserted,
+        'the original line endings are kept, the inserted lines carry the dominant one');
+}
+
+test('a click on 按钮 and a press on the canvas places a button', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const root = await tool.page.box('#appRoot');
+
+    await clickElement(tool, '[data-kind="uibutton"]');
+    assert.equal((await stateOf(tool)).status, ARMED('按钮'));
+    assert.equal(await tool.page.evaluate("document.querySelector('.pi.leaf.on') !== null"), true);
+
+    await clickPoint(tool, root, [500, 50]);          // under no control
+
+    const state = await stateOf(tool);
+    assert.deepEqual(state.selection, ['Button']);
+    assert.deepEqual(rectOf(state, 'Button'), [450, 39, 100, 22]);
+    assert.equal(await tool.page.evaluate(
+        "document.querySelector('[data-tree=\"Button\"]') !== null"), true);
+    assert.equal(await tool.page.evaluate(
+        "document.querySelector('#inspector [data-insp-prop=\"Text\"]') !== null"), true);
+    assert.equal(state.status, ADDED('按钮', 'Button'));
+    assert.equal(state.dirty, true);
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+    assert.equal(await tool.page.evaluate("document.querySelector('.pi.leaf.on') === null"), true);
+});
+
+test('a drag from the palette onto a panel places the button in that panel', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+    const leaf = await tool.page.box('[data-kind="uibutton"]');
+
+    await pointerEvent(tool, '[data-kind="uibutton"]', 'pointerdown',
+        leaf.x + leaf.w / 2, leaf.y + leaf.h / 2);
+    const over = screenPoint(root, 60, 210);           // the title band of Panel, by Big
+    await pointerEvent(tool, '#canvas', 'pointermove', over.x, over.y);
+
+    // the outline follows the pointer over the canvas viewport, at the kind's default size
+    const outline = await tool.page.box('.place-outline');
+    assert.ok(Math.abs(outline.x + outline.w / 2 - over.x) < 1.5,
+        `the outline centres on the pointer: ${JSON.stringify(outline)}`);
+    assert.ok(Math.abs(outline.y + outline.h / 2 - over.y) < 1.5,
+        `the outline centres on the pointer: ${JSON.stringify(outline)}`);
+    assert.ok(Math.abs(outline.w - 100) < 1.5 && Math.abs(outline.h - 22) < 1.5,
+        `the outline holds the kind's default size: ${JSON.stringify(outline)}`);
+
+    await pointerEvent(tool, '#canvas', 'pointerup', over.x, over.y);
+
+    const state = await stateOf(tool);
+    assert.deepEqual(state.selection, ['Button']);
+    const placed = state.controls.find((control) => control.name === 'Button');
+    assert.equal(placed.parent, 'Panel');
+    const panel = state.controls.find((control) => control.name === 'Panel').rect;
+    const rect = rectOf(state, 'Button');
+    assert.ok(rect[0] >= panel[0] && rect[1] >= panel[1]
+        && rect[0] + rect[2] <= panel[0] + panel[2] && rect[1] + rect[3] <= panel[1] + panel[3],
+        `the button lies inside the panel: ${JSON.stringify(rect)} in ${JSON.stringify(panel)}`);
+    assert.equal(await tool.page.evaluate("document.querySelector('.pi.leaf.on') === null"), true);
+    assert.equal(await tool.page.evaluate("document.querySelector('.place-outline') === null"), true);
+});
+
+test('Esc disarms and a press then places nothing', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+
+    await clickElement(tool, '[data-kind="uibutton"]');
+    assert.equal((await stateOf(tool)).status, ARMED('按钮'));
+
+    await tool.page.key('Escape');
+    assert.equal(await tool.page.evaluate("document.querySelector('.pi.leaf.on') === null"), true);
+    assert.equal((await stateOf(tool)).status, '');
+
+    await clickPoint(tool, root, [500, 50]);
+    const state = await stateOf(tool);
+    assert.equal(state.controls.some((control) => control.name === 'Button'), false);
+    assert.deepEqual(state.selection, []);
+    assert.equal(state.status, '');
+});
+
+test('a release over the chrome places nothing, and one outside the app root says so', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+    const leaf = await tool.page.box('[data-kind="uibutton"]');
+
+    // a press-drag released over the toolbar: nothing placed, the tool stays armed
+    await pointerEvent(tool, '[data-kind="uibutton"]', 'pointerdown',
+        leaf.x + leaf.w / 2, leaf.y + leaf.h / 2);
+    const chrome = await tool.page.box('#btnSave');
+    const chromeAt = { x: chrome.x + chrome.w / 2, y: chrome.y + chrome.h / 2 };
+    await pointerEvent(tool, '.toolbar', 'pointermove', chromeAt.x, chromeAt.y);
+    assert.equal(await tool.page.evaluate(
+        "document.querySelector('.place-outline') === null"), true);
+    await pointerEvent(tool, '.toolbar', 'pointerup', chromeAt.x, chromeAt.y);
+    let state = await stateOf(tool);
+    assert.equal(state.controls.some((control) => control.name === 'Button'), false);
+    assert.equal(await tool.page.evaluate("document.querySelector('.pi.leaf.on') !== null"), true);
+
+    // a press on another placeable leaf switches the kind
+    await clickElement(tool, '[data-kind="uilabel"]');
+    assert.equal((await stateOf(tool)).status, ARMED('标签'));
+
+    // a release over the viewport but outside the app root places nothing and says so
+    const leaf2 = await tool.page.box('[data-kind="uilabel"]');
+    await pointerEvent(tool, '[data-kind="uilabel"]', 'pointerdown',
+        leaf2.x + leaf2.w / 2, leaf2.y + leaf2.h / 2);
+    const margin = { x: root.x + root.w + 40, y: root.y + root.h / 2 };
+    await pointerEvent(tool, '#canvas', 'pointermove', margin.x, margin.y);
+    assert.equal(await tool.page.evaluate("document.querySelector('.place-outline') !== null"), true);
+    await pointerEvent(tool, '#canvas', 'pointerup', margin.x, margin.y);
+    state = await stateOf(tool);
+    assert.equal(state.controls.some((control) => control.name === 'Button'), false);
+    assert.equal(state.controls.some((control) => control.name === 'Label'), false);
+    assert.equal(state.status, OUTSIDE_ROOT);
+    assert.equal(await tool.page.evaluate("document.querySelector('.pi.leaf.on') !== null"), true);
+});
+
+test('a drop at the edge of a panel lands inside it', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [25, 25]);            // the panel's lower-left corner
+
+    // the operation the page planned, computed again here from the same core
+    const model = await modelOf(tool, 'canvas_app.m');
+    const [op] = makeAddControl(model, { type: 'uibutton', variant: 'push', parent: 'Panel', point: [25, 25] });
+    const panelRow = controlRects(rectsOf(model)).find((row) => row.name === 'Panel');
+    assert.deepEqual(rectOf((await stateOf(tool)), 'Button'), [
+        panelRow.drawX + op.position[0],
+        panelRow.drawY + op.position[1],
+        op.position[2],
+        op.position[3],
+    ]);
+    const panel = (await stateOf(tool)).controls.find((control) => control.name === 'Panel').rect;
+    const rect = rectOf((await stateOf(tool)), 'Button');
+    assert.ok(rect[0] >= panel[0] && rect[1] >= panel[1]
+        && rect[0] + rect[2] <= panel[0] + panel[2] && rect[1] + rect[3] <= panel[1] + panel[3],
+        `the clamped button lies inside the panel: ${JSON.stringify(rect)}`);
+});
+
+test('the parent is the panel under the pointer, the showing tab, and the root grid answers the figure', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+
+    // a drop on a control inside a panel: the panel
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [70, 41]);            // the centre of C, which Panel holds
+    const state = await stateOf(tool);
+    assert.equal(state.controls.find((control) => control.name === 'Button').parent, 'Panel');
+    await tool.close();
+
+    // on the showing tab: a drop on the tab's own area
+    const mini = await startTool({ fixture: 'tabs_app.m' });
+    t.after(() => mini.close());
+    const miniRoot = await mini.page.box('#appRoot');
+    const miniState = await stateOf(mini);
+    const at = freePointIn(miniState, 'First');
+    assert.ok(at !== null, 'the test found a free point on the showing tab');
+    await clickElement(mini, '[data-kind="uibutton"]');
+    await clickPoint(mini, miniRoot, at, { zoom: miniState.zoom });
+    const afterTab = await stateOf(mini);
+    assert.equal(afterTab.controls.find((control) => control.name === 'Button').parent, 'First');
+    await mini.close();
+
+    // on mini_app the root grid's background places a child of the figure: the press lands on
+    // the tab group's own strip, which no panel and no tab claims, and the figure takes the child
+    const grid = await startTool({ fixture: 'mini_app.m' });
+    t.after(() => grid.close());
+    const gridRoot = await grid.page.box('#appRoot');
+    const gridState = await stateOf(grid);
+    const group = gridState.controls.find((control) => control.name === 'TabGroup').rect;
+    const overGrid = [group[0] + 40, group[1] + group[3] - 8];    // the strip zone of the group
+    await clickElement(grid, '[data-kind="uibutton"]');
+    await clickPoint(grid, gridRoot, overGrid, { zoom: gridState.zoom });
+    const afterGrid = await stateOf(grid);
+    assert.equal(afterGrid.controls.find((control) => control.name === 'Button').parent, 'UIFigure');
+    await grid.close();
+});
+
+test('two buttons are named Button and Button_2', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [500, 50]);
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [500, 100]);
+
+    const state = await stateOf(tool);
+    assert.deepEqual(state.selection, ['Button_2']);
+    assert.deepEqual(rectOf(state, 'Button'), [450, 39, 100, 22]);
+    assert.deepEqual(rectOf(state, 'Button_2'), [450, 89, 100, 22]);
+    assert.equal((await journalRecords(tool)).length, 2);
+});
+
+test("a draft's move and its text edit leave one addControl and no setPosition or setProperty", async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [500, 50]);
+    await clickElement(tool, '#swSnap');               // the drag off the snap, for the numbers
+    await dragRect(tool, root, [450, 39, 100, 22], 10, 10);
+
+    // the inspector's text edit
+    await tool.page.evaluate(`(() => {
+        const input = document.querySelector('#inspector [data-insp-editor="Text"]');
+        input.focus();
+        input.value = 'Placed';
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+
+    const records = await journalRecords(tool);
+    assert.equal(records.length, 1, JSON.stringify(records));
+    assert.equal(records[0].kind, 'addControl');
+    assert.deepEqual(records[0].position, [460, 49, 100, 22]);
+    assert.deepEqual(records[0].components[0].props, [{ name: 'Text', value: "'Placed'" }]);
+});
+
+test('the alignment commands and the arrow keys treat a draft like any other selected control', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [500, 50]);           // [450 39 100 22], selected
+
+    // an arrow-key nudge folds
+    await tool.page.key('ArrowLeft');
+    assert.deepEqual(rectOf((await stateOf(tool)), 'Button'), [449, 39, 100, 22]);
+    assert.equal((await journalRecords(tool)).length, 1);
+
+    // an alignment command folds: the draft takes A's top edge, A keeps its own
+    await clickPoint(tool, root, [390, 311], { modifiers: ['ctrl'] });
+    assert.deepEqual((await stateOf(tool)).selection, ['Button', 'A']);
+    await clickElement(tool, '#btnAlignTop');
+    assert.deepEqual(rectOf((await stateOf(tool)), 'Button'), [449, 300, 100, 22]);
+
+    const records = await journalRecords(tool);
+    assert.equal(records.length, 1, JSON.stringify(records));
+    assert.equal(records[0].kind, 'addControl');
+    assert.deepEqual(records[0].position, [449, 300, 100, 22]);
+});
+
+test('Add callback on a draft is refused at the press', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [500, 50]);           // the draft, selected
+
+    const message = await tool.page.evaluate(`(() => {
+        const btn = [...document.querySelectorAll('#inspector button')]
+            .find((el) => el.textContent === '添加回调');
+        if (!btn) return null;
+        btn.click();
+        const note = document.querySelector('#inspector .inote.err');
+        return note === null ? '' : note.textContent;
+    })()`);
+    assert.equal(message, '先保存，再添加回调');
+
+    const records = await journalRecords(tool);
+    assert.equal(records.length, 1, JSON.stringify(records));
+    assert.equal(records[0].kind, 'addControl');
+});
+
+test('Revert removes the draft', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+
+    const root = await tool.page.box('#appRoot');
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [500, 50]);
+    assert.equal((await stateOf(tool)).dirty, true);
+
+    const text = await readFile(tool.filePath, 'utf8');
+    await writeFile(tool.filePath, text.replace("            app.B.Text = 'B';",
+        "            app.B.Text = 'beta';"), 'utf8');
+    await waitForReloadDialog(tool);
+    await clickElement(tool, '#dlgReloadDiscard');     // 放弃 is revert, then the open
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const state = await stateOf(tool);
+    assert.equal(state.controls.some((control) => control.name === 'Button'), false);
+    const onDisk = await readFile(tool.filePath, 'utf8');
+    assert.ok(onDisk.includes("app.B.Text = 'beta';"), 'the reload took the disk text');
+    assert.ok(!onDisk.includes('app.Button'), 'nothing of the draft reached the file');
+});
+
+test('Reload with 重新应用 keeps the draft', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+
+    const root = await tool.page.box('#appRoot');
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [500, 50]);
+    const kept = rectOf((await stateOf(tool)), 'Button');
+
+    const text = await readFile(tool.filePath, 'utf8');
+    await writeFile(tool.filePath, text.replace("            app.B.Text = 'B';",
+        "            app.B.Text = 'beta';"), 'utf8');
+    await waitForReloadDialog(tool);
+    await clickElement(tool, '#dlgReloadReapply');
+    await tool.page.waitFor("document.querySelector('#dlgReload') === null");
+
+    const state = await stateOf(tool);
+    assert.equal(state.dirty, true);
+    assert.deepEqual(rectOf(state, 'Button'), kept);
+    assert.ok(!state.diagnostics.some((line) => line.includes('已跳过')), state.diagnostics.join(' / '));
+});
+
+test('a name the model introduced skips the draft with its reason', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+
+    const root = await tool.page.box('#appRoot');
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, [500, 50]);
+
+    const text = await readFile(tool.filePath, 'utf8');
+    await writeFile(tool.filePath, text.replace("            app.C.Text = 'C';",
+        "            app.C.Text = 'C';\n"
+        + '            app.Button = uibutton(app.UIFigure);\n'
+        + '            app.Button.Position = [10 10 60 20];'), 'utf8');
+    await waitForReloadDialog(tool);
+    await clickElement(tool, '#dlgReloadReapply');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const state = await stateOf(tool);
+    assert.deepEqual(rectOf(state, 'Button'), [10, 10, 60, 20]);   // the file's own Button
+    const line = state.diagnostics.find((text2) => text2.includes('Button') && text2.includes('已跳过'));
+    assert.ok(line !== undefined, state.diagnostics.join(' / '));
+});
+
+test('the save inserts exactly the declaration and the block', async (t) => {
+    const tool = await startTool({ fixture: 'BApp.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    // the drop: inside LogPanel's title band, at an integer file point
+    const panel = state.controls.find((control) => control.name === 'LogPanel').rect;
+    const point = [panel[0] + 200, panel[1] + panel[3] - 10];
+    await clickElement(tool, '[data-kind="uibutton"]');
+    await clickPoint(tool, root, point, { zoom: state.zoom });
+
+    // the operation the page planned, computed again here from the same core
+    const model = parseComponents(readAppSource(before, 'BApp.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uibutton', variant: 'push', parent: 'LogPanel', point });
+    assert.equal(op.components[0].name, 'Button');
+
+    // the draft dragged 30 px right, its text set, then saved through the confirmation
+    await clickElement(tool, '#swSnap');
+    const rect = rectOf((await stateOf(tool)), 'Button');
+    await dragRect(tool, root, rect, 30, 0, state.zoom);
+    await tool.page.evaluate(`(() => {
+        const input = document.querySelector('#inspector [data-insp-editor="Text"]');
+        input.focus();
+        input.value = 'Placed';
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    const changes = await saveDialogChanges(tool);
+    assert.ok(changes.length > 0, 'the dialog lists the lines');
+    assert.ok(changes.every((entry) => entry.kind === 'added' && entry.old === ''),
+        JSON.stringify(changes));
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const after = await readFile(tool.filePath);
+    const afterText = after.toString('utf8');
+    const saved = {
+        ...op,
+        position: [op.position[0] + 30, op.position[1], op.position[2], op.position[3]],
+        components: [{
+            ...op.components[0],
+            props: [{ name: 'Text', value: "'Placed'" }],
+        }],
+    };
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, saved));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(saved, findAddControlAnchors(linesOf(beforeText), []).style));
+
+    // the file read again holds the button at the drafted position and text
+    const again = parseComponents(readAppSource(after, 'BApp.m'));
+    const placed = again.controls.find((control) => control.name === 'Button');
+    assert.equal(placed.type, 'uibutton');
+    assert.deepEqual(positionOf(placed), saved.position);
+    assert.equal(literalOf(placed, 'Text'), 'Placed');
+    assert.ok(afterText.includes('app.Button = uibutton(app.LogPanel);'),
+        'the creation names the panel');
+});
+
+test('a tab group drop creates the group and its tab', async (t) => {
+    const tool = await startTool({ fixture: 'mini_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    const at = freePointIn(state, 'Tab1');
+    assert.ok(at !== null, 'the test found a free point on the showing tab');
+    await clickElement(tool, '[data-kind="uitabgroup"]');
+    assert.equal((await stateOf(tool)).status, ARMED('选项卡组'));
+    await clickPoint(tool, root, at, { zoom: state.zoom });
+
+    // the selection is the group, both controls exist, the file is untouched
+    let placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['TabGroup_2']);
+    assert.equal(placed.controls.find((control) => control.name === 'TabGroup_2').type, 'uitabgroup');
+    const tab = placed.controls.find((control) => control.name === 'Tab_2');
+    assert.equal(tab.type, 'uitab');
+    assert.equal(tab.parent, 'TabGroup_2');
+    assert.deepEqual(await readFile(tool.filePath), before);
+
+    // saved: both declared, the tab inside the group's block. The drop's parent is the
+    // figure: the point lies on the tab group's own drawing in the gesture table (a root grid
+    // holds the group, so Tab1's own row is a placeholder there), and the group is never a
+    // parent, so the figure takes the drop - makeAddControl plans it on '$root'.
+    const model = parseComponents(readAppSource(before, 'mini_app.m'));
+    const [op] = makeAddControl(model, { type: 'uitabgroup', variant: '', parent: '$root', point: at });
+    assert.ok(op !== null, 'the operation the page planned is plannable here too');
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'mini_app.m'));
+    const group = again.controls.find((control) => control.name === 'TabGroup_2');
+    const tabAgain = again.controls.find((control) => control.name === 'Tab_2');
+    assert.equal(group.type, 'uitabgroup');
+    assert.equal(tabAgain.type, 'uitab');
+    assert.equal(tabAgain.parent, 'TabGroup_2');
+    assert.equal(literalOf(tabAgain, 'Title'), 'Tab');
+});

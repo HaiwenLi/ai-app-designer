@@ -40,18 +40,20 @@ test('the two layer buttons are disabled, and the palette only says why', async 
     const marked = () => tool.page.evaluate(
         "[...document.querySelectorAll('#palette .pi.leaf')].map((leaf) => leaf.classList.contains('on'))");
 
-    const first = await leafBox(0);
+    // The leaves that cannot place yet say so with their own word (Task 37b): leaf 2 is
+    // 按钮组, leaf 3 the 网格布局 beside it - the placeable leaves arm the tool instead.
+    const first = await leafBox(2);
     await tool.page.click(first.x + 10, first.y + first.h / 2);
-    assert.equal(await tool.page.evaluate('window.designer.state().status'), '此版本还不能放置控件');
+    assert.equal(await tool.page.evaluate('window.designer.state().status'), '此版本还不能放置按钮组');
     const one = await marked();
     assert.equal(one.filter((on) => on).length, 1);
-    assert.equal(one[0], true);                     // the leaf clicked holds the class
+    assert.equal(one[2], true);                     // the leaf clicked holds the class
     assert.equal(await tool.page.text('#palette .p-hint'), '此版本还不能放置控件');
 
     // the class leaves the first leaf at the next click on a leaf
-    const second = await leafBox(1);
+    const second = await leafBox(3);
     await tool.page.click(second.x + 10, second.y + second.h / 2);
-    assert.deepEqual((await marked()).indexOf(true), 1);
+    assert.deepEqual((await marked()).indexOf(true), 3);
 
     // and leaves every leaf when a control of the canvas is selected
     const root = await tool.page.box('#appRoot');

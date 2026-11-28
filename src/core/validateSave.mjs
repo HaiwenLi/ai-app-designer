@@ -350,7 +350,11 @@ function intendedModel(model, pending, applyReport) {
                     expected.controls.push({
                         name: comp.name,
                         type: comp.type,
-                        parent: parentName,
+                        // the parent the written block creates the component in: the first
+                        // component in the operation's parent, a later component - the tab of
+                        // a Tab Group - in the first component, the way addControlLines writes
+                        // the creations (Task 37b, folding the stop of the first delivery)
+                        parent: index === 0 ? parentName : op.components[0].name,
                         createLine: 0,
                         indent: '',
                         args: [],

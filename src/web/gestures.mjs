@@ -10,9 +10,14 @@ import { resizeRect, clampResizeDelta } from '../core/resizeRect.mjs';
 import { controlRects } from '../core/controlRects.mjs';
 import { selectAt } from '../core/selectAt.mjs';
 import { selectInBand } from '../core/selectInBand.mjs';
+import { makeAddControl, parentUnderPointer } from '../core/place.mjs';
 import { dragDelta } from '../core/snapMove.mjs';
 import { METRICS } from '../core/metrics.mjs';
 import { stepFrom } from './zoom.mjs';
+
+// A release over the canvas viewport but outside the app root: the margin is not part of the
+// app, so nothing is placed and the status line says so (the shelved design's rule of 7.2).
+const OUTSIDE_ROOT = '请在应用内放置';
 
 // The wheel's own step: a deltaY of 100 or more in size is a step by itself, smaller deltas are
 // summed until they reach it, and a sum is dropped when half a second passes without an event.
@@ -103,8 +108,14 @@ const WHEEL_DROP_MS = 500;
  *                  version - so the rectangles and the deltas of the gestures stay in file
  *                  pixels.
  *
- * OPTIONS is { snapOn, gridOn }: two functions without arguments, which the page binds to the
- * switches #swSnap and #swGrid. Without it the defaults of the page hold - 吸附 on and 网格
+ * OPTIONS is { snapOn, gridOn, tool }: the two functions without arguments, which the page binds
+ * to the switches #swSnap and #swGrid, and TOOL - the page's palette side of the place gesture
+ * (Task 37b): { armedKind, retire }, where armedKind answers the kind the tool is armed for
+ * ({ type, variant, word }) or null, and retire consumes it after a place. While armedKind
+ * answers a kind, a press anywhere on the canvas places there at once - no drag, no resize and
+ * no band starts - and bindGestures answers placeAt(clientX, clientY) beside destroy(), which
+ * the page wires for the palette's press-drag release, whose press never reaches the canvas.
+ * Without it the defaults of the page hold - 吸附 on and 网格
  * off. The gesture layer reads no element of the page by its id, save #dlgSave, whose presence
  * in the document tells the keyboard that a dialog has the keys.
  *
@@ -161,7 +172,7 @@ const WHEEL_DROP_MS = 500;
  * pointer listeners and the keyboard's keydown, clears any translation, resize or band that is
  * on the screen and drops the gesture in progress; it is idempotent.
  */
-export function bindGestures(root, session, { snapOn = () => true, gridOn = () => false } = {}) {
+export function bindGestures(root, session, { snapOn = () => true, gridOn = () => false, tool = null } = {}) {
     let stopped = false;
     let gesture = null;
     const doc = root.ownerDocument ?? document;
@@ -190,6 +201,11 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
     function onPointerDown(event) {
         if (stopped || event.button !== 0) return;
         giveKeysBack();
+        // An armed place press (Task 37b): the press itself places, the tool is consumed, and
+        // no drag, no resize and no band starts. The strip of a tab group is canvas like the
+        // rest - the rule of 7.2 is a press on the canvas, wherever on it.
+        const armed = tool === null ? null : tool.armedKind();
+        if (armed !== null) return placePress(event, armed);
         // A press on a tab's title shows that tab and selects it, before any hit test: the
         // strip stands on the tab group's own drawing, and the hit test would take the press
         // for a press on the group (design 9.4). The press starts no drag, no resize and no
@@ -295,6 +311,70 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         showHandles(root, false);
         showBand(root.querySelector('#appRoot'), view, point, point);
         capture(event);
+    }
+
+    // The place press of an armed tool (Task 37b): the press converts like any canvas press and
+    // places at once - the placement is placeAt's, which the page wires for the palette's
+    // release as well. No gesture starts, so nothing listens for the release.
+    function placePress(event, armed) {
+        const canvas = root.querySelector('#appRoot');
+        if (canvas === null) return;
+        const view = session.state();
+        if (session.current() === null || view.root.length !== 2) return;
+        event.preventDefault();
+        placeAt(armed, event.clientX, event.clientY);
+    }
+
+    // The placement (Task 37b). The parent is the rule of 7.3: the smallest control under the
+    // point the way a selecting click sees it, then parentUnderPointer over the model's controls
+    // with the showing tab of each group flagged - the page knows it from the placement, whose
+    // onCanvas says which tab the page draws. makeAddControl plans the op - the clamp and the
+    // 20 px refusal of the core - and the session takes it as its addControl record; the new
+    // control is selected, the tool consumed, and the status line says what was added. A point
+    // outside the app root, in the viewport's margin, places nothing and says so; a refused
+    // drop says why. Either way the tool stays armed. Answers whether a control was placed.
+    function placeAt(armed, clientX, clientY) {
+        const canvas = root.querySelector('#appRoot');
+        const model = session.current();
+        const view = session.state();
+        if (canvas === null || model === null || view.root.length !== 2) return false;
+        const point = pointAt(clientX, clientY, canvas.getBoundingClientRect(), view.zoom);
+        const [rootW, rootH] = view.root;
+        if (point[0] < 0 || point[0] > rootW || point[1] < 0 || point[1] > rootH) {
+            say(root, OUTSIDE_ROOT);
+            return false;
+        }
+        const table = placementRows(model, view);
+        if (table === null) return false;
+        const hit = selectAt(table.rows, point);
+        const rows = view.controls.map((entry) => ({
+            name: entry.name,
+            type: entry.type,
+            parent: entry.parent,
+            shown: entry.type === 'uitab' && entry.onCanvas === true,
+        }));
+        const parent = parentUnderPointer(rows, hit);
+        const [op, reason] = makeAddControl(model, {
+            type: armed.type, variant: armed.variant, parent, point,
+        });
+        if (op === null) {
+            say(root, reason);
+            return false;
+        }
+        const answer = session.applyEdit({
+            kind: 'addControl',
+            parent: op.parent,
+            position: op.position,
+            components: op.components,
+        });
+        if (answer.ok !== true) {
+            say(root, answer.why);
+            return false;
+        }
+        session.select([op.components[0].name]);
+        if (tool !== null) tool.retire();
+        say(root, `已添加${armed.word} ${op.components[0].name}，未保存`);
+        return true;
     }
 
     function onPointerMove(event) {
@@ -636,6 +716,15 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
                 showHandles(root, true);
             }
         },
+
+        // The placement of an armed tool at a pointer place (Task 37b): the page wires it for
+        // the palette's release, whose press-drag starts on a leaf and never reaches the
+        // canvas's own pointerdown. TOOL - { armedKind, retire } - is the palette's side.
+        placeAt(clientX, clientY) {
+            const armed = tool === null ? null : tool.armedKind();
+            if (armed === null) return false;
+            return placeAt(armed, clientX, clientY);
+        },
     };
 }
 
@@ -662,10 +751,16 @@ function recordedDelta(ended, point, options) {
 // The event's place as a point of the app-root frame: relative to #appRoot, divided by the zoom,
 // and y flipped - the file counts y up from the bottom.
 function filePoint(event, box, zoom) {
+    return pointAt(event.clientX, event.clientY, box, zoom);
+}
+
+// The same conversion for a pointer's client place, the shape a pointer event carries it in -
+// the place press reads it straight off the event, and the palette's release hands it over.
+function pointAt(clientX, clientY, box, zoom) {
     const scale = typeof zoom === 'number' && zoom > 0 ? zoom : 1;
     return [
-        (event.clientX - box.left) / scale,
-        (box.height - (event.clientY - box.top)) / scale,
+        (clientX - box.left) / scale,
+        (box.height - (clientY - box.top)) / scale,
     ];
 }
 

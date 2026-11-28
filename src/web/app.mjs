@@ -62,6 +62,7 @@ import { renderCanvas, marginOf, measureFace } from './canvas.mjs';
 import { bindRulers } from './rulers.mjs';
 import { renderTree } from './tree.mjs';
 import { bindGestures, isField } from './gestures.mjs';
+import { bindPalette } from './palette.mjs';
 import { bindCommands } from './commands.mjs';
 import { bindInspector } from './inspector.mjs';
 import { confirmSave, confirmReload, confirmJournal, showEmptyState } from './dialogs.mjs';
@@ -71,7 +72,6 @@ import { journalKey, readJournal, writeJournal, clearJournal } from './journal.m
 import { positionOf } from '../core/rectsOf.mjs';
 
 const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App Designer 导出风格的 app';
-const PALETTE_ONLY = '此版本还不能放置控件';
 
 const token = new URLSearchParams(location.search).get('token') ?? '';
 const fileId = new URLSearchParams(location.hash.replace(/^#/, '')).get('file');
@@ -91,9 +91,20 @@ renderTree(document.getElementById('tree'), session);
 bindInspector(document.getElementById('inspector'), session);
 const swSnap = document.getElementById('swSnap');
 const swGrid = document.getElementById('swGrid');
-bindGestures(document.getElementById('canvas'), session, {
+const gestures = bindGestures(document.getElementById('canvas'), session, {
     snapOn: () => swSnap === null || swSnap.checked,
     gridOn: () => swGrid !== null && swGrid.checked,
+    tool: {
+        armedKind: () => palette.armedKind(),
+        retire: () => palette.retire(),
+    },
+});
+// The palette arms the place tool (Task 37b): its placeAt is the canvas's own, and the zoom is
+// the session's, for the outline's size.
+const palette = bindPalette(document.getElementById('palette'), {
+    canvas: document.getElementById('canvas'),
+    place: (clientX, clientY) => gestures.placeAt(clientX, clientY),
+    zoom: () => session.state().zoom,
 });
 bindCommands(document.querySelector('.toolbar'), session);
 
@@ -602,29 +613,13 @@ async function saveFile() {
 }
 
 // ===========================================================================
-// The palette of this version: a click marks the kind it names, and the status line says why it
-// does nothing. The mark leaves every leaf when a control of the canvas is selected.
-const palette = document.getElementById('palette');
-let paletteLeaf = null;
-
-function markPaletteLeaf(leaf) {
-    if (paletteLeaf !== null) paletteLeaf.classList.remove('on');
-    paletteLeaf = leaf;
-    if (leaf !== null) leaf.classList.add('on');
-}
-
-palette.addEventListener('click', (event) => {
-    const leaf = event.target.closest('.pi.leaf');
-    if (leaf === null) return;
-    markPaletteLeaf(leaf);
-    status = PALETTE_ONLY;
-    render();
-});
-
-// A press anywhere on the canvas - a control or the empty canvas - takes the palette's mark off
-// (the review of slice 1 found a click on the empty canvas leaving a leaf marked).
+// The palette of this version arms the place tool (Task 37b): the leaves' kinds, the mark, the
+// words and the gesture live in palette.mjs, wired above. What stays here is the canvas's own
+// press rule: a press on the canvas takes the palette's mark off, as it has since the review of
+// slice 1 - unless the tool is armed, for then the press places, and the placement itself
+// retires the mark and the kind.
 document.getElementById('canvas').addEventListener('pointerdown', () => {
-    markPaletteLeaf(null);
+    if (palette.armedKind() === null) palette.clearMark();
 });
 
 // A gesture's own sentence on the status line, from bindGestures.
@@ -719,7 +714,7 @@ window.addEventListener('beforeunload', (event) => {
 // The shell is written from the session after every change: an open, an edit, a selection. A
 // selection of the canvas takes the palette's mark off. The journal follows the same announce.
 session.subscribe(() => {
-    if (session.selection.length > 0) markPaletteLeaf(null);
+    if (session.selection.length > 0) palette.clearMark();
     syncJournal();
     render();
 });

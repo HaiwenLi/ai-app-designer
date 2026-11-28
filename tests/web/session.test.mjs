@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSession } from '../../src/web/session.mjs';
+import { positionOf } from '../../src/core/rectsOf.mjs';
 import { fixtureBytes, sha256Hex } from '../helpers/env.mjs';
 
 // The session with canvas_app.m open, as the server hands it over: the id, the name, the bytes
@@ -134,4 +135,102 @@ test('toggle answers the selection as it stands, as a copy', async () => {
     assert.deepEqual(session.toggle('B'), ['A', 'B']);
     assert.deepEqual(session.toggle('A'), ['B']);
     assert.equal(session.version, version);
+});
+
+// ===========================================================================
+// The draft of a placed control (Task 37b). The page plans the operation with the core's
+// makeAddControl and hands it to the session as an edit of its own kind; every later edit of
+// the draft folds into that one operation, and the journal carries the operation itself.
+
+// The operation makeAddControl plans for a button dropped on the app root at [90, 71].
+const PLACED = {
+    kind: 'addControl',
+    parent: '',
+    position: [40, 60, 100, 22],
+    components: [{
+        name: 'Button',
+        type: 'uibutton',
+        variant: 'push',
+        props: [{ name: 'Text', value: "'Button'" }],
+    }],
+};
+
+test('a move and a text edit of a draft fold into its addControl record', async () => {
+    const { session } = await openedSession();
+
+    assert.deepEqual(session.applyEdit({ ...PLACED }), { ok: true });
+    assert.equal(session.pending.size, 1);
+    assert.equal(session.state().dirty, true);
+    assert.deepEqual(session.pendingEdits().map((edit) => edit.kind), ['addControl']);
+
+    // the draft is an ordinary control to current()
+    const draft = session.current().controls.find((control) => control.name === 'Button');
+    assert.equal(draft.type, 'uibutton');
+    assert.deepEqual(positionOf(draft), [40, 60, 100, 22]);
+
+    // a drag's setPosition folds: no setPosition record joins the pending list
+    assert.deepEqual(session.applyEdit({
+        kind: 'setPosition', control: 'Button', value: [70, 90, 100, 22],
+    }), { ok: true });
+    assert.equal(session.pending.size, 1);
+    assert.deepEqual([...session.pending.values()][0].position, [70, 90, 100, 22]);
+
+    // the inspector's setProperty folds into the operation's property list
+    assert.deepEqual(session.applyEdit({
+        kind: 'setProperty', control: 'Button', prop: 'Text', value: "'Placed'",
+    }), { ok: true });
+    assert.equal(session.pending.size, 1);
+    const op = [...session.pending.values()][0];
+    assert.deepEqual(op.components[0].props, [{ name: 'Text', value: "'Placed'" }]);
+    assert.equal(session.pendingEdits().filter((edit) => edit.kind === 'setPosition'
+        || edit.kind === 'setProperty').length, 0);
+    assert.deepEqual(positionOf(session.current().controls.find((c) => c.name === 'Button')),
+        [70, 90, 100, 22]);
+});
+
+test('the fold takes one step of the history: undo restores the draft through the same path', async () => {
+    const { session } = await openedSession();
+
+    session.applyEdit({ ...PLACED });
+    assert.equal(session.state().canUndo, false);       // the placement itself makes no step
+
+    session.applyEdit({ kind: 'setPosition', control: 'Button', value: [70, 90, 100, 22] });
+    session.applyEdit({ kind: 'setProperty', control: 'Button', prop: 'Text', value: "'Placed'" });
+    assert.equal(session.state().canUndo, true);
+
+    assert.deepEqual(session.undo(), { ok: true });     // the text edit back
+    let op = [...session.pending.values()][0];
+    assert.deepEqual(op.components[0].props, [{ name: 'Text', value: "'Button'" }]);
+    assert.equal(session.pending.size, 1);              // the draft itself remains
+
+    assert.deepEqual(session.undo(), { ok: true });     // the move back
+    op = [...session.pending.values()][0];
+    assert.deepEqual(op.position, [40, 60, 100, 22]);
+    assert.equal(session.pending.size, 1);
+
+    assert.deepEqual(session.redo(), { ok: true });     // the move made again, through the fold
+    op = [...session.pending.values()][0];
+    assert.deepEqual(op.position, [70, 90, 100, 22]);
+});
+
+test('the journal carries the addControl op and round-trips it through applyEdits', async () => {
+    const { session, bytes } = await openedSession();
+    session.applyEdit({ ...PLACED });
+    session.applyEdit({ kind: 'setPosition', control: 'Button', value: [70, 90, 100, 22] });
+
+    const records = JSON.parse(JSON.stringify(session.pendingEdits()));
+    assert.equal(records.length, 1);
+    assert.equal(records[0].kind, 'addControl');
+
+    const fresh = createSession();
+    fresh.open({ id: 'f1', name: 'canvas_app.m', bytes, sha256: session.opened.sha256 });
+    assert.deepEqual(fresh.applyEdits(records), { ok: true });
+    assert.equal(fresh.pending.size, 1);
+    const op = [...fresh.pending.values()][0];
+    assert.deepEqual(op, { ...PLACED, position: [70, 90, 100, 22] });
+    assert.deepEqual(fresh.pendingEdits(), records);
+
+    const draft = fresh.current().controls.find((control) => control.name === 'Button');
+    assert.equal(draft.type, 'uibutton');
+    assert.deepEqual(positionOf(draft), [70, 90, 100, 22]);
 });

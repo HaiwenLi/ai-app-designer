@@ -26,8 +26,10 @@ import { fittingStep } from './zoom.mjs';
  *                   edit is replayed on it, and opened.model is what an operation is anchored on.
  *   version         a number that grows by one each time the MODEL changes (an open, an edit, a
  *                   save)
- *   pending         Map<string, Op>, one record per `${control}:${prop}`: the edits made since the
- *                   file was opened, the latest value of each property only. dirty is pending
+ *   pending         Map<string, Op>, one record per edit made since the file was opened: the
+ *                   other kinds under `${control}:${prop}`, an addControl record under
+ *                   `addControl:<first component's name>` - the latest value of each property
+ *                   only, and the operation of each draft the page placed. dirty is pending
  *                   being non-empty.
  *   selection       string[], the names of the selected controls; the last is the primary. A
  *                   change of selection is announced with subscribe but does not grow version.
@@ -62,8 +64,16 @@ import { fittingStep } from './zoom.mjs';
  *                   applyEdits, the same path an edit of the page takes.
  *   applyEdit(edit)  { ok: true } | { ok: false, why: string }.
  *                   edit is { kind: 'setPosition', control, value: [x y w h] },
- *                   { kind: 'setProperty', control, prop, value: string }, or
- *                   { kind: 'addCallback', control, prop }.
+ *                   { kind: 'setProperty', control, prop, value: string },
+ *                   { kind: 'addCallback', control, prop }, or the addControl op the page's
+ *                   place gesture planned: { kind: 'addControl', parent, position, components }.
+ *                   A setPosition or a setProperty whose control is a component of a pending
+ *                   addControl op folds into that op - the op's position, or the component's
+ *                   property list in the inspector's row order - and makes no record of its
+ *                   own; the fold is one step of the history. An addCallback on such a draft
+ *                   is refused by the inspector before it reaches here, and the ordinary path
+ *                   refuses it too, for the file holds no such control. The addControl op
+ *                   makes no step of the history: Revert and the next save remove the draft.
  *                   The operation comes from makeOp(opened.model, ...) and is always replayed on
  *                   opened.model, never on current(): v1 anchors an operation on the text its line
  *                   holds in the model it was made from (op.expect), so an operation made from the
@@ -320,12 +330,24 @@ export function createSession({ measure = null } = {}) {
             prop = edit.prop;
             arg = edit.prop;
             valueText = '';
+        } else if (edit.kind === 'addControl') {
+            return applyAddControl(edit);
         } else {
             return {
                 ok: false,
                 why: `the edit kind ${String(edit.kind)} is not setPosition, setProperty or addCallback`,
                 change: null,
             };
+        }
+
+        // THE DRAFT FOLD. An edit whose control is a component of a pending addControl
+        // operation updates that operation instead of making a record of its own: the draft is
+        // the operation, so a drag, a resize, a typed position, an inspector edit, an alignment
+        // command, a distribute and an arrow nudge all land here, and no setPosition or
+        // setProperty ever joins the pending list for a control the file does not hold yet.
+        if (edit.kind === 'setPosition' || edit.kind === 'setProperty') {
+            const draft = draftOf(edit.control);
+            if (draft !== null) return foldIntoDraft(draft, edit, prop);
         }
 
         const key = `${edit.control}:${prop}`;
@@ -386,6 +408,139 @@ export function createSession({ measure = null } = {}) {
         return { ok: true, why: '', change };
     }
 
+    // The pending addControl record whose components name CONTROL, or null. An addControl
+    // record lives under its own key (see pendingKeyOf), so the scan by component name is the
+    // one way to find the record a draft folds into.
+    function draftOf(control) {
+        if (typeof control !== 'string' || control === '') return null;
+        for (const op of pending.values()) {
+            if (op === null || typeof op !== 'object' || op.kind !== 'addControl') continue;
+            if (Array.isArray(op.components) && op.components.some((comp) => comp !== null
+                    && typeof comp === 'object' && comp.name === control)) {
+                return op;
+            }
+        }
+        return null;
+    }
+
+    // One edit of a draft, folded into the operation that creates it. The change the edit made
+    // is the step the history takes, so undo restores the draft's previous value through the
+    // same path; the operation itself never leaves the pending list here.
+    function foldIntoDraft(op, edit, prop) {
+        const key = pendingKeyOf(op);
+        if (edit.kind === 'setPosition') {
+            if (!Array.isArray(edit.value) || edit.value.length !== 4
+                    || !edit.value.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+                return {
+                    ok: false,
+                    why: 'a position must be four numbers in the parent\'s frame',
+                    change: null,
+                };
+            }
+            const before = op.position.slice();
+            const after = [edit.value[0], edit.value[1], edit.value[2], edit.value[3]];
+            if (sameValue(before, after)) return { ok: true, why: '', change: null };
+            pending.set(key, { ...op, position: after });
+            return { ok: true, why: '', change: { key, kind: edit.kind, control: edit.control, prop, before, after } };
+        }
+
+        // setProperty: the component's property list, in the inspector's row order - the value
+        // a property of the list has is replaced, a new one joins at the end.
+        if (typeof edit.value !== 'string') {
+            return { ok: false, why: 'a property value must be text', change: null };
+        }
+        const components = op.components.map((comp) => ({
+            ...comp,
+            props: comp.props.map((row) => ({ ...row })),
+        }));
+        const comp = components.find((entry) => entry.name === edit.control);
+        const existing = comp.props.find((row) => row.name === edit.prop);
+        if (existing !== undefined && sameValue(existing.value, edit.value)) {
+            return { ok: true, why: '', change: null };     // the value the draft already has
+        }
+        const before = existing === undefined ? '' : existing.value;
+        if (existing === undefined) comp.props.push({ name: edit.prop, value: edit.value });
+        else existing.value = edit.value;
+        pending.set(key, { ...op, components });
+        return { ok: true, why: '', change: { key, kind: edit.kind, control: edit.control, prop, before, after: edit.value } };
+    }
+
+    // A pending placement: the page plans the operation with makeAddControl and hands it over
+    // as an edit of its own kind, and the journal replay hands the same shape back. The record
+    // makes no step of the history - undo walks the edits of a draft, and Revert and the next
+    // save remove the draft itself - and it is replay-checked like any other record, so a name
+    // or a parent the file as it stands now refuses is refused here too.
+    function applyAddControl(edit) {
+        const problem = addControlShapeProblem(edit);
+        if (problem !== '') return { ok: false, why: problem, change: null };
+        const op = {
+            kind: 'addControl',
+            parent: edit.parent,
+            position: [edit.position[0], edit.position[1], edit.position[2], edit.position[3]],
+            components: edit.components.map((comp) => ({
+                name: comp.name,
+                type: comp.type,
+                variant: typeof comp.variant === 'string' ? comp.variant : '',
+                props: comp.props.map((row) => ({ name: row.name, value: row.value })),
+            })),
+        };
+        const key = pendingKeyOf(op);
+        if (pending.has(key)) {
+            return {
+                ok: false,
+                why: `${op.components[0].name} is already pending as a new control`,
+                change: null,
+            };
+        }
+        const ops = [...pending.values(), op];
+        const [, report] = applyOps(opened.model, ops);
+        if (report.applied[ops.length - 1] !== true) {
+            const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
+            return {
+                ok: false,
+                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
+                change: null,
+            };
+        }
+        pending.set(key, op);
+        return { ok: true, why: '', change: null };
+    }
+
+    // What an addControl edit misses, or '' when the shape is the one makeAddControl makes.
+    function addControlShapeProblem(edit) {
+        const missing = 'the operation does not carry the fields makeAddControl makes';
+        if (typeof edit.parent !== 'string') return missing;
+        if (!Array.isArray(edit.position) || edit.position.length !== 4
+                || !edit.position.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+            return missing;
+        }
+        if (!Array.isArray(edit.components) || edit.components.length === 0) return missing;
+        for (const comp of edit.components) {
+            if (comp === null || typeof comp !== 'object'
+                    || typeof comp.name !== 'string' || comp.name === ''
+                    || typeof comp.type !== 'string' || comp.type === ''
+                    || !Array.isArray(comp.props)
+                    || !comp.props.every((row) => row !== null && typeof row === 'object'
+                        && typeof row.name === 'string' && typeof row.value === 'string')) {
+                return missing;
+            }
+        }
+        return '';
+    }
+
+    // The pending record's key: the other kinds live under control:prop; an addControl record
+    // lives under the first component's name, which no other record can take - makeAddControl
+    // refuses a name the file or another pending record already has.
+    function pendingKeyOf(op) {
+        if (op !== null && typeof op === 'object' && op.kind === 'addControl'
+                && Array.isArray(op.components) && op.components.length > 0
+                && op.components[0] !== null && typeof op.components[0] === 'object'
+                && typeof op.components[0].name === 'string') {
+            return `addControl:${op.components[0].name}`;
+        }
+        return `${op.control}:${op.prop}`;
+    }
+
     // The step of the history a call of edits makes: one step, with the changes the edits made.
     // A new step empties the redo stack - the steps that were taken back are gone for good.
     function pushStep(changes) {
@@ -438,12 +593,27 @@ function valueBefore(key, edit, prop) {
         current,
 
         // The pending records as the edits that would make them again: one entry per record, in
-        // the records' order, each { kind, control, prop, value } - an edit applyEdit takes as
-        // it is. The journal stores this list (design 9.10), and a replay applies it through
-        // applyEdits, the same path an edit of the page takes.
+        // the records' order - an edit applyEdit takes as it is, the value being the record's
+        // (the Position's four numbers, the text of a property, the method name of a new
+        // binding). An addControl record comes back as the operation itself, the parent, the
+        // position and the components, so the journal's JSON carries the op and a replay makes
+        // the same record again. The journal stores this list (design 9.10), and a replay
+        // applies it through applyEdits, the same path an edit of the page takes.
         pendingEdits() {
             const edits = [];
             for (const [key, op] of pending) {
+                if (op !== null && typeof op === 'object' && op.kind === 'addControl') {
+                    edits.push({
+                        kind: 'addControl',
+                        control: '',
+                        prop: '',
+                        value: null,
+                        parent: op.parent,
+                        position: op.position,
+                        components: op.components,
+                    });
+                    continue;
+                }
                 edits.push({
                     kind: op.kind,
                     control: op.control,
@@ -600,7 +770,7 @@ function valueBefore(key, edit, prop) {
                     skipped.push(skippedReloadMessage(op, entry?.reason ?? ''));
                     continue;
                 }
-                const key = `${op.control}:${op.prop}`;
+                const key = pendingKeyOf(op);
                 pending.set(key, op);
                 if (oldValues.has(key)) recordValues.set(key, oldValues.get(key));
             }
@@ -1109,11 +1279,20 @@ function clockOf(time) {
 }
 
 // ===========================================================================
-// One sentence for a record the reload dropped because its line no longer matched.
+// One sentence for a record the reload dropped because its line no longer matched. An
+// addControl record has no line and no control of its own - it names its first component.
 function skippedReloadMessage(op, reason) {
+    const detail = reloadSkipReason(reason);
+    if (op !== null && typeof op === 'object' && op.kind === 'addControl') {
+        const name = Array.isArray(op.components) && op.components.length > 0
+            && op.components[0] !== null && typeof op.components[0] === 'object'
+            && typeof op.components[0].name === 'string'
+            ? op.components[0].name
+            : '';
+        return `操作 ${name} 已跳过：${detail}`;
+    }
     const prop = typeof op.prop === 'string' ? op.prop : 'Position';
     const line = Number.isInteger(op.line) ? `第 ${op.line} 行` : '';
-    const detail = reloadSkipReason(reason);
     const where = line === '' ? '' : `${line}：`;
     return `操作 ${op.control}.${prop} 已跳过：${where}${detail}`;
 }
@@ -1128,6 +1307,10 @@ function reloadSkipReason(reason) {
     }
     if (reason.includes('outside the file')) return '行号已不在文件中';
     if (reason.includes('no methods block')) return '文件没有 methods 代码块';
+    if (reason.includes('is taken in the file')) return '名字已被文件占用';
+    if (reason.includes('is gone from the file')) return '文件里已没有它锚定的控件';
+    if (reason.includes('no longer a container')) return '父控件已不再是按像素放置子控件的容器';
+    if (reason.includes('no properties (Access = public) block')) return '文件没有可锚定的 properties 代码块';
     return '磁盘上的内容与预期不符';
 }
 
