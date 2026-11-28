@@ -134,6 +134,22 @@ export function renderCanvas(root, session) {
     };
 }
 
+/**
+ * MARGIN = marginOf(ROOT) answers the margin the sizer keeps above the app root and to its
+ * left - { left, top } in screen pixels, read from #appSizer's computed style inside ROOT,
+ * the scroller: the numbers are the stylesheet's, never a script's. With no sizer in ROOT it
+ * answers zeros. The page shares this one reading wherever the margin matters (viewOf fits a
+ * file into the view the margin leaves; the rulers set their ticks and numbers by it).
+ */
+export function marginOf(root) {
+    const sizer = root.querySelector('#appSizer');
+    const style = sizer === null ? null : getComputedStyle(sizer);
+    return {
+        left: style === null ? 0 : parseFloat(style.marginLeft) || 0,
+        top: style === null ? 0 : parseFloat(style.marginTop) || 0,
+    };
+}
+
 // ===========================================================================
 // The eight resize handles of the primary selection, in an overlay that lets the pointer through
 // everywhere but on a handle: one .hh at each corner and at each edge midpoint, centred on the

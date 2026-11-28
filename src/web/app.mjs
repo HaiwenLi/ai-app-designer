@@ -58,7 +58,8 @@
 import { createClient } from './client.mjs';
 import { createSession } from './session.mjs';
 import { createStatusBar, bindPositionFields } from './statusbar.mjs';
-import { renderCanvas } from './canvas.mjs';
+import { renderCanvas, marginOf } from './canvas.mjs';
+import { bindRulers } from './rulers.mjs';
 import { renderTree } from './tree.mjs';
 import { bindGestures, isField } from './gestures.mjs';
 import { bindCommands } from './commands.mjs';
@@ -83,6 +84,7 @@ const session = createSession();
 const bar = createStatusBar(document);
 bindPositionFields(document, session);
 renderCanvas(document.getElementById('canvas'), session);
+bindRulers(document.querySelector('.cvwrap'), session);
 renderTree(document.getElementById('tree'), session);
 bindInspector(document.getElementById('inspector'), session);
 const swSnap = document.getElementById('swSnap');
@@ -223,17 +225,14 @@ function describe(err, saving = false) {
 
 // ===========================================================================
 // The view a file is fitted in at open: the canvas's client size less the margin the sizer
-// keeps above the app root and to its left. The margin is read from the sizer's own style -
-// the number is the stylesheet's, never this script's.
+// keeps above the app root and to its left. The margin is the one reading of the sizer's
+// style that canvas.mjs answers - the number is the stylesheet's, never this script's.
 function viewOf() {
     const canvas = document.getElementById('canvas');
-    const sizer = canvas.querySelector('#appSizer');
-    const style = sizer === null ? null : getComputedStyle(sizer);
-    const left = style === null ? 0 : parseFloat(style.marginLeft) || 0;
-    const top = style === null ? 0 : parseFloat(style.marginTop) || 0;
+    const margin = marginOf(canvas);
     return {
-        viewWidth: canvas.clientWidth - left,
-        viewHeight: canvas.clientHeight - top,
+        viewWidth: canvas.clientWidth - margin.left,
+        viewHeight: canvas.clientHeight - margin.top,
     };
 }
 
