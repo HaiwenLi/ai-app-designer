@@ -9,6 +9,10 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readAppSource } from '../core/readAppSource.mjs';
 import { fingerprint } from '../core/fingerprint.mjs';
+import { parseComponents } from '../core/parseComponents.mjs';
+import { validateSave } from '../core/validateSave.mjs';
+import { generateApp, planFromRects } from '../core/mockImport.mjs';
+import { measureMock } from './measureMock.mjs';
 import { saveAppFile } from './save.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -61,9 +65,10 @@ const CONTENT_TYPES = {
  *                                    200 { ok: true, sha256, backupPath, savedAt }
  *                                    409 { code: 'FileChanged' }
  *                                    500 { code: 'SaveFailed', step, message }
- *   POST /api/dialog                 200 { path }                        the save mode (Task 38):
- *                                        the New flow's path alone - the write and the
- *                                        registration are POST /api/new's
+ *   POST /api/dialog                 200 { path }                        the save mode (Task 38)
+ *                                        and the import mode (Task 10): the path alone - the
+ *                                        write and the registration are POST /api/new's and
+ *                                        POST /api/import's
  *                                    200 { path, file }                  the open mode, the file
  *                                        read and registered
  *                                    200 { path: null }                  the dialog was cancelled
@@ -79,6 +84,28 @@ const CONTENT_TYPES = {
  *                                        is written
  *                                    415 { code: 'NotUtf8' }
  *                                    500 { code: 'WriteFailed' }
+ *   POST /api/import { mockPath, states? }
+ *                                    200 { path, file, report }   the generated app (Task 10,
+ *                                        design 7.1a): the mock is read read-only, measured
+ *                                        (measureMock), planned and generated
+ *                                        (planFromRects + generateApp), gated by validateSave,
+ *                                        and only then written beside the mock as
+ *                                        <className>.m - never over an existing file - and
+ *                                        registered the way an open registers it. report is the
+ *                                        plan's generation report (D8), which the page shows
+ *                                        once and keeps nowhere. STATES, when given, names the
+ *                                        mock's states to measure; when absent they are read
+ *                                        from the mock's own uitab names - a mock without
+ *                                        tabs measures once, with no hash
+ *                                    200 { path: null, error: { code: 'Exists' } }   the
+ *                                        target exists; nothing is written
+ *                                    200 { path: null, error: { code: 'ImportFailed',
+ *                                        message } }   the read, the measure, the plan, the
+ *                                        gate or the write failed
+ *                                    400 { code: 'NotAbsolute' }   mockPath is not absolute
+ *                                    400 { code: 'BadRequest' }   the body is not
+ *                                        { mockPath, states? } with a non-empty string state
+ *                                        each
  *   GET  /, /<file>, /core/<file>    the static files: src/web/index.html for /, a file directly
  *                                    under src/web/ for /<file>, a file directly under src/core/
  *                                    for /core/<file>. Nothing below those two folders and no '..'
@@ -281,16 +308,19 @@ export async function startServer({
         // --- POST /api/dialog --------------------------------------------------------
         if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'dialog') {
             // An empty body is the open ask the page has always made; { mode: 'save' } asks for
-            // the SaveFileDialog the New flow of Task 38 takes.
+            // the SaveFileDialog the New flow of Task 38 takes, { mode: 'import' } for the mock
+            // ask the import of Task 10 takes.
             const body = await readJson(req);
-            const mode = body !== null && typeof body === 'object' && body.mode === 'save'
-                ? 'save' : 'open';
+            const mode = body !== null && typeof body === 'object'
+                    && (body.mode === 'save' || body.mode === 'import')
+                ? body.mode : 'open';
             const chosen = await showDialog(mode, script);
             if (chosen === null) return sendJson(res, 200, { path: null });
-            if (mode === 'save') {
+            if (mode !== 'open') {
                 // The save answer is the path alone: there is nothing to read and nothing to
-                // register yet - the write and the registration are POST /api/new's, so a
-                // fresh path is answered as it is and an existing one is refused there.
+                // register yet - the write and the registration are POST /api/new's, and the
+                // import's read, measure and write are POST /api/import's - so a fresh path is
+                // answered as it is and a refused one at the writer.
                 return sendJson(res, 200, { path: chosen });
             }
             const opened = await readOpened(chosen);
@@ -349,6 +379,87 @@ export async function startServer({
             }
             const { id, entry } = await register({ path: resolved, bytes: new Uint8Array(content) });
             return sendJson(res, 200, openAnswer(id, entry));
+        }
+
+        // --- POST /api/import ----------------------------------------------------------
+        // The import a mock takes (Task 10, design 7.1a): the dialog's import mode answered the
+        // mock's path, and this route does the rest of the pipeline in one order - read the mock
+        // read-only, measure it, plan and generate, gate the generated text, and only then
+        // write - so a refusal anywhere leaves nothing on disk. The target is the generated
+        // app's own name beside the mock; an existing file is refused outright, the way New
+        // refuses one: the import never overwrites. The states to measure are the call's or,
+        // absent, read-only from the mock's own uitab names; the refusals travel the open
+        // mode's error channel - { path: null, error } at 200 - so the page says why.
+        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'import') {
+            const body = await readJson(req);
+            if (body === null || typeof body !== 'object' || typeof body.mockPath !== 'string'
+                    || body.mockPath === '') {
+                throw badRequest();
+            }
+            if (body.states !== undefined
+                    && (!Array.isArray(body.states) || body.states.length === 0
+                        || !body.states.every((state) => typeof state === 'string' && state !== ''))) {
+                throw badRequest();
+            }
+            // A relative path would resolve against the server's working directory; the page
+            // only ever sends an absolute path the dialog answered, the way new gates.
+            if (!path.isAbsolute(body.mockPath)) return sendJson(res, 400, { code: 'NotAbsolute' });
+            const refuse = (message) => sendJson(res, 200, {
+                path: null,
+                error: { code: 'ImportFailed', message },
+            });
+            const mockPath = path.resolve(body.mockPath);
+            if (path.extname(mockPath).toLowerCase() !== '.html') {
+                return refuse('the mock must be an .html file');
+            }
+            let mockBytes;
+            try {
+                mockBytes = await fs.readFile(mockPath);
+            } catch {
+                return refuse('the mock file does not exist or cannot be read');
+            }
+            const states = body.states ?? statesOfMock(mockBytes);
+            let tables;
+            try {
+                tables = await measureMock(mockPath, states);
+            } catch (err) {
+                return refuse(messageOf(err));
+            }
+            let plan;
+            try {
+                plan = planFromRects(tables, path.basename(mockPath, path.extname(mockPath)));
+            } catch (err) {
+                return refuse(messageOf(err));
+            }
+            const target = path.join(path.dirname(mockPath), `${plan.className}.m`);
+            let there = null;
+            try {
+                there = await fs.stat(target);
+            } catch {
+                // nothing there yet: the import may create the file
+            }
+            if (there !== null) return sendJson(res, 200, { path: null, error: { code: 'Exists' } });
+            const content = Buffer.from(generateApp(plan), 'utf8');
+            let src;
+            try {
+                src = readAppSource(new Uint8Array(content), target);
+            } catch (err) {
+                return refuse(messageOf(err));
+            }
+            // The one save path: the generated file is gated exactly as a save of it would be -
+            // the model of its own text against its own bytes, no pending operations.
+            const gate = validateSave(parseComponents(src), [], new Uint8Array(content));
+            if (!gate.ok) {
+                return refuse(`the save gate refused the generated app: `
+                    + `${gate.problems[0]?.message ?? 'no reason given'}`);
+            }
+            try {
+                await fs.writeFile(target, content);
+            } catch {
+                return refuse('the generated app could not be written');
+            }
+            const { id, entry } = await register({ path: target, bytes: new Uint8Array(content) });
+            return sendJson(res, 200, { path: target, file: openAnswer(id, entry), report: plan.report });
         }
 
         // --- the static files ------------------------------------------------------
@@ -467,6 +578,27 @@ function isBase64Text(text) {
     if (text === '') return false;
     const bytes = Buffer.from(text, 'base64');
     return bytes.length > 0 && bytes.toString('base64') === text;
+}
+
+// ===========================================================================
+// The states a mock declares, read-only from its bytes (Task 10): the data-m-name of every
+// data-m-type="uitab" tag, in document order - the same names the mock's own hash convention
+// addresses its pages by, and the order measureMock walks them in. A mock without tabs answers
+// [''], the one state whose navigation is the plain file URL: the single-page mock's own full
+// load. The scan is tag-scoped - only the text between '<' and '>' is read - and nothing of the
+// mock is ever evaluated. A uitab without a name cannot be navigated to, so it names no state;
+// the names are left to measureMock's duplicate refusal.
+function statesOfMock(mockBytes) {
+    const text = Buffer.from(mockBytes).toString('utf8');
+    const states = [];
+    for (const tag of text.match(/<[^>]*>/g) ?? []) {
+        if (!/\bdata-m-type\s*=\s*(?:"uitab"|'uitab')/.test(tag)) continue;
+        const name = /\bdata-m-name\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
+        const value = name === null ? '' : (name[1] ?? name[2]);
+        if (value !== '') states.push(value);
+    }
+    if (states.length === 0) states.push('');
+    return states;
 }
 
 // ===========================================================================

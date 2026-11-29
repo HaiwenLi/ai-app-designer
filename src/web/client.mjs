@@ -134,6 +134,16 @@ export function createClient({ token, fetchImpl = fetch, timeoutMs = TIMEOUT_MS 
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ path: newPath, bytes: toBase64(bytes) }),
         }),
+
+        // The import a mock takes (Task 10): the path the import-mode dialog answered, and the
+        // state list when the page names one. The server measures the mock - a headless Edge
+        // run that may take what it takes - so this call carries no timeout, the way dialog
+        // does not.
+        importMock: (mockPath, states) => request('/api/import', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(states === undefined ? { mockPath } : { mockPath, states }),
+        }),
     };
 }
 

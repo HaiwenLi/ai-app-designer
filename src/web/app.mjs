@@ -266,6 +266,11 @@ function describe(err, saving = false) {
                 ? `保存失败：${err.message}`
                 : '保存失败';
         }
+        if (err.code === 'ImportFailed') {
+            return typeof err.message === 'string' && err.message !== ''
+                ? `导入失败：${err.message}`
+                : '导入失败';
+        }
         if (err.code === undefined && err.status === undefined) {
             return saving ? '保存失败：无法连接到服务器' : '无法连接到服务器';
         }
@@ -548,6 +553,40 @@ function baseNameOf(value) {
     return name.replace(/\.m$/i, '');
 }
 
+// 导入 mock (Task 10, spec 9.13's second amendment): the native dialog in its import mode asks
+// for the annotated mock, the server measures it and writes the generated app beside it - never
+// over an existing name - and the page opens the answer exactly the way 打开 opens its own,
+// then shows the generation report once, transiently (D8). The answer's { path: null } is the
+// cancelled dialog; a refusal's message reaches the diagnostics and, while the empty state
+// stands, its box, failOpen's way. The one-ask-at-a-time guard of 打开 applies; no dirty guard,
+// the way an open has none: the import never touches the file that stands open.
+async function importFromDialog() {
+    if (opening) return;
+    opening = true;
+    try {
+        const answer = await client.dialog({ mode: 'import' });
+        if (answer === null || typeof answer !== 'object' || typeof answer.path !== 'string') {
+            clearOpenError();      // { path: null } - the owner cancelled the dialog
+            return;
+        }
+        const done = await client.importMock(answer.path);
+        if (done === null || typeof done !== 'object' || typeof done.path !== 'string') {
+            failOpen(describe(errorOfBody(done !== null && typeof done === 'object'
+                && done.error !== null && typeof done.error === 'object'
+                ? done.error : {})));
+            return;
+        }
+        closeEmpty();
+        await openFileAnswer(done.file);
+        render();
+        showImportReport(done.report);
+    } catch (err) {
+        failOpen(describe(err));
+    } finally {
+        opening = false;
+    }
+}
+
 // A click on a file of the empty state's list: the server reads it again, by the id it already
 // registered, and the answer goes through openFileAnswer. The guard of openFromDialog applies
 // here too, so that a second open cannot start while one is on its way.
@@ -608,6 +647,95 @@ function clearOpenError() {
 // { code, message?, line? } as a thrown error would carry it.
 function errorOfBody(body) {
     return Object.assign(new Error(typeof body.message === 'string' ? body.message : ''), body);
+}
+
+// ===========================================================================
+// The generation report (Task 10, D8): the import's mapped and skipped counts, every skipped or
+// unmapped element named with its reason, shown once over the opened app, taken down by 确定 or
+// Esc - and kept nowhere: no file beside the mock or the app ever holds it. Its styles are the
+// page's own, added once under #dlgImportStyle, for dialogs.mjs's installStyles is private to
+// that module and this may be the first dialog the page ever shows.
+const IMPORT_REASONS_ZH = new Map([
+    ['hidden in every declared state', '在每个状态中都未显示'],
+    ['data-m-type is not in the contract\'s mapped vocabulary', 'data-m-type 不在映射词表内'],
+]);
+
+function showImportReport(report) {
+    if (document.getElementById('dlgImport') !== null) return;
+    if (document.getElementById('dlgImportStyle') === null) {
+        const style = document.createElement('style');
+        style.id = 'dlgImportStyle';
+        style.textContent = `
+.imp-layer{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.28)}
+.imp-box{width:420px;max-width:calc(100vw - 80px);max-height:calc(100vh - 120px);display:flex;flex-direction:column;
+  background:#fff;border:1px solid #999;color:#262626;font-family:"Segoe UI","Microsoft YaHei",sans-serif;font-size:13.333px}
+.imp-head{height:32px;flex:none;display:flex;align-items:center;padding:0 12px;background:#f0f0f0;border-bottom:1px solid #d9d9d9;font-weight:700}
+.imp-list{flex:1;min-height:0;overflow:auto;padding:8px 12px;line-height:20px}
+.imp-sub{color:#666}
+.imp-actions{flex:none;display:flex;justify-content:flex-end;padding:10px 12px;border-top:1px solid #d9d9d9}
+.imp-btn{min-width:72px;height:26px;border:1px solid #999;background:#f5f5f5;font:inherit;cursor:pointer}
+`;
+        document.head.appendChild(style);
+    }
+    const safe = report !== null && typeof report === 'object' ? report : {};
+    const named = Array.isArray(safe.states) ? safe.states.filter((name) => name !== '') : [];
+    const mapped = safe.mapped !== null && typeof safe.mapped === 'object' ? safe.mapped : {};
+    const mappedTotal = Object.values(mapped).reduce((sum, count) => sum + count, 0);
+    const skipped = Array.isArray(safe.skipped) ? safe.skipped : [];
+    const unmapped = Array.isArray(safe.unmapped) ? safe.unmapped : [];
+
+    const layer = document.createElement('div');
+    layer.id = 'dlgImport';
+    layer.className = 'imp-layer';
+    layer.setAttribute('role', 'dialog');
+    layer.setAttribute('aria-modal', 'true');
+    layer.setAttribute('aria-label', '导入 mock');
+    const head = document.createElement('div');
+    head.className = 'imp-head';
+    head.textContent = '导入 mock';
+    const list = document.createElement('div');
+    list.className = 'imp-list';
+    const line = (text, sub = false) => {
+        const row = document.createElement('div');
+        if (sub) row.className = 'imp-sub';
+        row.textContent = text;
+        list.appendChild(row);
+    };
+    if (named.length > 0) line(`状态：${named.join('、')}`);
+    line(`已映射 ${mappedTotal} 个控件`);
+    line(`已跳过 ${skipped.length} 个元素`);
+    for (const entry of skipped) {
+        line(`${entry?.name ?? ''}：${IMPORT_REASONS_ZH.get(entry?.reason) ?? entry?.reason}`, true);
+    }
+    line(`未映射 ${unmapped.length} 个元素`);
+    for (const entry of unmapped) {
+        line(`${entry?.name ?? ''}：${IMPORT_REASONS_ZH.get(entry?.reason) ?? entry?.reason}`, true);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'imp-actions';
+    const ok = document.createElement('button');
+    ok.id = 'dlgImportOk';
+    ok.className = 'imp-btn';
+    ok.textContent = '确定';
+    ok.addEventListener('click', closeImportReport);
+    actions.appendChild(ok);
+    const box = document.createElement('div');
+    box.className = 'imp-box';
+    box.append(head, list, actions);
+    layer.appendChild(box);
+    document.body.appendChild(layer);
+    document.addEventListener('keydown', importReportKeys);
+}
+
+// Esc takes the report down, the way it takes the page's own dialogs down.
+function importReportKeys(event) {
+    if (event.key === 'Escape') closeImportReport();
+}
+
+function closeImportReport() {
+    document.removeEventListener('keydown', importReportKeys);
+    const layer = document.getElementById('dlgImport');
+    if (layer !== null) layer.remove();
 }
 
 // The journal of the file an open answer names, when there is one: the records read under the
@@ -761,6 +889,14 @@ document.getElementById('btnOpen').addEventListener('click', () => {
 // file and with one open - and no shortcut key: the spec names none.
 document.getElementById('btnNew').addEventListener('click', () => {
     void newFromDialog();
+});
+
+// 导入 mock (#btnImport, the second amendment of 2026-11-29, Task 10): the mock the dialog's
+// import mode answers goes through POST /api/import and the page opens the generated app, then
+// shows the transient report. Always enabled - an import needs no open file - and no shortcut
+// key: the spec names none.
+document.getElementById('btnImport').addEventListener('click', () => {
+    void importFromDialog();
 });
 
 // 撤销 and 重做, and the three keys that are them: Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo.
