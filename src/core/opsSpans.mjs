@@ -53,6 +53,92 @@ export function controlSpans(model, name) {
 }
 
 /**
+ * GROUP = blockGroup(MODEL, NAME) answers the span of the control NAME's BLOCK GROUP: the
+ * container's own creation block plus its descendants' blocks, by the file's creation
+ * sequence - { FIRSTLINE, LASTLINE }, 1-based and ascending, the blank lines between the
+ * members' blocks inside the span. FIRSTLINE and LASTLINE are 0 when the name is not a
+ * control of the model, when a member has no single creation block in the lines, or when the
+ * span holds a line that belongs to no member and is not blank - another control's block
+ * inside the span would ride a move that takes the span as one unit.
+ *
+ * Task 4's reorderControl is the consumer: a block group moves as a unit, so a panel never
+ * lands after its children (a file that errors at run time).
+ *
+ * See also blockGroupInLines, groupMembers, controlSpans, spansInLines.
+ */
+export function blockGroup(model, name) {
+    if (model === null || typeof model !== 'object' || !Array.isArray(model.lines)) {
+        return { firstLine: 0, lastLine: 0 };
+    }
+    return blockGroupInLines(model.lines, model.controls, name);
+}
+
+/**
+ * GROUP = blockGroupInLines(LINES, CONTROLS, NAME) is blockGroup's content-reading core: the
+ * same answer computed from LINES - the lines the replay holds at every apply - and the
+ * control records CONTROLS, which decide who the descendants are. The group's members are
+ * found by groupMembers, each member's block by spansInLines.
+ *
+ * See also blockGroup, groupMembers, spansInLines.
+ */
+export function blockGroupInLines(lines, controls, name) {
+    const empty = { firstLine: 0, lastLine: 0 };
+    if (!Array.isArray(lines) || !Array.isArray(controls)
+            || typeof name !== 'string' || name === '') {
+        return empty;
+    }
+    const members = groupMembers(controls, name);
+    if (members.length === 0) return empty;
+    const blocks = [];
+    let first = 0;
+    let last = 0;
+    for (const member of members) {
+        const found = spansInLines(lines, member);
+        if (found.createLineCount !== 1 || found.blockStart === 0) return empty;
+        blocks.push([found.blockStart, found.blockEnd]);
+        if (first === 0 || found.blockStart < first) first = found.blockStart;
+        if (found.blockEnd > last) last = found.blockEnd;
+    }
+    // the span must hold the members' blocks and the blank lines between them alone - a
+    // creation block of another control inside the span would ride the move
+    const owned = new Set();
+    for (const [from, to] of blocks) {
+        for (let n = from; n <= to; n += 1) owned.add(n);
+    }
+    for (let n = first; n <= last; n += 1) {
+        if (owned.has(n)) continue;
+        if (isBlankLine(lines[n - 1])) continue;
+        return empty;
+    }
+    return { firstLine: first, lastLine: last };
+}
+
+/**
+ * MEMBERS = groupMembers(CONTROLS, NAME) answers the control NAME's block group members as
+ * the names themselves: NAME first, then its descendants, all in the records' order - the
+ * file's creation sequence, the same growth loop the delete uses to build its set. An empty
+ * array when the records do not hold NAME.
+ *
+ * See also blockGroupInLines.
+ */
+export function groupMembers(controls, name) {
+    if (!Array.isArray(controls) || typeof name !== 'string' || name === '') return [];
+    if (!controls.some((control) => control.name === name)) return [];
+    const set = [name];
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const control of controls) {
+            if (!set.includes(control.name) && set.includes(control.parent)) {
+                set.push(control.name);
+                grew = true;
+            }
+        }
+    }
+    return set;
+}
+
+/**
  * { SOLE, SHARED } = solelyBoundMethods(MODEL, NAMES) splits the callback methods the controls
  * NAMES bind, by decision D2: SOLE lists the methods no control outside NAMES binds - they go
  * with the delete - and SHARED lists { method, survivor }, one entry per method a control

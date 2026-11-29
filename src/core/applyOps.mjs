@@ -5,7 +5,7 @@ import {
     reparentParentProblem, rebasedPosition,
 } from './place.mjs';
 import { positionText } from './makeOp.mjs';
-import { spansInLines, solelyBoundMethods } from './opsSpans.mjs';
+import { spansInLines, solelyBoundMethods, blockGroupInLines } from './opsSpans.mjs';
 
 // ===========================================================================
 // TEXT with every character a regular expression reads specially escaped - the copy of
@@ -87,6 +87,21 @@ function escapeRegExpText(text) {
  * (decision D4). The control records of MODEL2 are STALE, as for every case - the caller
  * re-parses the text before it uses them.
  *
+ * An operation of kind 'reorderControl' is anchored by content like 'deleteControl': the
+ * block groups are computed from THE LINES THE REPLAY HOLDS at every apply
+ * (opsSpans.blockGroupInLines), and the sibling structure and the records' state - a
+ * grid-placed control, a vanished neighbour - are re-read from the MODEL's records, as the
+ * delete's callbacks are. The unit cut is the moved group's lines with the blank line
+ * immediately above them - the separation the group keeps where it lands. Backward
+ * re-inserts it before the neighbour's whole group, before that group's leading blank when
+ * one is there; forward re-inserts it right after the neighbour's whole group's last line,
+ * where the unit's own leading blank is the separation that follows. No line is invented and
+ * no block loses its blank-line separation. The cut and
+ * the insert shift the later operations' anchors (one recorded inside the group travels with
+ * it) and run the methods machinery, as deleteControl's spans and addControl's blocks do.
+ * The control records of MODEL2 are STALE - their order still is the file's creation
+ * sequence as it was opened - so the caller re-parses the text before it uses them.
+ *
  * MODEL2 is a new model, and the model given is never changed.
  *
  * Deviations from v1 (uid.applyOps):
@@ -135,7 +150,9 @@ export function applyOps(model, ops) {
                     ? 'the operation does not carry the fields makeRenameControl makes'
                     : shapeOf === 'reparentControl'
                         ? 'the operation does not carry the fields makeReparentControl makes'
-                        : 'the operation does not carry the fields makeOp makes';
+                        : shapeOf === 'reorderControl'
+                            ? 'the operation does not carry the fields makeReorderControl makes'
+                            : 'the operation does not carry the fields makeOp makes';
             noteSkip(skipped, applied, i + 1, why);
             continue;
         }
@@ -471,6 +488,122 @@ export function applyOps(model, ops) {
                 applied[i] = true;
                 break;
             }
+            case 'reorderControl': {
+                // anchored by content like deleteControl: the block groups are found on THE
+                // LINES THE REPLAY HOLDS at every apply, the sibling structure and the
+                // records' state are re-read from the model's records, and the unit travels
+                // byte for byte - only its place in the creation sequence changes
+                if (typeof op.name !== 'string' || op.name === ''
+                        || (op.direction !== 'forward' && op.direction !== 'backward')) {
+                    noteSkip(skipped, applied, i + 1,
+                        'the operation does not carry the fields makeReorderControl makes');
+                    break;
+                }
+                const control = model.controls.find((entry) => entry.name === op.name);
+                if (control === undefined) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} does not exist in the file as it stands now, `
+                            + 'so the whole operation is skipped');
+                    break;
+                }
+                if (control.gridPlaced === true) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} is placed by a grid, so the whole operation `
+                            + 'is skipped');
+                    break;
+                }
+                const found = spansInLines(lines, op.name);
+                if (found.createLineCount !== 1 || found.blockStart === 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} does not exist in the file as it stands now, `
+                            + 'so the whole operation is skipped');
+                    break;
+                }
+
+                // the siblings, in the records' order - that order is the file's creation
+                // sequence; the neighbour must still be there for the move to step past
+                const parent = control.parent === '$root' ? '' : control.parent;
+                const siblings = model.controls
+                    .filter((entry) => (entry.parent === '$root' ? '' : entry.parent) === parent);
+                const at = siblings.findIndex((entry) => entry.name === op.name);
+                const neighbour = op.direction === 'backward'
+                    ? siblings[at - 1]
+                    : siblings[at + 1];
+                if (at < 0 || neighbour === undefined) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} has no sibling ${op.direction} in the file as `
+                            + 'it stands now, so the whole operation is skipped');
+                    break;
+                }
+                const neighbourFound = spansInLines(lines, neighbour.name);
+                if (neighbourFound.createLineCount !== 1 || neighbourFound.blockStart === 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${neighbour.name} does not exist in the file as it stands `
+                            + 'now, so the whole operation is skipped');
+                    break;
+                }
+
+                // both groups, by content, as one run of the members' blocks
+                const group = blockGroupInLines(lines, model.controls, op.name);
+                if (group.firstLine === 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the block group of ${op.name} is not one run of the members' blocks `
+                            + 'in the file as it stands now, so the whole operation is skipped');
+                    break;
+                }
+                const neighbourGroup = blockGroupInLines(lines, model.controls, neighbour.name);
+                if (neighbourGroup.firstLine === 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the block group of ${neighbour.name} is not one run of the members' `
+                            + 'blocks in the file as it stands now, so the whole operation is '
+                            + 'skipped');
+                    break;
+                }
+
+                // the unit: the group's lines, and the blank line immediately above them when
+                // one is there - it travels with the group, so the separation stands where
+                // the group lands
+                let cutStart = group.firstLine;
+                if (cutStart - 1 >= 1 && isBlankLine(lines[cutStart - 2])) cutStart -= 1;
+                const count = group.lastLine - cutStart + 1;
+                const unit = lines.slice(cutStart - 1, group.lastLine);
+                const unitTerminators = terminators.slice(cutStart - 1, group.lastLine);
+
+                // the boundary: backward lands the unit before the neighbour's whole group -
+                // before its leading blank, when one is there, so the unit keeps a blank
+                // above it; forward lands it right after the neighbour's whole group's last
+                // line, where the unit's own leading blank is the separation that follows
+                let insertAt;
+                if (op.direction === 'backward') {
+                    insertAt = neighbourGroup.firstLine;
+                    if (insertAt - 1 >= 1 && isBlankLine(lines[insertAt - 2])) insertAt -= 1;
+                } else {
+                    insertAt = neighbourGroup.lastLine + 1;
+                }
+                if (cutStart < insertAt) insertAt -= count;
+
+                // the cut, then the insert, each shifting the later operations' anchors and
+                // the methods the way deleteControl's spans and addControl's blocks do; an
+                // anchor inside the unit travels with it (held negative between the two)
+                for (let j = i + 1; j < live.length; j += 1) {
+                    const p = live[j].line;
+                    if (p >= cutStart && p <= group.lastLine) live[j].line = cutStart - p - 1;
+                    else if (p > group.lastLine) live[j].line -= count;
+                }
+                lines.splice(cutStart - 1, count);
+                terminators.splice(cutStart - 1, count);
+                methods = shiftMethods(methods, group.lastLine, -count);
+                lines.splice(insertAt - 1, 0, ...unit);
+                terminators.splice(insertAt - 1, 0, ...unitTerminators);
+                methods = shiftMethods(methods, insertAt - 1, count);
+                for (let j = i + 1; j < live.length; j += 1) {
+                    const p = live[j].line;
+                    if (p < 0) live[j].line = insertAt - p - 1;
+                    else if (p >= insertAt) live[j].line += count;
+                }
+                applied[i] = true;
+                break;
+            }
             case 'addControl': {
                 // anchored by content: the two anchors are found on the lines the replay
                 // holds, at every apply, never line numbers stored in the operation
@@ -517,7 +650,8 @@ export function applyOps(model, ops) {
             default:
                 noteSkip(skipped, applied, i + 1,
                     `the operation kind ${op.kind} is not one of setProperty, setPosition, `
-                    + 'addCallback, addControl, deleteControl, renameControl, reparentControl');
+                    + 'addCallback, addControl, deleteControl, renameControl, reparentControl, '
+                    + 'reorderControl');
         }
     }
 
@@ -598,6 +732,10 @@ function hasOpFields(op) {
     if (op.kind === 'reparentControl') {
         return typeof op.name === 'string' && op.name !== ''
             && typeof op.parent === 'string';
+    }
+    if (op.kind === 'reorderControl') {
+        return typeof op.name === 'string' && op.name !== ''
+            && (op.direction === 'forward' || op.direction === 'backward');
     }
     if (op.kind === 'addControl') {
         return ['kind', 'parent', 'position', 'components']

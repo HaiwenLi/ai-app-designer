@@ -4,7 +4,7 @@ import { literalInfo } from './literalInfo.mjs';
 import { propertyTable } from './propertyTable.mjs';
 import { callbackMethodName, MATLAB_KEYWORDS } from './callbackMethodName.mjs';
 import { addControlNameTaken } from './place.mjs';
-import { controlSpans, solelyBoundMethods } from './opsSpans.mjs';
+import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 
 /**
  * [OP, REASON] = makeOp(MODEL, KIND, CONTROLNAME, ARG, VALUETEXT) plans one change to the file
@@ -581,6 +581,96 @@ export function makeReparentControl(model, name, parent) {
     }
 
     op = { kind: 'reparentControl', name, parent: isRoot ? '' : parent };
+    return [op, reason];
+}
+
+// ===========================================================================
+// Plan the reorder of a control - the block group past its neighbour's.
+//
+// [null, reason] when the reorder cannot be made;
+// [{ kind: 'reorderControl', name, direction }, ''] when it can. Design 7.5: MATLAB paints
+// children in creation order and the file's creation sequence is that order, so the op moves
+// the control's block GROUP - its own block plus its descendants' (opsSpans.blockGroup,
+// parent-then-child order preserved inside the group) - past the neighbouring sibling's WHOLE
+// group: backward means before the previous sibling's group, forward after the next sibling's.
+// The op carries only the name and the direction; the apply case finds every line by content
+// on the lines the replay holds, and the block's own lines travel byte for byte.
+//
+// The refusals: a name the file does not create (the standing words), the app root itself, a
+// control placed by a grid (its place is the grid's - the standing words), a control with no
+// Position line of its own - a tab's place is its group's (the standing words) - the first
+// among its siblings moving backward, the last moving forward, and a group the reader cannot
+// take out as one run of blocks (a member without a single creation block, or another
+// control's block inside the span - the move would carry it).
+export function makeReorderControl(model, name, direction) {
+    let op = null;
+    let reason = '';
+
+    if (typeof name !== 'string' || name === '') {
+        reason = 'the reorder must be given the name of the control to reorder';
+        return [op, reason];
+    }
+    if (direction !== 'forward' && direction !== 'backward') {
+        reason = "the reorder must be given the direction 'forward' or 'backward'";
+        return [op, reason];
+    }
+
+    if (findControl(model, name) < 0) {
+        reason = `the file does not create a control called ${name}, so no operation can name it`;
+        return [op, reason];
+    }
+    const control = model.controls.find((entry) => entry.name === name);
+
+    if (control.type === 'uifigure') {
+        reason = `the control ${name} is the app root itself, so the reorder is refused`;
+        return [op, reason];
+    }
+    if (control.gridPlaced) {
+        reason = `the control ${name} is placed by a grid, so it has no position of its own`;
+        return [op, reason];
+    }
+
+    // a control with no Position line of its own has no place of its own to order - a tab's
+    // place is its group's, the standing words
+    if (!control.props.some((prop) => prop.name === 'Position')) {
+        reason = `the control ${name} has no Position line`;
+        return [op, reason];
+    }
+
+    // the siblings, in the records' order - that order is the file's creation sequence; the
+    // root's name and '$root' mean the same parent
+    const parent = control.parent === '$root' ? '' : control.parent;
+    const siblings = model.controls
+        .filter((entry) => (entry.parent === '$root' ? '' : entry.parent) === parent);
+    const at = siblings.findIndex((entry) => entry.name === name);
+    if (direction === 'backward' && at === 0) {
+        reason = `the control ${name} is already the first of its parent's children, so it `
+            + 'cannot move backward';
+        return [op, reason];
+    }
+    if (direction === 'forward' && at === siblings.length - 1) {
+        reason = `the control ${name} is already the last of its parent's children, so it `
+            + 'cannot move forward';
+        return [op, reason];
+    }
+    const neighbour = direction === 'backward' ? siblings[at - 1] : siblings[at + 1];
+
+    // both groups must come out as one run of blocks - the moved group is cut as a unit and
+    // the neighbour's whole group is the boundary it steps past
+    const group = blockGroup(model, name);
+    if (group.firstLine === 0) {
+        reason = `the block group of ${name} is not one run of the members' blocks in the `
+            + 'file, so the reorder is refused';
+        return [op, reason];
+    }
+    const neighbourGroup = blockGroup(model, neighbour.name);
+    if (neighbourGroup.firstLine === 0) {
+        reason = `the block group of ${neighbour.name} is not one run of the members' blocks `
+            + 'in the file, so the reorder is refused';
+        return [op, reason];
+    }
+
+    op = { kind: 'reorderControl', name, direction };
     return [op, reason];
 }
 

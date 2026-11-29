@@ -4,7 +4,7 @@ import { applyOps } from './applyOps.mjs';
 import { serializeModel } from './serializeModel.mjs';
 import { parseComponents } from './parseComponents.mjs';
 import { syntaxCheck } from './syntaxCheck.mjs';
-import { solelyBoundMethods } from './opsSpans.mjs';
+import { solelyBoundMethods, groupMembers } from './opsSpans.mjs';
 import { rebasedPosition } from './place.mjs';
 
 /**
@@ -361,6 +361,38 @@ function intendedModel(model, pending, applyReport) {
                         if (idx !== -1) control.props[idx].valueText = `[${position.join(' ')}]`;
                     }
                     break;
+                }
+                break;
+            }
+            case 'reorderControl': {
+                // the moved group's records take the neighbour's place in the creation
+                // sequence - exactly the order the rewritten text re-parses to; the records
+                // themselves are untouched, a reorder moves lines, not values. The sibling
+                // and the members are the MODEL's records, the same data the apply reads.
+                const control = model.controls.find((entry) => entry.name === op.name);
+                const parent = control === undefined ? ''
+                    : (control.parent === '$root' ? '' : control.parent);
+                const siblings = model.controls
+                    .filter((entry) => (entry.parent === '$root' ? '' : entry.parent) === parent);
+                const at = siblings.findIndex((entry) => entry.name === op.name);
+                const neighbour = at < 0 ? undefined
+                    : (op.direction === 'backward' ? siblings[at - 1] : siblings[at + 1]);
+                if (control !== undefined && neighbour !== undefined) {
+                    const moverNames = new Set(groupMembers(model.controls, op.name));
+                    const neighbourNames = new Set(groupMembers(model.controls, neighbour.name));
+                    const moved = expected.controls
+                        .filter((entry) => moverNames.has(entry.name));
+                    const rest = expected.controls
+                        .filter((entry) => !moverNames.has(entry.name));
+                    const places = rest
+                        .map((entry, index) => (neighbourNames.has(entry.name) ? index : -1))
+                        .filter((index) => index >= 0);
+                    if (moved.length > 0 && places.length > 0) {
+                        rest.splice(op.direction === 'forward'
+                            ? places[places.length - 1] + 1
+                            : places[0], 0, ...moved);
+                        expected.controls = rest;
+                    }
                 }
                 break;
             }
