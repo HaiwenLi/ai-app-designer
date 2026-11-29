@@ -12,6 +12,9 @@
 // counts one level each, the tab group with its tab counts one together; the root is 0).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
 import { parseComponents } from '../../src/core/parseComponents.mjs';
 import { syntaxCheck } from '../../src/core/syntaxCheck.mjs';
@@ -310,4 +313,73 @@ test('a mock without exactly one tab group is refused', () => {
 test('a mock that pins one name twice is refused', () => {
     const twice = { states: { main: [MAIN[0], MAIN[1], { ...MAIN[4] }, { ...MAIN[4] }] } };
     assert.throws(() => planFromRects(twice), /Button is pinned twice/, 'first pinned, then refused');
+});
+
+// The corpus pair (Task 11, V1): the committed golden beside the corpus mock. The e2e pins the
+// route's bytes and its double-run determinism; here the golden is pinned cheap and direct - it
+// re-parses through the whole stack, and the salient conversions the corpus exercises read back
+// as the documented numbers (the off-viewport rect, the slider's 3 px, the axes margin, the
+// scrollarea and the virtual group's BorderType, the pipe-separated lists, the values).
+const CORPUS_GOLDEN = path.join(path.dirname(fileURLToPath(import.meta.url)),
+    '..', 'fixtures', 'import-mock', 'expected.m');
+
+test('the committed corpus golden re-parses to the corpus app', async () => {
+    const bytes = await fs.readFile(CORPUS_GOLDEN);
+    const text = bytes.toString('utf8');
+    assert.equal(/(?<!\r)\n/.test(text), false, 'no bare LF: the writer\'s CRLF spell');
+    assert.ok(text.endsWith('\r\n'), 'the file ends with a final newline');
+    assert.equal(syntaxCheck(text)[0], true, syntaxCheck(text)[1].map((m) => m.message).join('; '));
+
+    const src = readAppSource(new Uint8Array(bytes), 'annotated.m');
+    assert.equal(src.className, 'annotated', 'the classdef is the sanitized mock stem');
+    const model = parseComponents(src);
+    assert.equal(model.problems.length, 0, JSON.stringify(model.problems));
+    assert.equal(model.unowned.length, 0, JSON.stringify(model.unowned));
+    assert.deepEqual(model.methods.map((method) => method.name),
+        ['startupFcn', 'UIFigureCloseRequest', 'delete']);
+    assert.deepEqual(model.controls.map((control) => control.name), [
+        'UIFigure', 'TabGroup', 'ShowTab', 'SideBar', 'ParamsPanel', 'RunButton', 'SampleField',
+        'ThresholdField', 'ViewSlider', 'ViewAxes', 'LogArea', 'CalTab', 'Panel', 'Label',
+        'Label_2', 'Label_3', 'SourceDropDown', 'MethodGroup', 'RadioButton', 'RadioButton_2',
+        'RadioButton_3', 'CalCheckBox', 'CalButton',
+    ]);
+
+    const linesOf = (name) => model.lines.filter((line) => line.includes(`app.${name}.`));
+    // off-viewport: the negative numbers are written, never clamped
+    assert.ok(linesOf('SideBar').some((line) => line.includes('app.SideBar.Position = [-55 501 120 260];')),
+        'the off-viewport bar keeps its true rect');
+    // the slider: 3 px with the track centred; the axes: the mock rect inset by the margin
+    assert.ok(linesOf('ViewSlider').some((line) => line.includes('app.ViewSlider.Position = [361 711 160 3];')),
+        'the slider writes 3 px, the track centred');
+    assert.ok(linesOf('ViewAxes').some((line) => line.includes('app.ViewAxes.Position = [377 382 391 294];')),
+        'the axes carries the margin-inset plot area');
+    // the scrollarea: borderless and scrollable, the variant convention's product
+    assert.ok(linesOf('Panel').some((line) => line.includes("app.Panel.BorderType = 'none';"))
+        && linesOf('Panel').some((line) => line.includes("app.Panel.Scrollable = 'on';")),
+        'the scrollarea is a borderless scrollable panel');
+    // the virtual radio group: borderless, no title; one checked radio of three
+    assert.ok(linesOf('MethodGroup').some((line) => line.includes("app.MethodGroup.BorderType = 'none';")),
+        'the virtual group is borderless');
+    assert.ok(linesOf('RadioButton').some((line) => line.includes('app.RadioButton.Value = true;'))
+        && linesOf('RadioButton_2').some((line) => line.includes('app.RadioButton_2.Value = false;'))
+        && linesOf('RadioButton_3').some((line) => line.includes('app.RadioButton_3.Value = false;')),
+        'the radios carry their declared states');
+    // the pipe-separated lists: the dropdown's items and the text area's lines
+    assert.ok(linesOf('SourceDropDown').some((line) => line.includes("app.SourceDropDown.Items = {'自动', '手动', '调试'};"))
+        && linesOf('SourceDropDown').some((line) => line.includes("app.SourceDropDown.Value = '自动';")),
+        'the dropdown carries its items and its first item as the value');
+    assert.ok(linesOf('LogArea').some((line) => line.includes("app.LogArea.Value = {'就绪', '测量结束'};")),
+        'the text area carries its lines as a cellstr');
+    // the values: the numeric and the text field, the checkbox, the titles
+    assert.ok(linesOf('ThresholdField').some((line) => line.includes('app.ThresholdField.Value = 3.5;'))
+        && linesOf('SampleField').some((line) => line.includes("app.SampleField.Value = '试样 1';")),
+        'the edit fields carry their values');
+    assert.ok(linesOf('CalCheckBox').some((line) => line.includes('app.CalCheckBox.Value = true;')),
+        'the checkbox state from data-m-checked');
+    assert.ok(linesOf('ParamsPanel').some((line) => line.includes("app.ParamsPanel.Title = '参数';"))
+        && linesOf('ShowTab').some((line) => line.includes("app.ShowTab.Title = '显示';"))
+        && linesOf('CalTab').some((line) => line.includes("app.CalTab.Title = '标定';")),
+        'the titles from data-m-title');
+    assert.ok(linesOf('RunButton').some((line) => line.includes("app.RunButton.Text = '运行';")),
+        'the button text from data-m-title');
 });

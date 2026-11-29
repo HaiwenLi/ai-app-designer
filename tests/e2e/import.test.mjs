@@ -110,6 +110,28 @@ const TAB_MOCK = [
     '',
 ].join('\n');
 
+// The corpus pair (Task 11, V1's determinism): the committed annotated mock and its golden .m,
+// produced by the tool itself. The import never imports in place - the route writes beside the
+// mock, and the corpus under tests/fixtures/** is frozen - so each run copies the mock to a
+// fresh temp folder first.
+const CORPUS_MOCK = path.join(path.dirname(fileURLToPath(import.meta.url)),
+    '..', 'fixtures', 'import-mock', 'annotated.html');
+const CORPUS_GOLDEN = path.join(path.dirname(fileURLToPath(import.meta.url)),
+    '..', 'fixtures', 'import-mock', 'expected.m');
+
+// The corpus mock's declared hidden set: the elements rendered in no state, which the report
+// must name - exactly these, nothing guessed.
+const CORPUS_HIDDEN = [{ name: 'DraftPanel', type: 'uipanel' }];
+
+// The corpus app's controls in creation order: the figure, the mapped corpus elements, the
+// auto-named scrollarea, label row, radio group and its members (the 7.4 rules at work).
+const CORPUS_CONTROLS = [
+    'UIFigure', 'TabGroup', 'ShowTab', 'SideBar', 'ParamsPanel', 'RunButton', 'SampleField',
+    'ThresholdField', 'ViewSlider', 'ViewAxes', 'LogArea', 'CalTab', 'Panel', 'Label', 'Label_2',
+    'Label_3', 'SourceDropDown', 'MethodGroup', 'RadioButton', 'RadioButton_2', 'RadioButton_3',
+    'CalCheckBox', 'CalButton',
+];
+
 // A direct call of the route from Node, the launcher's way: the token in the header, no Origin.
 async function importRoute(tool, body) {
     const answer = await fetch(`${tool.origin}/api/import`, {
@@ -287,4 +309,61 @@ test('without states the route derives them from the mock\'s own uitab names', a
     const model = parseComponents(readAppSource(new Uint8Array(written), 'TabMock.m'));
     assert.deepEqual(model.controls.map((control) => control.name),
         ['UIFigure', 'TabGroup', 'MainTab', 'MainButton', 'CalTab', 'CalLabel']);
+});
+
+test('the corpus mock imports byte-identical to its committed golden', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const { folder, cleanup } = await makeTempFolder('corpus-import-');
+    t.after(cleanup);
+    const mockPath = path.join(folder, 'annotated.html');
+    const mockBytes = await fs.readFile(CORPUS_MOCK);
+    await fs.writeFile(mockPath, mockBytes);
+
+    const r = await importRoute(tool, { mockPath });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.path, path.join(folder, 'annotated.m'));
+
+    // the report: the states the mock's own tab names declare, the mapped tally, the skips -
+    // exactly the declared hidden set, named - and nothing unmapped (D10: a clean interface).
+    assert.deepEqual(r.body.report.states, ['ShowTab', 'CalTab']);
+    assert.deepEqual(r.body.report.mapped, {
+        uifigure: 1, uitabgroup: 1, uitab: 2, uilabel: 4, uipanel: 2, uibutton: 2,
+        uidropdown: 1, uibuttongroup: 1, uiradiobutton: 3, uicheckbox: 1,
+        uislider: 1, uitextarea: 1, uiaxes: 1, uieditfield: 2,
+    });
+    assert.deepEqual(r.body.report.skipped,
+        CORPUS_HIDDEN.map((hidden) => ({ ...hidden, reason: 'hidden in every declared state' })));
+    assert.deepEqual(r.body.report.unmapped, []);
+
+    // V1: the file is byte-identical to the committed golden, and the mock stood read-only.
+    const written = await fs.readFile(r.body.path);
+    assert.deepEqual([...written], [...(await fs.readFile(CORPUS_GOLDEN))]);
+    assert.deepEqual([...(await fs.readFile(mockPath))], [...mockBytes]);
+
+    // the golden re-reads through the whole stack to the corpus controls
+    const model = parseComponents(readAppSource(new Uint8Array(written), 'annotated.m'));
+    assert.equal(model.problems.length, 0, JSON.stringify(model.problems));
+    assert.deepEqual(model.controls.map((control) => control.name), CORPUS_CONTROLS);
+});
+
+test('the corpus mock imports twice to byte-identical files', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const golden = [...(await fs.readFile(CORPUS_GOLDEN))];
+    const runs = [];
+    for (let run = 0; run < 2; run += 1) {
+        const { folder, cleanup } = await makeTempFolder('corpus-twice-');
+        t.after(cleanup);
+        const mockPath = path.join(folder, 'annotated.html');
+        await fs.writeFile(mockPath, await fs.readFile(CORPUS_MOCK));
+        const r = await importRoute(tool, { mockPath });
+        assert.equal(r.status, 200);
+        runs.push([...(await fs.readFile(r.body.path))]);
+    }
+
+    // each run measured with its own headless Edge navigation and generated from its own
+    // tables: the two files are byte-identical to each other and to the committed golden.
+    assert.deepEqual(runs[0], runs[1]);
+    assert.deepEqual(runs[0], golden);
 });

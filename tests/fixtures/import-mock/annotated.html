@@ -1,0 +1,99 @@
+<!doctype html>
+<!-- The import corpus mock (design 7.1 stage 3, annotated by hand per the contract 11.2):
+     one clean interface whose every mapping rule is exercised at least once. Two pages
+     switch on the URL hash; the states are the tabs' data-m-name values, which is also
+     what the import route derives when a call names no state list. Text rides
+     data-m-title, declared lists are pipe-separated, and the scrollarea is a uipanel
+     declared with the scrollarea variant - the one style channel the tables carry. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>重建工作台</title>
+<style>
+    html { scrollbar-width: none; }
+    ::-webkit-scrollbar { width: 0; height: 0; }
+    html, body { margin: 0; }
+    .win { position: relative; width: 1100px; height: 780px; margin: 20px;
+           background: #f6f6f6; }
+    .page { position: absolute; inset: 0; display: none; }
+    .page.open { display: block; }
+    .el { position: absolute; }
+    .panel { position: absolute; box-sizing: border-box; border: 1px solid #999;
+             background: #fff; }
+    .scroll { position: absolute; background: #fff; }
+    .bar { position: absolute; width: 120px; height: 260px; }
+    .lbl { position: absolute; width: 60px; height: 22px; }
+</style>
+<script>
+    // The mock's own hash convention: the hash names the page to show, by the tab's
+    // data-m-name; without a hash the first page stands.
+    function show() {
+        var name = (location.hash || '#ShowTab').slice(1);
+        var pages = document.querySelectorAll('.page');
+        for (var i = 0; i < pages.length; i += 1) { pages[i].classList.remove('open'); }
+        var page = document.getElementById('page' + name);
+        if (page !== null) { page.classList.add('open'); }
+    }
+    window.addEventListener('hashchange', show);
+    document.addEventListener('DOMContentLoaded', show);
+</script>
+</head>
+<body>
+<div class="win" data-m-root>
+    <div class="el" data-m-type="uitabgroup" data-m-name="TabGroup" data-m-box="root"
+         style="left:0;top:0;width:100%;height:100%"></div>
+
+    <div id="pageShowTab" class="page" data-m-type="uitab" data-m-name="ShowTab" data-m-title="显示">
+        <!-- the off-viewport left bar: its true rect leaves the root by 56 px and is
+             never clamped -->
+        <div class="bar" data-m-type="uilabel" data-m-name="SideBar" data-m-title="侧栏"
+             style="left:-56px;top:20px"></div>
+
+        <div class="panel" data-m-type="uipanel" data-m-name="ParamsPanel" data-m-title="参数"
+             style="left:30px;top:40px;width:300px;height:210px">
+            <div class="el" data-m-type="uibutton" data-m-name="RunButton" data-m-title="运行"
+                 style="left:19px;top:35px;width:100px;height:26px"></div>
+            <div class="el" data-m-type="uieditfield" data-m-name="SampleField" data-m-value="试样 1"
+                 style="left:19px;top:77px;width:140px;height:22px"></div>
+            <div class="el" data-m-type="uieditfield" data-m-variant="numeric" data-m-name="ThresholdField"
+                 data-m-value="3.5" style="left:19px;top:111px;width:140px;height:22px"></div>
+        </div>
+
+        <div class="el" data-m-type="uislider" data-m-name="ViewSlider" data-m-value="50"
+             style="left:360px;top:60px;width:160px;height:18px"></div>
+        <div class="el" data-m-type="uiaxes" data-m-name="ViewAxes"
+             style="left:360px;top:96px;width:420px;height:320px"></div>
+        <div class="el" data-m-type="uitextarea" data-m-name="LogArea" data-m-value="就绪|测量结束"
+             style="left:820px;top:40px;width:240px;height:180px"></div>
+
+        <!-- the draft panel: rendered in no state - skipped and named in the report -->
+        <div class="panel" data-m-type="uipanel" data-m-name="DraftPanel" data-m-title="备用"
+             style="left:600px;top:300px;width:200px;height:150px;display:none"></div>
+    </div>
+
+    <div id="pageCalTab" class="page" data-m-type="uitab" data-m-name="CalTab" data-m-title="标定">
+        <!-- the scrollarea: a uipanel declared with the scrollarea variant -->
+        <div class="scroll" data-m-type="uipanel" data-m-variant="scrollarea"
+             style="left:350px;top:40px;width:380px;height:420px">
+            <!-- the shared-class label row -->
+            <div class="lbl" data-m-type="uilabel" data-m-title="通道 A" style="left:20px;top:20px"></div>
+            <div class="lbl" data-m-type="uilabel" data-m-title="通道 B" style="left:90px;top:20px"></div>
+            <div class="lbl" data-m-type="uilabel" data-m-title="通道 C" style="left:160px;top:20px"></div>
+            <div class="el" data-m-type="uidropdown" data-m-name="SourceDropDown"
+                 data-m-value="自动|手动|调试" style="left:20px;top:70px;width:140px;height:22px"></div>
+            <!-- the radios: one declared group, synthesized as one virtual button group -->
+            <div class="el" data-m-type="uiradiobutton" data-m-group="MethodGroup" data-m-title="手动"
+                 data-m-checked="1" style="left:20px;top:120px;width:110px;height:22px"></div>
+            <div class="el" data-m-type="uiradiobutton" data-m-group="MethodGroup" data-m-title="自动"
+                 style="left:20px;top:150px;width:110px;height:22px"></div>
+            <div class="el" data-m-type="uiradiobutton" data-m-group="MethodGroup" data-m-title="调试"
+                 style="left:20px;top:180px;width:110px;height:22px"></div>
+            <div class="el" data-m-type="uicheckbox" data-m-name="CalCheckBox" data-m-title="标定完成"
+                 data-m-checked="1" style="left:20px;top:230px;width:110px;height:22px"></div>
+        </div>
+        <div class="el" data-m-type="uibutton" data-m-name="CalButton" data-m-title="开始标定"
+             style="left:750px;top:40px;width:110px;height:26px"></div>
+    </div>
+</div>
+</body>
+</html>
