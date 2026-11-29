@@ -3,6 +3,7 @@
 import {
     findAddControlAnchors, addControlLines, addControlNameTaken, addControlParentProblem,
 } from './place.mjs';
+import { spansInLines, solelyBoundMethods } from './opsSpans.mjs';
 
 /**
  * [MODEL2, REPORT] = applyOps(MODEL, OPS) replays the operations in the order they are given and
@@ -37,6 +38,22 @@ import {
  * the block after the components anchor, and shifts the later operations' lines and the method
  * records by both insertions. The control records of MODEL2 are STALE - the reader computed
  * them from the file as it was opened - so the caller re-parses the text before it uses them.
+ *
+ * An operation of kind 'deleteControl' is anchored by content like 'addControl': the spans it
+ * removes are computed from THE LINES THE REPLAY HOLDS at every apply (opsSpans.spansInLines),
+ * never from line numbers stored in the operation. The op names the whole set - a container's
+ * descendants were joined to it at the press - and every name must still exist in the lines:
+ * one vanished name skips the whole operation with its reason. It removes, in reverse line
+ * order, each name's declaration line(s) and creation block (the comment above the creation
+ * line, the creation, the property and binding lines that follow it contiguously), taking the
+ * blank line immediately before each removed block with it when one is there, and the callback
+ * methods the set bound alone (decision D2, computed from the model's records as the bindings
+ * themselves do not move in a replay), each with the comment lines above its function line and
+ * the blank before them. shiftMethods runs in reverse - the surviving methods' lines shift up
+ * by what was taken out below them - and the deleted methods' records leave the array. The
+ * control records of MODEL2 are STALE - the reader computed them from the file as it was
+ * opened, and the deleted controls' records stay in them - so the caller re-parses the text
+ * before it uses them; the session drops the pending records the deleted set cannot replay.
  *
  * MODEL2 is a new model, and the model given is never changed.
  *
@@ -203,6 +220,83 @@ export function applyOps(model, ops) {
                 applied[i] = true;
                 break;
             }
+            case 'deleteControl': {
+                // anchored by content: the spans are computed from the lines the replay holds,
+                // at every apply, never line numbers stored in the operation
+                const names = [...new Set(Array.isArray(op.names)
+                    ? op.names.filter((name) => typeof name === 'string' && name !== '')
+                    : [])];
+                if (names.length === 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        'the operation names no control to delete');
+                    break;
+                }
+                const spans = [];
+                let lost = '';
+                for (const name of names) {
+                    const found = spansInLines(lines, name);
+                    if (found.createLineCount !== 1 || found.blockStart === 0) {
+                        lost = name;
+                        break;
+                    }
+                    // the block takes the blank line immediately before it, when one is there
+                    spans.push({
+                        start: found.blankBefore ? found.blockStart - 1 : found.blockStart,
+                        end: found.blockEnd,
+                    });
+                    for (const line of found.declarationLines) {
+                        spans.push({ start: line, end: line });
+                    }
+                }
+                if (lost !== '') {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${lost} does not exist in the file as it stands now, so the whole operation is skipped`);
+                    break;
+                }
+
+                // the methods the set bound alone go with it (decision D2): the records of the
+                // model decide, for the bindings themselves do not move in a replay
+                const { sole } = solelyBoundMethods(model, names);
+                const deletedMethods = [];
+                for (const methodName of sole) {
+                    const record = methods.find((method) => method.name === methodName);
+                    if (record === undefined) {
+                        lost = methodName;
+                        break;
+                    }
+                    deletedMethods.push(methodName);
+                    // the comment lines above the function line belong to the method, and the
+                    // blank line before them goes with the unit, the way the blocks do
+                    let start = record.startLine;
+                    while (start - 2 >= 0 && isCommentLine(lines[start - 2])) start -= 1;
+                    if (start - 2 >= 0 && isBlankLine(lines[start - 2])) start -= 1;
+                    spans.push({ start, end: record.endLine });
+                }
+                if (lost !== '') {
+                    noteSkip(skipped, applied, i + 1,
+                        `the method ${lost} has no record in the file as it stands now, so the whole operation is skipped`);
+                    break;
+                }
+
+                // remove in reverse line order: nothing below a removed span has moved when
+                // the splice comes, so the later operations' anchors and the methods shift by
+                // each span as it leaves
+                spans.sort((a, b) => b.start - a.start);
+                for (const span of spans) {
+                    const count = span.end - span.start + 1;
+                    lines.splice(span.start - 1, count);
+                    terminators.splice(span.start - 1, count);
+                    for (let j = i + 1; j < live.length; j += 1) {
+                        if (live[j].line > span.end) live[j].line -= count;
+                    }
+                    methods = shiftMethods(methods, span.end, -count);
+                }
+                if (deletedMethods.length > 0) {
+                    methods = methods.filter((method) => !deletedMethods.includes(method.name));
+                }
+                applied[i] = true;
+                break;
+            }
             case 'addControl': {
                 // anchored by content: the two anchors are found on the lines the replay
                 // holds, at every apply, never line numbers stored in the operation
@@ -248,7 +342,7 @@ export function applyOps(model, ops) {
             }
             default:
                 noteSkip(skipped, applied, i + 1,
-                    `the operation kind ${op.kind} is not one of setProperty, setPosition, addCallback, addControl`);
+                    `the operation kind ${op.kind} is not one of setProperty, setPosition, addCallback, addControl, deleteControl`);
         }
     }
 
@@ -318,6 +412,10 @@ function humanWords(propName) {
 
 function hasOpFields(op) {
     if (op === null || typeof op !== 'object') return false;
+    if (op.kind === 'deleteControl') {
+        return Array.isArray(op.names) && op.names.length > 0
+            && op.names.every((name) => typeof name === 'string' && name !== '');
+    }
     if (op.kind === 'addControl') {
         return ['kind', 'parent', 'position', 'components']
             .every((field) => Object.prototype.hasOwnProperty.call(op, field))
@@ -331,4 +429,20 @@ function hasOpFields(op) {
 function noteSkip(skipped, applied, opIndex, reason) {
     skipped.push({ opIndex, reason });
     applied[opIndex - 1] = false;
+}
+
+// ===========================================================================
+// True when the line's first text is the comment mark - the line above a removed method's
+// function line that belongs to it.
+function isCommentLine(line) {
+    if (typeof line !== 'string') return false;
+    const trimmed = line.trim();
+    return trimmed !== '' && trimmed[0] === '%';
+}
+
+// ===========================================================================
+// True when the line is blank or carries spaces only - the blank line before a removed block
+// or method that goes with the unit.
+function isBlankLine(line) {
+    return typeof line === 'string' && line.trim() === '';
 }

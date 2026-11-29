@@ -3,6 +3,7 @@
 import { literalInfo } from './literalInfo.mjs';
 import { propertyTable } from './propertyTable.mjs';
 import { callbackMethodName } from './callbackMethodName.mjs';
+import { controlSpans, solelyBoundMethods } from './opsSpans.mjs';
 
 /**
  * [OP, REASON] = makeOp(MODEL, KIND, CONTROLNAME, ARG, VALUETEXT) plans one change to the file
@@ -290,6 +291,160 @@ function makeAddCallback(model, control, propName) {
         method: methodName,
     };
     return [op, reason];
+}
+
+// ===========================================================================
+// Plan the removal of a control - or of a container with its descendants - from the file.
+//
+// NAMES is an array of the control names to delete; a container's descendants join the set
+// here, appended in the file's creation order, so the op is one plain { kind: 'deleteControl',
+// names } that survives a round-trip. The lines the op removes are computed at apply time,
+// from the file as it stands then (opsSpans.spansInLines); nothing is planned against line
+// numbers here.
+//
+// The split's decidability is checked at the press (decision D2 of the v2 design): every
+// callback method the set binds must be the set's alone - no survivor binds it, and the file
+// references it nowhere outside the set's bindings - or the delete refuses whole, with a
+// reason naming the survivor or the outside reference. A property line, a binding or an axes
+// label that the reader owns but the block does not hold refuses too: it would dangle after
+// the block was taken out.
+//
+// [null, reason] when the delete cannot be made; [op, ''] when it can.
+export function makeDeleteControl(model, names) {
+    let op = null;
+    let reason = '';
+
+    if (!Array.isArray(names)) {
+        reason = 'the delete must be given an array of the control names to delete';
+        return [op, reason];
+    }
+    const given = [];
+    for (const entry of names) {
+        if (typeof entry !== 'string' || entry === '') {
+            reason = 'every name of the delete must be the text of a control name';
+            return [op, reason];
+        }
+        if (!given.includes(entry)) given.push(entry);
+    }
+    if (given.length === 0) {
+        reason = 'the delete must name at least one control to delete';
+        return [op, reason];
+    }
+    for (const name of given) {
+        if (findControl(model, name) < 0) {
+            reason = `the file does not create a control called ${name}, so no operation can name it`;
+            return [op, reason];
+        }
+    }
+
+    // the set: the names given, then their descendants, appended in the file's creation order
+    const set = given.slice();
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const control of model.controls) {
+            if (!set.includes(control.name) && set.includes(control.parent)) {
+                set.push(control.name);
+                grew = true;
+            }
+        }
+    }
+
+    // decision D2: a method a survivor still binds refuses, the reason naming the survivor
+    const { sole, shared } = solelyBoundMethods(model, set);
+    for (const entry of shared) {
+        reason = `the callback method ${entry.method} is still bound by the survivor `
+            + `${entry.survivor}, so the delete cannot decide whether the method goes or stays`;
+        return [op, reason];
+    }
+
+    // the lines the scan may not judge: the set's binding lines, and each sole method's own
+    // span with the comment lines above its function line, for they all go away together
+    const exclusions = new Set();
+    for (const name of set) {
+        for (const line of controlSpans(model, name).bindingLines) exclusions.add(line);
+    }
+    for (const methodName of sole) {
+        const record = model.methods.find((method) => method.name === methodName);
+        if (record === undefined) {
+            reason = `the callback method ${methodName} has no definition the reader found, `
+                + 'so the delete cannot take it out';
+            return [op, reason];
+        }
+        let start = record.startLine;
+        while (start - 2 >= 0 && isCommentLine(model.lines[start - 2])) start -= 1;
+        for (let n = start; n <= record.endLine; n += 1) exclusions.add(n);
+    }
+    for (const methodName of sole) {
+        const hit = outsideReference(model.lines, methodName, exclusions);
+        if (hit > 0) {
+            reason = `the callback method ${methodName} is referenced at line ${hit}, outside `
+                + 'the bindings of the controls being deleted, so the split cannot be decided '
+                + 'from the file';
+            return [op, reason];
+        }
+    }
+
+    // everything the reader owns of each name must sit inside the name's block, or the delete
+    // would leave it dangling
+    for (const name of set) {
+        const outside = firstLineOutsideTheBlock(model, name);
+        if (outside > 0) {
+            reason = `a line of the control ${name} sits at line ${outside}, outside the `
+                + 'creation block the delete would remove, so the file cannot be taken apart';
+            return [op, reason];
+        }
+    }
+
+    op = { kind: 'deleteControl', names: set };
+    return [op, reason];
+}
+
+// ===========================================================================
+// The first line of the control NAME that the reader owns but the creation block does not
+// hold - a property assigned outside the block, an axes label elsewhere, a binding that lost
+// its place. 0 when everything the reader owns sits inside the block.
+function firstLineOutsideTheBlock(model, name) {
+    const spans = controlSpans(model, name);
+    if (spans.blockLines.length === 0) return 0;
+    const first = spans.blockLines[0];
+    const last = spans.blockLines[spans.blockLines.length - 1];
+    const inside = (line) => Number.isInteger(line) && line >= first && line <= last;
+    const control = model.controls.find((entry) => entry.name === name);
+    if (control === undefined) return 0;
+    for (const prop of control.props) {
+        if (!inside(prop.line)) return prop.line;
+    }
+    for (const callback of control.callbacks) {
+        if (!inside(callback.line)) return callback.line;
+    }
+    if (Array.isArray(model.axesLabels)) {
+        for (const label of model.axesLabels) {
+            if (label.control === name && !inside(label.line)) return label.line;
+        }
+    }
+    return 0;
+}
+
+// ===========================================================================
+// The first line outside EXCLUSIONS that names METHODNAME as a word, 0 when none - v1's whole-
+// word scan. A line of a comment counts: a method a comment mentions is a reference the delete
+// cannot decide about.
+function outsideReference(lines, methodName, exclusions) {
+    const pattern = new RegExp(`\\b${escapeRegExpText(methodName)}\\b`);
+    for (let n = 1; n <= lines.length; n += 1) {
+        if (exclusions.has(n)) continue;
+        if (pattern.test(lines[n - 1])) return n;
+    }
+    return 0;
+}
+
+// ===========================================================================
+// True when the line's first text is the comment mark.
+function isCommentLine(line) {
+    if (typeof line !== 'string') return false;
+    const trimmed = line.trim();
+    return trimmed !== '' && trimmed[0] === '%';
 }
 
 // ===========================================================================

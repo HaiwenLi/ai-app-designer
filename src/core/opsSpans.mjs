@@ -1,0 +1,266 @@
+// The shared span reader of a control (Task 1): the lines a control owns in the file, and the
+// split rule of the callback methods (decision D2 of the v2 design). No node: import, no DOM,
+// no file is written, and nothing of a file's text is ever evaluated.
+//
+// One reader, two consumers: the deleteControl op reads a control's spans here today, and Task
+// 4's block groups (a container's block plus its descendants') build on the same reader. The
+// reader answers BY CONTENT wherever it can - the creation line is found by its text, the block
+// by the lines around it - so applyOps can call spansInLines on the LINES THE REPLAY HOLDS at
+// every apply, the way addControl finds its anchors, and a delete that replays after an
+// earlier operation of the same save never reads a stale line number.
+//
+// The file shape the reader reads: creation blocks are blank-line separated, each block opens
+// with its comment line (the way addControlLines writes it and AApp.m holds it), and the
+// property and binding lines of a control follow its creation line contiguously - a line of
+// the control outside that run is a split the delete refuses (makeDeleteControl), because it
+// would dangle after the block was taken out.
+
+/**
+ * SPANS = controlSpans(MODEL, NAME) answers where a control lives in the file that MODEL
+ * describes: DECLARATIONLINES, the lines of the properties blocks that declare the name;
+ * BLOCKLINES, the creation block (the comment above the creation line, the creation call, the
+ * property and binding lines that follow it contiguously) - the blank line before the block is
+ * NOT part of the answer, it belongs to the removal that takes the unit; BINDINGLINES, the
+ * callback binding lines the records hold; METHODNAMES, the methods those bindings name.
+ *
+ * Every answer is an array of 1-based line numbers in ascending order; the arrays are empty
+ * when the file does not create the control or carries no createComponents method. Task 4's
+ * block groups are the block lines of a container plus its descendants'.
+ *
+ * See also spansInLines, solelyBoundMethods, makeOp, applyOps.
+ */
+export function controlSpans(model, name) {
+    const spans = spansInLines(model === null || typeof model !== 'object'
+        ? [] : model.lines, name);
+    if (spans.createLineCount !== 1) {
+        return { declarationLines: [], blockLines: [], bindingLines: [], methodNames: [] };
+    }
+    const control = model !== null && typeof model === 'object' && Array.isArray(model.controls)
+        ? model.controls.find((entry) => entry.name === name)
+        : undefined;
+    const callbacks = control !== undefined && Array.isArray(control.callbacks)
+        ? control.callbacks : [];
+    return {
+        declarationLines: spans.declarationLines,
+        blockLines: lineRange(spans.blockStart, spans.blockEnd),
+        bindingLines: callbacks
+            .map((callback) => callback.line)
+            .filter((line) => Number.isInteger(line) && line >= 1),
+        methodNames: callbacks
+            .map((callback) => callback.method)
+            .filter((method) => typeof method === 'string' && method !== ''),
+    };
+}
+
+/**
+ * { SOLE, SHARED } = solelyBoundMethods(MODEL, NAMES) splits the callback methods the controls
+ * NAMES bind, by decision D2: SOLE lists the methods no control outside NAMES binds - they go
+ * with the delete - and SHARED lists { method, survivor }, one entry per method a control
+ * outside NAMES still binds, the first survivor in file order. A method in SHARED refuses the
+ * delete at the press. The three consumers - the planner in makeOp, the apply case in applyOps
+ * and the intended model of validateSave - read the same rule here, once.
+ *
+ * See also controlSpans.
+ */
+export function solelyBoundMethods(model, names) {
+    const sole = [];
+    const shared = [];
+    const set = Array.isArray(names) ? names.filter((name) => typeof name === 'string') : [];
+    if (set.length === 0 || model === null || typeof model !== 'object'
+            || !Array.isArray(model.controls)) {
+        return { sole, shared };
+    }
+    const inSet = new Set(set);
+    const binders = new Map();
+    for (const control of model.controls) {
+        if (!Array.isArray(control.callbacks)) continue;
+        for (const callback of control.callbacks) {
+            if (typeof callback.method !== 'string' || callback.method === '') continue;
+            if (!binders.has(callback.method)) binders.set(callback.method, []);
+            const list = binders.get(callback.method);
+            if (!list.includes(control.name)) list.push(control.name);
+        }
+    }
+    for (const [method, list] of binders) {
+        const anyBinder = list.some((name) => inSet.has(name));
+        if (!anyBinder) continue;
+        const survivor = list.find((name) => !inSet.has(name));
+        if (survivor === undefined) sole.push(method);
+        else shared.push({ method, survivor });
+    }
+    return { sole, shared };
+}
+
+/**
+ * SPANS = spansInLines(LINES, NAME) answers, by content alone, where the control NAME lives in
+ * LINES: CREATELINE, the one line that creates it (0 when none); CREATELINECOUNT, how many
+ * lines create it (the apply case refuses anything but one); DECLARATIONLINES, the lines above
+ * createComponents whose code part is the name (a declaration, bare, typed or with its class
+ * in a comment); BLOCKSTART and BLOCKEND, the creation block's first and last lines, the
+ * comment lines directly above the creation line included and the blank line before them NOT;
+ * BLANKBEFORE, whether that blank line is there, so a removal can take the unit. The block
+ * never reaches past createComponents's matching end, so a method body's app.NAME reference
+ * below cannot be mistaken for a line of the block.
+ *
+ * See also controlSpans.
+ */
+export function spansInLines(lines, name) {
+    const answer = {
+        createLine: 0,
+        createLineCount: 0,
+        declarationLines: [],
+        blockStart: 0,
+        blockEnd: 0,
+        blankBefore: false,
+    };
+    if (!Array.isArray(lines) || typeof name !== 'string' || name === '') return answer;
+    const fn = createComponentsSpan(lines);
+    if (fn === null) return answer;
+
+    // the creation line, by content: app.NAME = and never app.NAME.Prop =
+    const creation = new RegExp(`^[ \\t]*app\\.${escapeRegExpText(name)}[ \\t]*=[ \\t]*[^=]`);
+    for (let n = fn.start + 1; n <= fn.end - 1; n += 1) {
+        if (creation.test(lines[n - 1])) {
+            answer.createLineCount += 1;
+            if (answer.createLine === 0) answer.createLine = n;
+        }
+    }
+    if (answer.createLineCount !== 1) {
+        answer.createLine = answer.createLineCount === 0 ? 0 : answer.createLine;
+        return answer;
+    }
+
+    // the block: the comment lines directly above the creation line, then the contiguous run
+    // of the control's own lines below it
+    let start = answer.createLine;
+    while (start - 2 >= 0 && isCommentLine(lines[start - 2])) start -= 1;
+    let end = answer.createLine;
+    for (let n = answer.createLine + 1; n <= fn.end - 1; n += 1) {
+        if (!ownedLineOf(lines[n - 1], name)) break;
+        end = n;
+    }
+    answer.blockStart = start;
+    answer.blockEnd = end;
+    answer.blankBefore = start - 2 >= 0 && isBlankLine(lines[start - 2]);
+
+    // the declarations: above createComponents, a line whose code part starts with the name -
+    // the bare name, the name with its class, or the name with the class in a comment
+    const declared = new RegExp(`^${escapeRegExpText(name)}(?:\\s|$)`);
+    for (let n = 1; n < fn.start; n += 1) {
+        const code = codePartOf(lines[n - 1]).trim();
+        if (code !== '' && declared.test(code)) answer.declarationLines.push(n);
+    }
+    return answer;
+}
+
+// ===========================================================================
+// The lines FROM through TO, ascending, 1-based - an empty array when the range is empty.
+function lineRange(from, to) {
+    const lines = [];
+    for (let n = from; n <= to; n += 1) lines.push(n);
+    return lines;
+}
+
+// ===========================================================================
+// The lines of the createComponents method: its function line and its matching end, found with
+// the same light scan place.mjs uses for its anchors - the blocks open with their keyword as
+// the line's first code word and close with an end as the first code word. Null when the file
+// has no such method or its block never ends.
+function createComponentsSpan(lines) {
+    let start = -1;
+    for (let i = 0; i < lines.length; i += 1) {
+        if (/^\s*function\s+createComponents\s*\(/.test(lines[i])) {
+            start = i;
+            break;
+        }
+    }
+    if (start < 0) return null;
+    let depth = 1;
+    for (let i = start + 1; i < lines.length; i += 1) {
+        const word = firstWordOf(lines[i]);
+        if (word === 'end') {
+            depth -= 1;
+            if (depth === 0) return { start: start + 1, end: i + 1 };
+        } else if (BLOCK_OPENERS.has(word)) {
+            depth += 1;
+        }
+    }
+    return null;
+}
+
+// ===========================================================================
+// True when LINE belongs to the control NAME: an assignment to one of its properties or
+// callbacks (app.Name.Prop = ...), or an axes-label statement the reader owns
+// (title(app.Name, ...), xlabel and friends).
+function ownedLineOf(line, name) {
+    const n = escapeRegExpText(name);
+    if (new RegExp(`^[ \\t]*app\\.${n}[ \\t]*\\.`).test(line)) return true;
+    return new RegExp(`^[ \\t]*[A-Za-z]\\w*\\([ \\t]*app\\.${n}[ \\t]*[,)]`).test(line);
+}
+
+// ===========================================================================
+// True when the line is blank or carries spaces only.
+function isBlankLine(line) {
+    return typeof line === 'string' && line.trim() === '';
+}
+
+// ===========================================================================
+// True when the line's first text is the comment mark - a comment line directly above a
+// function line belongs to the method, the way addCallback writes it.
+function isCommentLine(line) {
+    if (typeof line !== 'string') return false;
+    const trimmed = line.trim();
+    return trimmed !== '' && trimmed[0] === '%';
+}
+
+// ===========================================================================
+// The code part of a line: the text up to its first % comment, outside strings - the copy of
+// place.mjs's own helper, kept here so this reader stays self-contained.
+function codePartOf(line) {
+    let out = '';
+    let inString = false;
+    for (let k = 0; k < line.length; k += 1) {
+        const c = line[k];
+        if (inString) {
+            out += c;
+            if (c === "'") {
+                if (line[k + 1] === "'") {
+                    out += "'";
+                    k += 1;
+                } else {
+                    inString = false;
+                }
+            }
+            continue;
+        }
+        if (c === "'") {
+            inString = true;
+            out += c;
+            continue;
+        }
+        if (c === '%') break;
+        out += c;
+    }
+    return out;
+}
+
+// ===========================================================================
+// The first keyword of the line's code, or '' - place.mjs's helper, copied.
+function firstWordOf(line) {
+    const t = codePartOf(line).trim();
+    const hit = /^([A-Za-z]\w*)/.exec(t);
+    return hit === null ? '' : hit[1];
+}
+
+// ===========================================================================
+// The block openers the end-matching counts - place.mjs's set, copied.
+const BLOCK_OPENERS = new Set([
+    'classdef', 'properties', 'methods', 'events', 'enumeration', 'function',
+    'if', 'for', 'while', 'switch', 'try', 'parfor', 'arguments',
+]);
+
+// ===========================================================================
+// TEXT with every character a regular expression reads specially escaped.
+function escapeRegExpText(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}

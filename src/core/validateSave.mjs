@@ -4,6 +4,7 @@ import { applyOps } from './applyOps.mjs';
 import { serializeModel } from './serializeModel.mjs';
 import { parseComponents } from './parseComponents.mjs';
 import { syntaxCheck } from './syntaxCheck.mjs';
+import { solelyBoundMethods } from './opsSpans.mjs';
 
 /**
  * REPORT = validateSave(MODEL, PENDING, DISKBYTES) checks the save of the app file that MODEL
@@ -29,7 +30,9 @@ import { syntaxCheck } from './syntaxCheck.mjs';
  *      addCallback branches are ported and tested in Task 26), and an
  *      addControl operation adds the components it creates, in order, with their Position and
  *      their properties as the written block holds them - so the save path's re-read proves
- *      the result. A mismatch is a problem with the line where the two differ, so an operation
+ *      the result. A deleteControl operation removes the controls it names and the callback
+ *      methods they bound alone (decision D2), exactly what the apply removed from the lines.
+ *      A mismatch is a problem with the line where the two differ, so an operation
  *      whose text is legal MATLAB but does not say what the operation claims - a value that
  *      turns into a call and makes the property uneditable - is caught here even though the
  *      syntax check passes. Line NUMBERS are not compared: insertions shift them by design.
@@ -321,6 +324,18 @@ function intendedModel(model, pending, applyReport) {
                 }
                 expected.methods.push({ name: op.method, startLine: 0, endLine: 0, body: [''] });
                 break;
+            case 'deleteControl': {
+                // the deleted controls' records leave the intended result, and so do the
+                // methods the set bound alone (decision D2) - exactly what the apply removed
+                const set = new Set(op.names);
+                expected.controls = expected.controls
+                    .filter((control) => !set.has(control.name));
+                const { sole } = solelyBoundMethods(model, op.names);
+                const gone = new Set(sole);
+                expected.methods = expected.methods
+                    .filter((method) => !gone.has(method.name));
+                break;
+            }
             case 'addControl': {
                 // the components the operation creates, in order, appended after the opened
                 // file's controls: the written block stands after the last component's block,
