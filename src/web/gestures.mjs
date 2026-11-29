@@ -967,8 +967,6 @@ export function structuralRefusalZh(reason) {
     }
     hit = reason.match(/the file does not create a control called (\S+)/);
     if (hit !== null) return `文件里没有控件 ${hit[1]}`;
-    hit = reason.match(/the callback method (\S+) is still bound by the survivor (\S+),/);
-    if (hit !== null) return `回调方法 ${hit[1]} 仍被未删除的 ${hit[2]} 绑定，无法决定它的去留`;
     hit = reason.match(/the callback method (\S+) is referenced at line (\d+), outside/);
     if (hit !== null) {
         return `回调方法 ${hit[1]} 在第 ${hit[2]} 行还有绑定之外的引用，无法决定它的去留`;

@@ -4,8 +4,9 @@
 // fixture is a small app written here, in the array-of-lines style the other core tests use,
 // and the post-delete text is asserted as the exact remaining lines. Design 7.2 and decision
 // D2: solely-owned callback methods go with their controls, a method a survivor still binds
-// refuses the whole delete with a reason naming the survivor, and the blank line immediately
-// before each removed block goes with it.
+// keeps (G16, V3), a sole method the file references outside the set's bindings refuses the
+// whole delete with a reason naming the line, and the blank line immediately before each
+// removed block goes with it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
@@ -18,7 +19,7 @@ import { controlSpans } from '../../src/core/opsSpans.mjs';
 
 // A small classdef, two panels: LeftPanel holds InnerPanel (its child) with DeepButton, and
 // SoloButton; RightPanel holds SharedButton and KeepButton, both binding the SAME method, so
-// the method is shared and SharedButton's delete must refuse naming KeepButton.
+// the method is shared and survives SharedButton's delete with its survivor KeepButton (V3).
 const APP_LINES = [
     'classdef sample_app < matlab.apps.AppBase',
     '',
@@ -165,6 +166,79 @@ const APP_AFTER_SOLO = [
     '',
 ];
 
+// The file after SharedButton's delete: its declaration (line 10) and its whole block with the
+// blank line before it are gone; the shared method SharedButtonPushed STAYS - the survivor
+// KeepButton still binds it (V3) - and everything else is byte-identical.
+const APP_AFTER_SHARED = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        LeftPanel',
+    '        InnerPanel',
+    '        RightPanel',
+    '        SoloButton',
+    '        DeepButton',
+    '        KeepButton',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    '',
+    '            % Create UIFigure',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 640 480];',
+    '',
+    '            % Create LeftPanel',
+    '            app.LeftPanel = uipanel(app.UIFigure);',
+    '            app.LeftPanel.Position = [10 10 300 440];',
+    '',
+    '            % Create InnerPanel',
+    '            app.InnerPanel = uipanel(app.LeftPanel);',
+    '            app.InnerPanel.Position = [10 10 280 200];',
+    '',
+    '            % Create DeepButton',
+    '            app.DeepButton = uibutton(app.InnerPanel);',
+    "            app.DeepButton.Text = 'Deep';",
+    '            app.DeepButton.Position = [10 160 100 22];',
+    '            app.DeepButton.ButtonPushedFcn = createCallbackFcn(app, @DeepButtonPushed, true);',
+    '',
+    '            % Create SoloButton',
+    '            app.SoloButton = uibutton(app.LeftPanel);',
+    "            app.SoloButton.Text = 'Solo';",
+    '            app.SoloButton.Position = [10 220 100 22];',
+    '            app.SoloButton.ButtonPushedFcn = createCallbackFcn(app, @SoloButtonPushed, true);',
+    '',
+    '            % Create RightPanel',
+    '            app.RightPanel = uipanel(app.UIFigure);',
+    '            app.RightPanel.Position = [320 10 300 440];',
+    '',
+    '            % Create KeepButton',
+    '            app.KeepButton = uibutton(app.RightPanel);',
+    "            app.KeepButton.Text = 'Keep';",
+    '            app.KeepButton.Position = [10 320 100 22];',
+    '            app.KeepButton.ButtonPushedFcn = createCallbackFcn(app, @SharedButtonPushed, true);',
+    '        end',
+    '',
+    '    end',
+    '',
+    '    methods (Access = private)',
+    '',
+    '        function SoloButtonPushed(app, event)',
+    '        end',
+    '',
+    '        function DeepButtonPushed(app, event)',
+    '        end',
+    '',
+    '        function SharedButtonPushed(app, event)',
+    '        end',
+    '',
+    '    end',
+    'end',
+    '',
+];
+
 // The file after LeftPanel's delete: the container and its three descendants go, their four
 // declarations, their two sole methods with the blanks before them; SharedButtonPushed stays -
 // its binders (SharedButton, KeepButton) are survivors.
@@ -252,15 +326,33 @@ test('delete of a sole-callback control removes its declaration, block and metho
         'exactly one blank line stands between the surviving blocks');
 });
 
-test('a shared callback refuses the delete and names the survivor', () => {
+test('a shared callback survives the delete of one of its binders', () => {
     const m = modelOf(APP_LINES.join('\n'));
 
     const [op, reason] = makeDeleteControl(m, ['SharedButton']);
-    assert.equal(op, null, 'nothing is planned when the split cannot be decided');
-    assert.match(reason, /SharedButtonPushed/);
-    assert.match(reason, /survivor KeepButton/, 'the reason names the survivor');
-    assert.doesNotMatch(reason, /survivor SharedButton\b/,
-        'the reason does not mistake the deleted for the survivor');
+    assert.equal(reason, '', 'a shared method refuses nothing - it keeps with its survivor (D2)');
+    assert.equal(op.kind, 'deleteControl');
+    assert.deepEqual(op.names, ['SharedButton'], 'a leaf delete names no descendants');
+
+    const [m2, report] = applyOps(m, JSON.parse(JSON.stringify(op)));
+    assert.deepEqual(report.applied, [true]);
+    assert.equal(report.skipped.length, 0);
+    assert.deepEqual(m2.lines, APP_AFTER_SHARED.slice(0, -1),
+        'the shared method and the survivor\'s binding remain, everything else byte-identical');
+    assert.equal(serializeModel(m2), APP_AFTER_SHARED.join('\n'));
+
+    // V3's sentence, spelled out: the shared method's block and the survivor's binding line
+    // remain, the deleted control's lines are gone, and the re-read verifies the file
+    const text = serializeModel(m2);
+    assert.ok(text.includes('            app.KeepButton.ButtonPushedFcn = '
+        + 'createCallbackFcn(app, @SharedButtonPushed, true);'),
+        'the survivor\'s binding line remains');
+    assert.ok(text.includes('        function SharedButtonPushed(app, event)'),
+        'the shared method\'s block remains');
+    assert.ok(!text.includes('app.SharedButton'), 'the deleted control\'s lines are gone');
+    const reportSave = validateSave(m, [op], m.src.bytes);
+    assert.deepEqual(reportSave.problems, []);
+    assert.equal(reportSave.ok, true);
 
     // a name the file does not create, and an empty set, refuse too
     const [op2, reason2] = makeDeleteControl(m, ['Ghost']);
@@ -269,6 +361,21 @@ test('a shared callback refuses the delete and names the survivor', () => {
     const [op3, reason3] = makeDeleteControl(m, []);
     assert.equal(op3, null);
     assert.notEqual(reason3, '');
+});
+
+test('a sole callback referenced outside the set\'s bindings refuses the delete', () => {
+    // the undecided split - the ONLY callback refusal the design knows (7.2, D2). SoloButton's
+    // method is sole, but DeepButtonPushed's body calls it: the reference sits in text the
+    // delete does not touch, so the split cannot be decided from the file.
+    const splitLines = APP_LINES.slice();
+    splitLines.splice(66, 0, '            SoloButtonPushed(app, event);');
+    const m = modelOf(splitLines.join('\n'));
+
+    const [op, reason] = makeDeleteControl(m, ['SoloButton']);
+    assert.equal(op, null, 'nothing is planned when the split cannot be decided');
+    assert.match(reason, /SoloButtonPushed/);
+    assert.match(reason, /referenced at line 67/,
+        'the reason names the line the delete does not touch');
 });
 
 test('a container delete names its descendants and removes the whole group byte-exactly', () => {

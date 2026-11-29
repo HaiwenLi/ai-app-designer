@@ -303,12 +303,13 @@ function makeAddCallback(model, control, propName) {
 // from the file as it stands then (opsSpans.spansInLines); nothing is planned against line
 // numbers here.
 //
-// The split's decidability is checked at the press (decision D2 of the v2 design): every
-// callback method the set binds must be the set's alone - no survivor binds it, and the file
-// references it nowhere outside the set's bindings - or the delete refuses whole, with a
-// reason naming the survivor or the outside reference. A property line, a binding or an axes
-// label that the reader owns but the block does not hold refuses too: it would dangle after
-// the block was taken out.
+// The split is resolved by decision D2 of the v2 design (G16, 7.2, V3 agree): the delete
+// removes every callback method ONLY the set binds; a method a survivor still binds KEEPS -
+// the method and the survivor's binding line stay, byte-exact, and nothing refuses for it.
+// The press refuses the UNDECIDED split - a sole method the file references outside the
+// set's bindings (the outside-reference check below the set walk does that, its reason
+// unchanged) - and the dangling line: a property line, a binding or an axes label that the
+// reader owns but the block does not hold would dangle after the block was taken out.
 //
 // [null, reason] when the delete cannot be made; [op, ''] when it can.
 export function makeDeleteControl(model, names) {
@@ -351,13 +352,9 @@ export function makeDeleteControl(model, names) {
         }
     }
 
-    // decision D2: a method a survivor still binds refuses, the reason naming the survivor
-    const { sole, shared } = solelyBoundMethods(model, set);
-    for (const entry of shared) {
-        reason = `the callback method ${entry.method} is still bound by the survivor `
-            + `${entry.survivor}, so the delete cannot decide whether the method goes or stays`;
-        return [op, reason];
-    }
+    // decision D2: only the methods the set alone binds go - a method a survivor still binds
+    // keeps, so a shared entry refuses nothing here
+    const { sole } = solelyBoundMethods(model, set);
 
     // the lines the scan may not judge: the set's binding lines, and each sole method's own
     // span with the comment lines above its function line, for they all go away together

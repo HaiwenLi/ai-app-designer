@@ -142,8 +142,9 @@ export function groupMembers(controls, name) {
  * { SOLE, SHARED } = solelyBoundMethods(MODEL, NAMES) splits the callback methods the controls
  * NAMES bind, by decision D2: SOLE lists the methods no control outside NAMES binds - they go
  * with the delete - and SHARED lists { method, survivor }, one entry per method a control
- * outside NAMES still binds, the first survivor in file order. A method in SHARED refuses the
- * delete at the press. The three consumers - the planner in makeOp, the apply case in applyOps
+ * outside NAMES still binds, the first survivor in file order. A method in SHARED keeps - the
+ * planner refuses nothing for it; the apply case and validateSave read SOLE only. The three
+ * consumers - the planner in makeOp, the apply case in applyOps
  * and the intended model of validateSave - read the same rule here, once.
  *
  * See also controlSpans.
