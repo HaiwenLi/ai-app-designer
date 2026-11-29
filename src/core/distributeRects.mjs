@@ -1,6 +1,7 @@
 // Spacing a selection evenly along one axis: v1's uid.distributeRects, ported. Pure geometry on
 // a rect table - no figure, no component, no file is written, and no text of the file is
 // evaluated.
+import { nameList, oneParent, rowOf } from './rectTable.mjs';
 
 /**
  * [OUT, REASON] = distributeRects(RECTS, SELECTEDNAMES, AXIS) keeps the two outer selected
@@ -128,56 +129,4 @@ export function distributeRects(rects, selectedNames, axis) {
     }
 
     return [out, ''];
-}
-
-// ===========================================================================
-// The selected names as a list, without duplicates.
-//
-// One name is a string, a list of names is an array of strings. Anything else is a caller mistake,
-// and an empty selection is its own refusal.
-function nameList(selectedNames) {
-    if (selectedNames === '' || (Array.isArray(selectedNames) && selectedNames.length === 0)) {
-        return [[], 'no control is selected'];
-    }
-    if (typeof selectedNames === 'string') {
-        return [[selectedNames], ''];
-    }
-    if (Array.isArray(selectedNames)
-            && selectedNames.every((name) => typeof name === 'string')) {
-        const names = [];
-        const seen = new Set();
-        for (const name of selectedNames) {
-            if (seen.has(name)) continue;
-            seen.add(name);
-            names.push(name);
-        }
-        return [names, ''];
-    }
-    return [[], 'the selection is not a list of names'];
-}
-
-// ===========================================================================
-// The number of the row called NAME, -1 when there is none.
-function rowOf(rects, name) {
-    for (let k = 0; k < rects.length; k += 1) {
-        if (rects[k].name === name) return k;
-    }
-    return -1;
-}
-
-// ===========================================================================
-// True when the selected rows all have the same parent.
-//
-// A parent of '' and a parent of '$root' name the same parent - the app root - exactly as
-// controlRects resolves them.
-function oneParent(rects, idxs) {
-    const first = parentKey(rects[idxs[0]].parent);
-    return idxs.every((idx) => parentKey(rects[idx].parent) === first);
-}
-
-// ===========================================================================
-// A parent name with the app root spelled one way.
-function parentKey(parentName) {
-    if (parentName === '' || parentName === '$root') return '$root';
-    return parentName;
 }

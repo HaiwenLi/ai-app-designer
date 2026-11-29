@@ -2,7 +2,7 @@
 // 高, the zoom and the snap distances, written into the mock's own markup. Task 25 wires typing
 // on the four position fields through the session.
 import { canMove, positionOf } from '../core/rectsOf.mjs';
-import { placementRows } from './gestures.mjs';
+import { placementRows, parentRowOf, originOf, drawableAreaOf } from './gestures.mjs';
 
 const MIN_SIZE = 10;
 const REFUSAL_MIN = '控件不能小于 10×10 像素';
@@ -174,7 +174,7 @@ function validateFilePosition(session, controlName, pos) {
     const parent = parentRowOf(row, table.absolute);
     const area = drawableAreaOf(parent);
     if (area === null) return '';
-    const [originX, originY] = drawableOriginOf(row, table.absolute);
+    const [originX, originY] = originOf(row, table.absolute);
     const left = originX + pos[0];
     const bottom = originY + pos[1];
     const right = left + pos[2];
@@ -183,31 +183,6 @@ function validateFilePosition(session, controlName, pos) {
         return REFUSAL_PARENT;
     }
     return '';
-}
-
-function parentRowOf(row, absolute) {
-    const parentIsRoot = row.parent === '' || row.parent === '$root';
-    return parentIsRoot ? absolute.get('$root') : absolute.get(row.parent);
-}
-
-function drawableOriginOf(row, absolute) {
-    const parent = parentRowOf(row, absolute);
-    if (parent === undefined) return [0, 0];
-    return [
-        typeof parent.drawX === 'number' ? parent.drawX : parent.x,
-        typeof parent.drawY === 'number' ? parent.drawY : parent.y,
-    ];
-}
-
-function drawableAreaOf(parent) {
-    if (parent === undefined) return null;
-    const hasDraw = ['drawX', 'drawY', 'drawW', 'drawH']
-        .every((field) => typeof parent[field] === 'number');
-    if (hasDraw) {
-        return { x: parent.drawX, y: parent.drawY, w: parent.drawW, h: parent.drawH };
-    }
-    const hasRect = ['x', 'y', 'w', 'h'].every((field) => typeof parent[field] === 'number');
-    return hasRect ? { x: parent.x, y: parent.y, w: parent.w, h: parent.h } : null;
 }
 
 function showFieldError(input, message, doc) {

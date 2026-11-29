@@ -1,3 +1,7 @@
+// The rect table of the ports: the rows placed in the app root's frame once, so that the ports
+// that move rows and the page read one table. Nothing of a file's text is evaluated here.
+import { rowOf } from './rectTable.mjs';
+
 /**
  * RECTS = controlRects(RELATIVERECTS) turns parent-relative rectangles into app-root rectangles.
  *
@@ -98,15 +102,6 @@ function resolveRow(i, rects, done, rootIdx) {
     rects[i].y += rects[j].y;
     if (typeof rects[j].drawX === 'number') rects[i].x += rects[j].drawX;
     if (typeof rects[j].drawY === 'number') rects[i].y += rects[j].drawY;
-}
-
-// ===========================================================================
-// The number of the row called NAME, -1 when there is none.
-function rowOf(rects, name) {
-    for (let k = 0; k < rects.length; k += 1) {
-        if (rects[k].name === name) return k;
-    }
-    return -1;
 }
 
 // ===========================================================================

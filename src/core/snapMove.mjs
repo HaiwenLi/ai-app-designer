@@ -3,6 +3,7 @@
 // figure, no component, no file, no DOM, and nothing from any app file is evaluated.
 import { METRICS } from './metrics.mjs';
 import { clampDelta } from './rectsOf.mjs';
+import { rowOf } from './rectTable.mjs';
 
 /**
  * [DX, DY, GUIDES, REASON] = snapMove(RECTS, MOVING, DELTA, TOLERANCE) computes the move of the
@@ -284,15 +285,6 @@ function targetCoords(rects, mIdx, axis, pIdx) {
 function parentRowOf(rects, parentName) {
     if (parentName === '' || parentName === '$root') return rowOf(rects, '$root');
     return rowOf(rects, parentName);
-}
-
-// ===========================================================================
-// The index of the row called NAME, -1 when there is none.
-function rowOf(rects, name) {
-    for (let k = 0; k < rects.length; k++) {
-        if (rects[k].name === name) return k;
-    }
-    return -1;
 }
 
 // ===========================================================================

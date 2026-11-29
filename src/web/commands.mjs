@@ -4,6 +4,7 @@
 import { alignRects } from '../core/alignRects.mjs';
 import { distributeRects } from '../core/distributeRects.mjs';
 import { canMove } from '../core/rectsOf.mjs';
+import { parentKey } from '../core/rectTable.mjs';
 import { placementRows, refusalFor, fileRectOf, say } from './gestures.mjs';
 
 // The ten buttons of the toolbar, by their id, and what each of them does.
@@ -240,10 +241,4 @@ function sameSize(action, table, selection) {
         ? { ...row, [action.size]: size }
         : row));
     return { rows, reason: '' };
-}
-
-// ===========================================================================
-// A parent name with the app root spelled one way.
-function parentKey(parent) {
-    return parent === '' || parent === '$root' ? '$root' : parent;
 }

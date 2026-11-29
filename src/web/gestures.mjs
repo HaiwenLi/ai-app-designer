@@ -875,16 +875,39 @@ function reasonToChinese(reason) {
 }
 
 // ===========================================================================
+// The row of ROW's parent in the page's absolute table: the '$root' row for a parentless control,
+// undefined when the table holds no parent. The status bar's typed-position check imports this
+// and the two helpers below - one definition each, where it kept copies beside gestures' until
+// the owner's E-refactor folded them (the plan's Changes entry of 2026-11-29).
+export function parentRowOf(row, absolute) {
+    const parentIsRoot = row.parent === '' || row.parent === '$root';
+    return parentIsRoot ? absolute.get('$root') : absolute.get(row.parent);
+}
+
+// ===========================================================================
 // The drawable origin of ROW's parent, in absolute pixels: the parent's drawX and drawY when it
 // has them, its outer origin otherwise; [0, 0] when the table holds no parent.
-function originOf(row, absolute) {
-    const parentIsRoot = row.parent === '' || row.parent === '$root';
-    const parent = parentIsRoot ? absolute.get('$root') : absolute.get(row.parent);
+export function originOf(row, absolute) {
+    const parent = parentRowOf(row, absolute);
     if (parent === undefined) return [0, 0];
     return [
         typeof parent.drawX === 'number' ? parent.drawX : parent.x,
         typeof parent.drawY === 'number' ? parent.drawY : parent.y,
     ];
+}
+
+// ===========================================================================
+// The drawable area of a row in absolute pixels: its drawX fields when it has them, its own
+// rectangle otherwise; null when the numbers are not all numbers.
+export function drawableAreaOf(parent) {
+    if (parent === undefined) return null;
+    const hasDraw = ['drawX', 'drawY', 'drawW', 'drawH']
+        .every((field) => typeof parent[field] === 'number');
+    if (hasDraw) {
+        return { x: parent.drawX, y: parent.drawY, w: parent.drawW, h: parent.drawH };
+    }
+    const hasRect = ['x', 'y', 'w', 'h'].every((field) => typeof parent[field] === 'number');
+    return hasRect ? { x: parent.x, y: parent.y, w: parent.w, h: parent.h } : null;
 }
 
 // ===========================================================================
