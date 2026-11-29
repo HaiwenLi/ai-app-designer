@@ -448,7 +448,11 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
     }
 
     // The end of a drag: the elements go back where they stood, and the delta of the release
-    // becomes one applyEdits call, one edit per control moved.
+    // becomes one applyEdits call, one edit per control moved. A single-control drag whose
+    // release lands ON a different container that positions children by pixels becomes the
+    // reparent op instead (design 7.8), the same parentUnderPointer machinery the placement
+    // uses; a drop anywhere else moves as today, so a panel child dropped on the empty
+    // canvas still moves within its panel.
     function endDrag(ended, event) {
         translate(ended.movable, [0, 0]);
         if (ended.movable.length === 0) return;
@@ -457,6 +461,37 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         if (canvas === null) return;
         const view = session.state();
         const point = filePoint(event, canvas.getBoundingClientRect(), view.zoom);
+
+        if (ended.movable.length === 1) {
+            const hit = selectAt(ended.rows, point);
+            if (hit !== '') {
+                const rows = view.controls.map((entry) => ({
+                    name: entry.name,
+                    type: entry.type,
+                    parent: entry.parent,
+                    shown: entry.type === 'uitab' && entry.onCanvas === true,
+                }));
+                const dropParent = parentUnderPointer(rows, hit);
+                const name = ended.movable[0].name;
+                const model = session.current();
+                const control = model === null ? undefined
+                    : model.controls.find((entry) => entry.name === name);
+                // the figure's name, '' and '$root' all name the app root
+                const figure = model === null ? undefined
+                    : model.controls.find((entry) => entry.type === 'uifigure');
+                const own = control === undefined
+                    || control.parent === '' || control.parent === '$root'
+                    || (figure !== undefined && control.parent === figure.name)
+                    ? '' : control.parent;
+                if (control !== undefined && (dropParent === '$root' ? '' : dropParent) !== own) {
+                    const answer = session.reparentControl(name, dropParent);
+                    if (answer.ok !== true) say(root, structuralRefusalZh(answer.why));
+                    else say(root, dropParent === '$root' ? '已移入 应用根' : `已移入 ${dropParent}`);
+                    return;
+                }
+            }
+        }
+
         const delta = recordedDelta(ended, point, snapOptions());
         if (delta[0] === 0 && delta[1] === 0) return;
 
@@ -565,6 +600,13 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             }
             return;
         }
+        // THE DELETE KEY (design 7.8): Delete or Backspace on the selection deletes the
+        // primary selection; a draft's delete cancels its placement op instead (design 7.2).
+        if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault();
+            deleteSelection();
+            return;
+        }
         const way = ARROWS.get(event.key);
         if (way === undefined) return;
         event.preventDefault();
@@ -606,6 +648,36 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         }
         const answer = session.applyEdits(edits);
         if (answer.ok !== true) say(root, answer.why);
+    }
+
+    // One press of Delete or Backspace: the primary selection - the last name picked - goes
+    // to session.deleteControl, which cancels a draft's placement op instead of planning a
+    // delete of one. The page's word says which of the two happened; a refusal's reason is
+    // mapped and said.
+    function deleteSelection() {
+        const view = session.state();
+        if (view.root.length !== 2) return;
+        if (view.selection.length === 0) {
+            say(root, '没有选中控件');
+            return;
+        }
+        const primary = view.selection[view.selection.length - 1];
+        let draft = false;
+        for (const op of session.pending.values()) {
+            if (op !== null && typeof op === 'object' && op.kind === 'addControl'
+                    && Array.isArray(op.components)
+                    && op.components.some((comp) => comp !== null && typeof comp === 'object'
+                        && comp.name === primary)) {
+                draft = true;
+                break;
+            }
+        }
+        const answer = session.deleteControl([primary]);
+        if (answer.ok !== true) {
+            say(root, structuralRefusalZh(answer.why));
+            return;
+        }
+        say(root, draft ? `已取消放置 ${primary}` : `已删除 ${primary}，未保存`);
     }
 
     // The wheel: the sum of the small deltas since the last step, and the timer that drops it.
@@ -870,6 +942,55 @@ function reasonToChinese(reason) {
         return `${reason.replace(' is already pending as a new control', '')} 已是待保存的新控件`;
     }
     if (reason.includes('does not carry the fields')) return '操作缺少放置所需的字段';
+    if (reason.includes('the operation was not applied')) return '操作未能应用';
+    return reason;
+}
+
+// ===========================================================================
+// The sentence a structural op's refusal says on the status line. The core answers in
+// English - the four planners' reasons and the replay's skip reasons - and the page shows
+// Chinese, like every other path that says a core reason. The session's own fold words
+// (该控件在待定的删除中 and its kin) are already the page's and pass through, as does any
+// sentence that maps to nothing here. The names a sentence carries are kept.
+// Exported for the tree of Task 5, whose double-click rename says its refusals the same way.
+export function structuralRefusalZh(reason) {
+    if (typeof reason !== 'string' || reason === '') return '无法执行该操作';
+    let hit = reason.match(/the name (\S+) is not a legal MATLAB identifier/);
+    if (hit !== null) return `名字 ${hit[1]} 不是合法的 MATLAB 标识符`;
+    hit = reason.match(/the name (\S+) is a MATLAB keyword/);
+    if (hit !== null) return `名字 ${hit[1]} 是 MATLAB 关键字`;
+    hit = reason.match(/the name (\S+) is taken in the file/);
+    if (hit !== null) return `名字 ${hit[1]} 已被文件占用`;
+    hit = reason.match(/an app\.(\S+) reference sits at line (\d+), outside/);
+    if (hit !== null) {
+        return `app.${hit[1]} 的引用在第 ${hit[2]} 行，不在改名可改写的范围内，整个改名被拒绝`;
+    }
+    hit = reason.match(/the file does not create a control called (\S+)/);
+    if (hit !== null) return `文件里没有控件 ${hit[1]}`;
+    hit = reason.match(/the callback method (\S+) is still bound by the survivor (\S+),/);
+    if (hit !== null) return `回调方法 ${hit[1]} 仍被未删除的 ${hit[2]} 绑定，无法决定它的去留`;
+    hit = reason.match(/the callback method (\S+) is referenced at line (\d+), outside/);
+    if (hit !== null) {
+        return `回调方法 ${hit[1]} 在第 ${hit[2]} 行还有绑定之外的引用，无法决定它的去留`;
+    }
+    hit = reason.match(/a line of the control (\S+) sits at line (\d+), outside/);
+    if (hit !== null) return `控件 ${hit[1]} 的第 ${hit[2]} 行在创建块之外，无法从文件中拆出`;
+    hit = reason.match(/the control (\S+) is already the first of its parent's children/);
+    if (hit !== null) return `${hit[1]} 已经是第一个子控件，不能再上移`;
+    hit = reason.match(/the control (\S+) is already the last of its parent's children/);
+    if (hit !== null) return `${hit[1]} 已经是最后一个子控件，不能再下移`;
+    hit = reason.match(/the file has no control (\S+) to place the control in/);
+    if (hit !== null) return `文件里没有控件 ${hit[1]}`;
+    hit = reason.match(/a later statement \(line (\d+)\) assigns (\S+)\.Position a value that is not a literal/);
+    if (hit !== null) return `第 ${hit[1]} 行的语句会在运行时由别的语句覆盖`;
+    hit = reason.match(/the parent (\S+) is the control (\S+) itself or one of its descendants/);
+    if (hit !== null) return `不能把 ${hit[2]} 移入它自己或它的子控件 ${hit[1]} 中`;
+    hit = reason.match(/the control (\S+) is placed by a grid/);
+    if (hit !== null) return '此控件由网格布局放置';
+    hit = reason.match(/the control (\S+) is the app root itself/);
+    if (hit !== null) return `${hit[1]} 是应用根，不能移入其他容器`;
+    hit = reason.match(/the parent (\S+) is not a container/);
+    if (hit !== null) return `父控件 ${hit[1]} 不是按像素放置子控件的容器`;
     if (reason.includes('the operation was not applied')) return '操作未能应用';
     return reason;
 }

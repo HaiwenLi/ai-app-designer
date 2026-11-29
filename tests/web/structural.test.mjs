@@ -8,8 +8,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSession } from '../../src/web/session.mjs';
+import { structuralRefusalZh } from '../../src/web/gestures.mjs';
 import { applyOps } from '../../src/core/applyOps.mjs';
 import { serializeModel } from '../../src/core/serializeModel.mjs';
+import { rectsOf } from '../../src/core/rectsOf.mjs';
+import { controlRects } from '../../src/core/controlRects.mjs';
 import { journalKey, readJournal, writeJournal } from '../../src/web/journal.mjs';
 import { sha256Hex } from '../helpers/env.mjs';
 
@@ -232,4 +235,326 @@ test('a refusal at the press surfaces the why and nothing is pending', () => {
 
     // no file open refuses too
     assert.deepEqual(createSession().renameControl('A', 'B'), { ok: false, why: 'no file is open' });
+});
+
+// ===========================================================================
+// Task 5: the other three structural ops on the session - delete, reparent, reorder - the
+// pending-set fold rules of design 7.6, the journal's structural entries, and the in-order
+// replay of a reload.
+
+// A two-panel app for the reparent: Btn sits in PanelA and moves onto PanelB.
+const TWO_PANEL_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        PanelA',
+    '        PanelB',
+    '        Btn',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    '',
+    '            % Create UIFigure',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    '',
+    '            % Create PanelA',
+    '            app.PanelA = uipanel(app.UIFigure);',
+    '            app.PanelA.Position = [20 20 200 260];',
+    '',
+    '            % Create PanelB',
+    '            app.PanelB = uipanel(app.UIFigure);',
+    '            app.PanelB.Position = [240 20 200 260];',
+    '',
+    '            % Create Btn',
+    '            app.Btn = uibutton(app.PanelA);',
+    '            app.Btn.Position = [30 30 100 22];',
+    '        end',
+    '',
+    '    end',
+    'end',
+    '',
+];
+
+function encode(lines) {
+    return new TextEncoder().encode(lines.join('\n'));
+}
+
+// The drawable origin [x, y] of a control in the model's absolute rect table - the same table
+// the reparent re-expresses a Position through (V5's rule: the test computes both frames).
+function drawOriginOf(model, name) {
+    const row = controlRects(rectsOf(model)).find((entry) => entry.name === name);
+    assert.ok(row !== undefined, `the model has a row for ${name}`);
+    return [row.drawX, row.drawY];
+}
+
+test('each structural method plans at the press, and a refusal queues nothing', () => {
+    const session = openedSession(encode(APP_LINES));
+    const version = session.state().version;
+
+    assert.deepEqual(session.deleteControl(['Ghost']), {
+        ok: false,
+        why: 'the file does not create a control called Ghost, so no operation can name it',
+    });
+    assert.equal(session.deleteControl('OldButton').ok, false,
+        'a delete must be given an array of names');
+    assert.equal(session.deleteControl([]).ok, false, 'a delete must name at least one control');
+    assert.deepEqual(session.reorderControl('OldButton', 'forward'), {
+        ok: false,
+        why: "the control OldButton is already the last of its parent's children, so it "
+            + 'cannot move forward',
+    });
+    assert.equal(session.reorderControl('OldButton', 'sideways').ok, false);
+    assert.deepEqual(session.reparentControl('OldButton', 'NoPanel'), {
+        ok: false,
+        why: 'the file has no control NoPanel to place the control in, so the reparent is refused',
+    });
+    assert.deepEqual(session.reparentControl('OldButton', 'OldButton'), {
+        ok: false,
+        why: 'the parent OldButton is not a container that positions its children by pixels, '
+            + 'so the reparent is refused',
+    });
+
+    // no file open refuses on every method
+    assert.deepEqual(createSession().deleteControl(['A']), { ok: false, why: 'no file is open' });
+    assert.deepEqual(createSession().reparentControl('A', 'B'), { ok: false, why: 'no file is open' });
+    assert.deepEqual(createSession().reorderControl('A', 'forward'), { ok: false, why: 'no file is open' });
+
+    assert.equal(session.pending.size, 0, 'a refused op queues nothing');
+    assert.equal(session.state().version, version, 'a refused op changes nothing');
+    assert.equal(session.state().dirty, false);
+});
+
+test('a delete drops the set\'s pending records and records a structural journal entry', () => {
+    const bytes = encode(APP_LINES);
+    const session = openedSession(bytes);
+
+    session.applyEdit({ kind: 'setPosition', control: 'OldAxes', value: [25, 25, 300, 200] });
+    session.applyEdit({ kind: 'setProperty', control: 'OldButton', prop: 'Text', value: "'Stop'" });
+    assert.deepEqual([...session.pending.keys()], ['OldAxes:Position', 'OldButton:Text']);
+
+    assert.deepEqual(session.deleteControl(['OldAxes']), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['OldButton:Text', 'delete:OldAxes'],
+        'the deleted control\'s pending record is dropped, the survivor\'s kept');
+    assert.equal(session.state().dirty, true);
+    assert.equal(session.state().version, 4, 'the press grows the version');
+    assert.deepEqual(session.state().selection, [], 'the deleted names leave the selection');
+
+    // the journal carries the records and the structural entry beside them
+    const storage = fakeStorage();
+    const key = journalKey('sample_app.m', sha256Hex(bytes).toLowerCase());
+    writeJournal(storage, key, session.pendingEdits());
+    const stored = readJournal(storage, key);
+    assert.deepEqual(stored, [
+        { kind: 'setProperty', control: 'OldButton', prop: 'Text', value: "'Stop'" },
+        {
+            kind: 'structural',
+            control: '',
+            prop: '',
+            value: null,
+            op: { kind: 'deleteControl', names: ['OldAxes'] },
+        },
+    ], 'the structural op stands in the journal beside the records');
+
+    // a fresh session replays the journal IN ORDER - the same path the page's answer takes
+    const replayed = openedSession(bytes);
+    assert.deepEqual(replayed.applyEdits(stored), { ok: true });
+    assert.deepEqual([...replayed.pending.keys()], [...session.pending.keys()]);
+    const text = textOf(replayed, [...replayed.pending.values()]);
+    assert.equal(text, textOf(session, [...session.pending.values()]),
+        'the replay equals the no-reload apply');
+    assert.ok(!text.includes('OldAxes'), 'the declaration, the block and the sole method are gone');
+    assert.ok(text.includes("app.OldButton.Text = 'Stop';"), 'the surviving record replays');
+});
+
+test('an edit and the other structural ops refuse on a pending delete', () => {
+    const session = openedSession(encode(APP_LINES));
+    assert.deepEqual(session.deleteControl(['OldButton']), { ok: true });
+
+    assert.deepEqual(
+        session.applyEdit({ kind: 'setProperty', control: 'OldButton', prop: 'Text', value: "'X'" }),
+        { ok: false, why: '该控件在待定的删除中' });
+    assert.deepEqual(
+        session.applyEdit({ kind: 'setPosition', control: 'OldButton', value: [0, 0, 10, 10] }),
+        { ok: false, why: '该控件在待定的删除中' });
+    assert.deepEqual(session.applyEdit({
+        kind: 'addCallback', control: 'OldButton', prop: 'ButtonPushedFcn',
+    }), { ok: false, why: '该控件在待定的删除中' });
+    assert.deepEqual(session.renameControl('OldButton', 'NewName'), {
+        ok: false, why: '该控件在待定的删除中' });
+    assert.deepEqual(session.reparentControl('OldButton', ''), {
+        ok: false, why: '该控件在待定的删除中' });
+    assert.deepEqual(session.reorderControl('OldButton', 'forward'), {
+        ok: false, why: '该控件在待定的删除中' });
+    assert.deepEqual(session.deleteControl(['OldButton']), {
+        ok: false, why: '该控件在待定的删除中' });
+
+    // another control's delete still goes
+    assert.deepEqual(session.deleteControl(['OldAxes']), { ok: true });
+});
+
+test('deleting a draft cancels its placement op', () => {
+    const session = openedSession(encode(APP_LINES));
+    assert.deepEqual(session.applyEdit({
+        kind: 'addControl',
+        parent: '',
+        position: [30, 250, 90, 22],
+        components: [{ name: 'NewBtn', type: 'uibutton', variant: '', props: [] }],
+    }), { ok: true });
+    assert.equal(session.state().dirty, true);
+
+    assert.deepEqual(session.deleteControl(['NewBtn']), { ok: true });
+    assert.equal(session.pending.size, 0, 'the placement op is gone');
+    assert.equal(session.state().dirty, false);
+});
+
+test('a drag and a pending reparent fold into one another', () => {
+    const bytes = encode(TWO_PANEL_LINES);
+    const drag = { kind: 'setPosition', control: 'Btn', value: [40, 60, 100, 22] };
+
+    // the drag first, the reparent second: the record migrates behind the op
+    const draggedFirst = openedSession(bytes);
+    assert.deepEqual(draggedFirst.applyEdit(drag), { ok: true });
+    assert.deepEqual(draggedFirst.reparentControl('Btn', 'PanelB'), { ok: true });
+    assert.deepEqual([...draggedFirst.pending.keys()], ['reparent:Btn', 'Btn:Position']);
+
+    // the reparent first, the drag second: the drag folds into the op
+    const reparentedFirst = openedSession(bytes);
+    assert.deepEqual(reparentedFirst.reparentControl('Btn', 'PanelB'), { ok: true });
+    assert.deepEqual(reparentedFirst.applyEdit(drag), { ok: true });
+    assert.deepEqual([...reparentedFirst.pending.keys()], ['reparent:Btn', 'Btn:Position']);
+
+    // both orders land the dragged Position re-expressed in PanelB's drawable frame
+    const textA = textOf(draggedFirst, [...draggedFirst.pending.values()]);
+    const textB = textOf(reparentedFirst, [...reparentedFirst.pending.values()]);
+    assert.equal(textB, textA, 'the two orders land the same file');
+    const model = reparentedFirst.opened.model;
+    const [ax, ay] = drawOriginOf(model, 'PanelA');
+    const [bx, by] = drawOriginOf(model, 'PanelB');
+    const expected = [(ax + 40) - bx, (ay + 60) - by, 100, 22];
+    assert.ok(textB.includes(`app.Btn.Position = [${expected.join(' ')}];`), textB);
+});
+
+test('a reload replays records and structural entries in order, equal to a no-reload apply', async () => {
+    const bytes0 = encode(APP_LINES);
+    const session = openedSession(bytes0);
+    session.applyEdit({ kind: 'setProperty', control: 'OldButton', prop: 'Text', value: "'Stop'" });
+    assert.deepEqual(session.deleteControl(['OldAxes']), { ok: true });
+
+    // the disk changes without moving a line: every pending op replays
+    const changed = APP_LINES.map((line) => line.replace('[100 100 480 320]', '[100 100 480 321]'));
+    const bytes1 = encode(changed);
+    const reload = session.reapplyReload({ bytes: bytes1, sha256: sha256Hex(bytes1).toLowerCase() });
+    assert.deepEqual(reload.skipped, [], 'nothing was skipped');
+    assert.deepEqual([...session.pending.keys()], ['OldButton:Text', 'delete:OldAxes']);
+
+    const plan = await session.planSave(session.opened.sha256);
+    assert.equal(plan.ok, true);
+
+    // the same ops pressed fresh on the changed file - no reload - answer the same bytes
+    const fresh = openedSession(bytes1);
+    fresh.applyEdit({ kind: 'setProperty', control: 'OldButton', prop: 'Text', value: "'Stop'" });
+    assert.deepEqual(fresh.deleteControl(['OldAxes']), { ok: true });
+    const freshPlan = await fresh.planSave(fresh.opened.sha256);
+    assert.equal(freshPlan.ok, true);
+    assert.ok(Buffer.from(plan.bytes).equals(Buffer.from(freshPlan.bytes)),
+        'the file after the replay equals the no-reload apply');
+
+    // a disk change that moves the record's anchored line skips it and says so
+    const bytes2 = encode(['% a comment inserted above', ...APP_LINES]);
+    const second = session.reapplyReload({ bytes: bytes2, sha256: sha256Hex(bytes2).toLowerCase() });
+    assert.equal(second.skipped.length, 1);
+    assert.ok(second.skipped[0].includes('已跳过'), second.skipped[0]);
+    assert.deepEqual([...session.pending.keys()], ['delete:OldAxes'],
+        'the structural op survived, the shifted record is gone');
+});
+
+test('the save plan reports that callback methods keep their names', async () => {
+    const session = openedSession(encode(APP_LINES));
+    assert.deepEqual((await session.planSave(session.opened.sha256)).notes, [],
+        'no rename pending, no note');
+
+    session.applyEdit({ kind: 'setProperty', control: 'OldButton', prop: 'Text', value: "'Stop'" });
+    assert.deepEqual((await session.planSave(session.opened.sha256)).notes, [],
+        'a property edit alone says nothing of the methods');
+
+    assert.deepEqual(session.renameControl('OldButton', 'RunButton'), { ok: true });
+    const plan = await session.planSave(session.opened.sha256);
+    assert.equal(plan.ok, true);
+    assert.deepEqual(plan.notes, ['回调方法名与其绑定注释保持原名（App Designer 的行为）'],
+        'the rename\'s success path tells the save report design 7.3\'s sentence');
+});
+
+test('a draft\'s reparent folds into its placement op', () => {
+    const session = openedSession(encode(TWO_PANEL_LINES));
+    assert.deepEqual(session.applyEdit({
+        kind: 'addControl',
+        parent: 'PanelA',
+        position: [10, 10, 80, 22],
+        components: [{ name: 'NewBtn', type: 'uibutton', variant: '', props: [] }],
+    }), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['addControl:NewBtn']);
+
+    // design 7.4: the draft's parent and position change in place - no second op joins
+    assert.deepEqual(session.reparentControl('NewBtn', 'PanelB'), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['addControl:NewBtn'],
+        'the placement op is the only pending record');
+    const [op] = [...session.pending.values()];
+    assert.equal(op.kind, 'addControl');
+    assert.equal(op.parent, 'PanelB');
+    const [ax, ay] = drawOriginOf(session.opened.model, 'PanelA');
+    const [bx, by] = drawOriginOf(session.opened.model, 'PanelB');
+    assert.deepEqual(op.position, [(ax + 10) - bx, (ay + 10) - by, 80, 22],
+        'the draft\'s position is re-expressed in PanelB\'s drawable frame');
+    assert.equal(session.state().dirty, true);
+});
+
+test('a rename chains on the renamed model', () => {
+    const session = openedSession(encode(APP_LINES));
+    assert.deepEqual(session.renameControl('OldButton', 'MidName'), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['rename:OldButton']);
+
+    // the second press plans against current(), the model the first rename replays to -
+    // opened.model still holds the old name, so planning there would refuse outright
+    assert.deepEqual(session.renameControl('MidName', 'EndName'), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['rename:OldButton', 'rename:MidName'],
+        'the second rename joins after the first, before the records it re-keys');
+
+    session.applyEdit({ kind: 'setProperty', control: 'EndName', prop: 'Text', value: "'Go'" });
+    const text = textOf(session, [...session.pending.values()]);
+    assert.ok(text.includes('app.EndName = uibutton(app.UIFigure);'), text);
+    assert.ok(text.includes("app.EndName.Text = 'Go';"), 'the chain\'s record lands on the final name');
+    assert.ok(!text.includes('app.MidName'), text);
+    assert.ok(!text.includes('app.OldButton'), text);
+    assert.ok(text.includes('@OldButtonPushed'), 'the method kept the original name');
+});
+
+test('the structural refusals say the page\'s Chinese', () => {
+    // every planner sentence the drop path and the session methods can reach, mapped
+    assert.equal(structuralRefusalZh(
+        'the parent PanelB is the control PanelA itself or one of its descendants, '
+        + 'so the reparent is refused'),
+        '不能把 PanelA 移入它自己或它的子控件 PanelB 中');
+    assert.equal(structuralRefusalZh(
+        'the parent Ghost is not a container that positions its children by pixels, '
+        + 'so the reparent is refused'),
+        '父控件 Ghost 不是按像素放置子控件的容器');
+    assert.equal(structuralRefusalZh(
+        'the control C is placed by a grid, so it has no position of its own'),
+        '此控件由网格布局放置');
+    assert.equal(structuralRefusalZh(
+        'the control UIFigure is the app root itself, so the reparent is refused'),
+        'UIFigure 是应用根，不能移入其他容器');
+    assert.equal(structuralRefusalZh(
+        'a later statement (line 12) assigns A.Position a value that is not a literal, '
+        + 'so this edit could be overridden at run time'),
+        '第 12 行的语句会在运行时由别的语句覆盖');
+    assert.equal(structuralRefusalZh(
+        'the file has no control DraftPanel to place the control in, so the reparent is refused'),
+        '文件里没有控件 DraftPanel');
+    assert.equal(structuralRefusalZh('该控件在待定的删除中'), '该控件在待定的删除中',
+        'the session\'s own fold words pass through');
 });

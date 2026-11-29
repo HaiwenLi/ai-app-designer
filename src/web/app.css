@@ -168,6 +168,8 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 .trow.on .mi::before,.trow.on .mi::after{color:#fff}
 .trow .caret{width:12px;flex:none;color:var(--mut);font-size:10px;line-height:12px}
 .trow.on .caret{color:#fff}
+.trow .tree-rename{height:16px;min-width:0;width:110px;flex:none;padding:0 2px;border:1px solid var(--hair);
+                   font:inherit;font-size:var(--fs9);color:var(--ink);background:#fff}
 .insp{flex:1;min-height:0;display:flex;flex-direction:column}
 .ibc{height:24px;flex:none;display:flex;align-items:center;padding:0 12px;font-size:var(--fs9);color:var(--mut);white-space:nowrap;
      border-bottom:1px solid var(--hair)}

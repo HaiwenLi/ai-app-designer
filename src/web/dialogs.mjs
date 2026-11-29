@@ -7,8 +7,10 @@
  * SAVED = await confirmSave(ROOT, PLAN) shows the confirmation of a save and answers whether the
  * owner confirmed it.
  *
- * PLAN is the Plan of Session.planSave: { ok, problems, changes, bytes }. Only the changes are
- * shown; a save reaches this dialog only when there is no problem.
+ * PLAN is the Plan of Session.planSave: { ok, problems, changes, bytes, notes }. The changes are
+ * shown, one block each, and NOTES - the clauses the save report carries, such as the rename's
+ * sentence of design 7.3 (the callback methods' names kept theirs) - stand between the head and
+ * the list, one line each. A save reaches this dialog only when there is no problem.
  *
  * The dialog is one element, `#dlgSave`, appended to ROOT: a title, a sentence that counts the
  * changes, and one block per change:
@@ -280,6 +282,21 @@ export function confirmSave(root, plan) {
         list.append(changeBlock(doc, change));
     }
 
+    // The save report's clauses (design 7.3): the rename's sentence stands beside the
+    // changes, so the owner reads what kept its name before confirming.
+    const notes = Array.isArray(plan.notes) ? plan.notes : [];
+    let noteBox = null;
+    if (notes.length > 0) {
+        noteBox = doc.createElement('div');
+        noteBox.className = 'dlg-notes';
+        for (const note of notes) {
+            const line = doc.createElement('div');
+            line.className = 'dlg-note';
+            line.textContent = String(note);
+            noteBox.append(line);
+        }
+    }
+
     const actions = doc.createElement('div');
     actions.className = 'dlg-actions';
     const cancel = doc.createElement('button');
@@ -294,7 +311,8 @@ export function confirmSave(root, plan) {
     ok.textContent = '确定';
     actions.append(cancel, ok);
 
-    box.append(head, list, actions);
+    if (noteBox !== null) box.append(head, noteBox, list, actions);
+    else box.append(head, list, actions);
     layer.append(box);
     root.append(layer);
     liveDialog = layer;
@@ -531,6 +549,8 @@ function installStyles(doc) {
 .dlg-title{font-weight:700}
 .dlg-count{margin-left:auto;color:#666}
 .dlg-list{flex:1;min-height:0;overflow:auto;padding:8px 12px}
+.dlg-notes{flex:none;padding:8px 12px 0;border-bottom:1px solid #d9d9d9}
+.dlg-note{padding:0 0 8px;color:#8a5a00;font-size:12px;line-height:18px}
 .dlg-change{padding:6px 0;border-bottom:1px solid #e5e5e5}
 .dlg-change:last-child{border-bottom:none}
 .dlg-line{color:#595959;font-size:12px;margin-bottom:3px}

@@ -2,6 +2,7 @@
 // its parent, in file order, with its kind's icon. No node: import and no file access - the page
 // loads this module, and the names of the file go in as text.
 import { kindOf } from '../core/kinds.mjs';
+import { say, structuralRefusalZh } from './gestures.mjs';
 
 // The icon class of a control's kind, from the mock's palette: the draw class of KINDS names the
 // icon, and a kind the first slices do not know falls back to the label's icon. A numeric edit
@@ -51,17 +52,34 @@ const ICONS = Object.freeze({
  * names the tab alone. The tree and the canvas read the same session, so they always select
  * the same controls.
  *
+ * It binds one double-click on ROOT (design 7.8): the double-clicked row's name becomes an
+ * inline input - the row keeps its place, the input carries the name and holds the focus. Enter
+ * applies session.renameControl with the input's text: a rename that lands closes the input and
+ * the tree re-derives from the model, the page's word saying what was renamed; a refusal puts
+ * the reason on the status line, in the page's words, and the input stays open. Esc restores:
+ * the input goes and the name stands as it was, nothing pending. A blur of the input restores
+ * the same way. An input that is already open takes no second double-click.
+ *
  * The tree is drawn again after every change of the session: renderTree subscribes with
- * session.subscribe and draws once at once. destroy() removes the click listener, stops the
- * subscription and empties ROOT; it is idempotent.
+ * session.subscribe and draws once at once. destroy() removes the click and double-click
+ * listeners, stops the subscription and empties ROOT; it is idempotent.
  */
 export function renderTree(root, session) {
     let stopped = false;
     const cmpCount = root.ownerDocument.getElementById('cmpCount');
+    let editing = null;         // { editor, name } while an inline rename is open
 
     function draw() {
         if (stopped) return;
         const model = session.current();
+        // An open inline rename does not survive a redraw: the editor is detached, the edit
+        // was never applied, and the tree shows the name as it stands.
+        if (editing !== null) {
+            const editor = editing.editor;
+            editing = null;
+            editor.removeEventListener('keydown', onEditorKey);
+            editor.removeEventListener('blur', onEditorBlur);
+        }
         if (model === null) {
             if (cmpCount !== null) cmpCount.textContent = '';
             root.replaceChildren();
@@ -115,8 +133,80 @@ export function renderTree(root, session) {
         scrollToControl(root.ownerDocument, name);
     }
 
+    // One double-click on a row: the row's name span becomes the inline input. The click
+    // listener has already selected the control - the input edits the name it shows.
+    function onDblClick(event) {
+        if (stopped || editing !== null) return;
+        const row = event.target.closest('.trow');
+        if (row === null || !root.contains(row)) return;
+        const name = row.dataset.tree;
+        const model = session.current();
+        if (model === null || typeof name !== 'string' || name === '') return;
+        if (!model.controls.some((entry) => entry.name === name)) return;
+        const nameSpan = [...row.children].find((child) => child.tagName === 'SPAN'
+            && child.previousElementSibling !== null
+            && child.previousElementSibling.className.startsWith('mi '));
+        if (nameSpan === undefined) return;
+        const editor = root.ownerDocument.createElement('input');
+        editor.className = 'tree-rename';
+        editor.value = name;
+        editor.setAttribute('aria-label', '重命名控件');
+        nameSpan.replaceWith(editor);
+        editing = { editor, name };
+        editor.addEventListener('keydown', onEditorKey);
+        editor.addEventListener('blur', onEditorBlur);
+        editor.focus();
+        editor.select();
+    }
+
+    // One key in the inline input: Enter applies the rename through session.renameControl -
+    // a landing rename closes the input (the announce redraws the tree from the model), a
+    // refusal keeps it open and says the reason on the status line. Esc restores, as a blur
+    // does. The same text as the name, or no text at all, is a restore: nothing to rename.
+    function onEditorKey(event) {
+        if (editing === null) return;
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            const from = editing.name;
+            const to = editing.editor.value.trim();
+            if (to === '' || to === from) {
+                endEditing();
+                return;
+            }
+            const answer = session.renameControl(from, to);
+            if (answer.ok !== true) {
+                say(root, structuralRefusalZh(answer.why));
+                return;                     // the input stays open, the reason on the bar
+            }
+            // the rename's announce has already redrawn the tree (and taken the input down)
+            say(root, `已重命名 ${from} 为 ${to}，未保存`);
+            endEditing();
+            return;
+        }
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            endEditing();
+        }
+    }
+
+    function onEditorBlur() {
+        endEditing();
+    }
+
+    // Taking the inline input down, every way it ends: the listeners with it, and the tree
+    // drawn again - the announce of a landing rename has already drawn it.
+    function endEditing() {
+        if (editing === null) return;
+        const editor = editing.editor;
+        editing = null;
+        editor.removeEventListener('keydown', onEditorKey);
+        editor.removeEventListener('blur', onEditorBlur);
+        draw();
+    }
+
     const unsubscribe = session.subscribe(draw);
     root.addEventListener('click', onClick);
+    root.addEventListener('dblclick', onDblClick);
     draw();
 
     return {
@@ -124,6 +214,7 @@ export function renderTree(root, session) {
             if (stopped) return;
             stopped = true;
             root.removeEventListener('click', onClick);
+            root.removeEventListener('dblclick', onDblClick);
             unsubscribe();
             root.replaceChildren();
         },
