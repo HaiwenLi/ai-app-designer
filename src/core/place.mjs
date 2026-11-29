@@ -14,10 +14,13 @@ const MIN_DRAWABLE = 20;
 
 /**
  * The placeable leaves of the palette, one row per kind and variant the drop may create. A leaf
- * is placeable when a committed fixture pins its typed declaration class (the class MATLAB
- * enforces on the property declaration - a wrong class passes checkcode and fails only when the
- * app runs) and its inspector table is not empty. Every row's class is pinned by the fixture
- * and line its pinnedAt names - never another value:
+ * is placeable when its inspector table is not empty and its typed declaration class - the
+ * class MATLAB enforces on the property declaration, a wrong one passing checkcode and failing
+ * only when the app runs - is pinned: by a committed fixture, or by a row the owner approved
+ * and the plan records, each such class verified against the release's own documentation
+ * before the ruling (2026-11-29; Decision K's substance holds - never an unverified class).
+ * Every row's pinnedAt names its pin - the fixture's file and line, or the owner-approved
+ * date - and the class is never another value:
  *
  *   type           variant  class                              base         pinned at
  *   uibutton       push     matlab.ui.control.Button           Button       tests/fixtures/AApp.m:15
@@ -34,20 +37,33 @@ const MIN_DRAWABLE = 20;
  *   uiradiobutton  -        matlab.ui.control.RadioButton      RadioButton  tests/fixtures/AApp.m:20
  *   uibuttongroup  -        matlab.ui.container.ButtonGroup    ButtonGroup  tests/fixtures/AApp.m:19
  *   uislider       -        matlab.ui.control.Slider           Slider       tests/fixtures/AApp.m:91
+ *   uilistbox      -        matlab.ui.control.ListBox          ListBox      owner-approved 2026-11-29
+ *   uiimage        -        matlab.ui.control.Image            Image        owner-approved 2026-11-29
+ *   uihyperlink    -        matlab.ui.control.Hyperlink        Hyperlink    owner-approved 2026-11-29
+ *   uispinner      -        matlab.ui.control.Spinner          Spinner      owner-approved 2026-11-29
+ *   uiswitch       -        matlab.ui.control.Switch           Switch       owner-approved 2026-11-29
+ *   uidatepicker   -        matlab.ui.control.DatePicker       DatePicker   owner-approved 2026-11-29
+ *   uitable        -        matlab.ui.control.Table            Table        owner-approved 2026-11-29
+ *   uitree         -        matlab.ui.container.Tree           Tree         owner-approved 2026-11-29
+ *   uilamp         -        matlab.ui.control.Lamp             Lamp         owner-approved 2026-11-29
+ *   uigauge        -        matlab.ui.control.Gauge            Gauge        owner-approved 2026-11-29
+ *   uiknob         -        matlab.ui.control.Knob             Knob         owner-approved 2026-11-29
  *
  * arg is the extra positional argument the creation line carries ('State' and 'numeric', the
  * words the release takes; the other kinds create from the parent alone). textProp and
  * textValue are the default text the block of the operation writes - a kind whose identity is
- * its text - where the table has one ('Button', 'State Button', 'Label', 'CheckBox', and the
- * tab's 'Tab'; a uitab has no Text property, its text is its Title). The tab of a new Tab Group
- * is its own row: a tab group is one operation with two components, the group and its tab.
+ * its text - where the table has one ('Button', 'State Button', 'Label', 'CheckBox', the
+ * hyperlink's 'Hyperlink', and the tab's 'Tab'; a uitab has no Text property, its text is its
+ * Title). The tab of a new Tab Group is its own row: a tab group is one operation with two
+ * components, the group and its tab.
  *
- * Not placeable, and answered with null: uilistbox and the ten kinds Task 33 added (no
- * committed fixture pins their class), uigridlayout (a grid is never a parent, and a grid the
- * tool placed would leave its children unsolved and undraggable), and the uifigure (it is the
- * root itself). The refusal wording is the page's concern. The three of the owner's amendment
- * (2026-11-29, Task 41) - uiradiobutton, uibuttongroup and uislider - left this list when
- * their inspector tables stopped being empty; their classes were already pinned above.
+ * Not placeable, and answered with null: uigridlayout alone among the leaves (a grid is never
+ * a parent, and a grid the tool placed would leave its children unsolved and undraggable),
+ * and the uifigure (it is the root itself). The refusal wording is the page's concern. The
+ * three of the owner's first amendment (2026-11-29, Task 41) - uiradiobutton, uibuttongroup
+ * and uislider - left this list when their inspector tables stopped being empty; the eleven of
+ * the second (2026-11-29, Task 42) joined when the owner approved their classes, so 25 of the
+ * 26 leaves place today and only the grid refuses.
  */
 const PLACEABLE = [
     Object.freeze({
@@ -126,6 +142,67 @@ const PLACEABLE = [
         type: 'uislider', variant: '', class: 'matlab.ui.control.Slider',
         base: 'Slider', arg: '', textProp: '', textValue: '',
         pinnedAt: 'AApp.m:91',
+    }),
+    // The eleven of the owner's second amendment (2026-11-29, Task 42): each class verified
+    // against the release's documentation and App Designer's generated code before he ruled,
+    // and the plan entry of 2026-11-29 is the citation - no fixture line exists for these.
+    // uiswitch is the default creation (the style words stay unpinned - Task 33's one-variant
+    // table stands); uitree is the container namespace, both sources agreeing; uigauge is the
+    // default circular style; uiknob the default continuous.
+    Object.freeze({
+        type: 'uilistbox', variant: '', class: 'matlab.ui.control.ListBox',
+        base: 'ListBox', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uiimage', variant: '', class: 'matlab.ui.control.Image',
+        base: 'Image', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uihyperlink', variant: '', class: 'matlab.ui.control.Hyperlink',
+        base: 'Hyperlink', arg: '', textProp: 'Text', textValue: "'Hyperlink'",
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uispinner', variant: '', class: 'matlab.ui.control.Spinner',
+        base: 'Spinner', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uiswitch', variant: '', class: 'matlab.ui.control.Switch',
+        base: 'Switch', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uidatepicker', variant: '', class: 'matlab.ui.control.DatePicker',
+        base: 'DatePicker', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uitable', variant: '', class: 'matlab.ui.control.Table',
+        base: 'Table', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uitree', variant: '', class: 'matlab.ui.container.Tree',
+        base: 'Tree', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uilamp', variant: '', class: 'matlab.ui.control.Lamp',
+        base: 'Lamp', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uigauge', variant: '', class: 'matlab.ui.control.Gauge',
+        base: 'Gauge', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
+    }),
+    Object.freeze({
+        type: 'uiknob', variant: '', class: 'matlab.ui.control.Knob',
+        base: 'Knob', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'owner-approved 2026-11-29',
     }),
 ].map((row) => Object.freeze(row));
 

@@ -99,9 +99,10 @@ async function pressAddCallback(tool, tree, method) {
     })()`);
 }
 
-// The eleven placeable leaves of the palette (src/core/place.mjs PLACEABLE): the selector that
-// arms each, the kind it places, the creation arg that names a variant when there is one, and
-// the text property the placement writes when there is one.
+// The leaves of the first slices that this blank round trip places (their PLACEABLE rows are
+// pinned by committed fixtures; the amendment kinds' round trips live in place.test.mjs):
+// the selector that arms each, the kind it places, the creation arg that names a variant when
+// there is one, and the text property the placement writes when there is one.
 const LEAVES = [
     { selector: '[data-kind="uibutton"]', kind: 'uibutton', variant: 'push', arg: null,
         textProp: 'Text', textValue: "'Button'" },
@@ -214,7 +215,7 @@ test('New refuses a base name that is not a legal MATLAB identifier', async (t) 
         'the name never reached the writer');
 });
 
-test('every placeable leaf placed on the blank app round-trips', async (t) => {
+test("the first slices' leaves placed on the blank app round-trip", async (t) => {
     const text = blankAppTemplate('RoundTripApp');
     const tool = await startTool({ filePath: await writeTempFile('RoundTripApp.m', text) });
     t.after(() => tool.close());

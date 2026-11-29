@@ -42,9 +42,13 @@
  * after its family sibling: uiradiobutton 84x22, the checkbox sibling's; uibuttongroup
  * 320x240, the panel sibling's; uislider 100x22, the spinner sibling's (a slider's 3 px
  * track height, spec 9.6, would sit under the 10x10 minimum the page enforces on a position
- * edit). The remaining kinds carry no size because a drop never creates them: the uifigure
- * is the root itself, a uitab is placed by its tab group, a uigridlayout is never a parent,
- * and uilistbox is not placeable (no committed fixture pins its declaration class).
+ * edit). uilistbox carries the builder's choice 100x100 since Task 42 (2026-11-29), when the
+ * owner approved its class and the kind became placeable: the HTML UI component family's
+ * documented default is [100 100 100 100] where the doc names one (image, html), the ListBox
+ * page names none reachable to us, and the sibling controls' 100 px width is the family look.
+ * The remaining kinds carry no size because a drop never creates them: the uifigure
+ * is the root itself, a uitab is placed by its tab group, and a uigridlayout is never a
+ * parent.
  *
  * Variants of the ten (R2021b): a uiknob is continuous (default) or discrete, a uigauge
  * circular (default), linear, ninetydegree or semicircular; propertyTable resolves those
@@ -75,7 +79,10 @@ export const KINDS = Object.freeze({
     // (spec 9.6) would sit under the 10x10 minimum the page enforces on a position edit
     uislider: Object.freeze({ container: null, draw: 'slider', size: [100, 22] }),
     uitextarea: Object.freeze({ container: null, draw: 'textarea', size: [150, 60] }),
-    uilistbox: Object.freeze({ container: null, draw: 'listbox' }),
+    // the builder's choice 100x100: the HTML UI component family's documented default is
+    // [100 100 100 100] where the doc names one (image, html), the ListBox page names none
+    // reachable to us, and the sibling controls' 100 px width is the family look
+    uilistbox: Object.freeze({ container: null, draw: 'listbox', size: [100, 100] }),
     uiaxes: Object.freeze({ container: null, draw: 'axes', size: [400, 300] }),
     uiimage: Object.freeze({ container: null, draw: 'image', size: [100, 100] }),
     uihyperlink: Object.freeze({ container: null, draw: 'hyperlink', size: [70, 22] }),

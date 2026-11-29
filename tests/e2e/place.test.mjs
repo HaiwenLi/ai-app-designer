@@ -18,6 +18,7 @@ import { parseComponents } from '../../src/core/parseComponents.mjs';
 import { rectsOf, positionOf, literalOf } from '../../src/core/rectsOf.mjs';
 import { controlRects } from '../../src/core/controlRects.mjs';
 import { makeAddControl, findAddControlAnchors, addControlLines } from '../../src/core/place.mjs';
+import { KINDS } from '../../src/core/kinds.mjs';
 
 // The words the status line shows while the tool is armed and after a place.
 const ARMED = (word) => `在画布上单击放置${word}，Esc 取消`;
@@ -748,4 +749,524 @@ test('a click on 滑块 places a slider and its typed position saves byte-exact'
     assert.equal(control.type, 'uislider');
     assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
     assert.deepEqual(positionOf(control), saved.position);
+});
+
+// The eleven kinds of the owner's second amendment (Task 42, 2026-11-29): one click-place
+// round trip each, on canvas_app's free canvas - arm, click, the draft selected, saved, and
+// the file read back byte-exact. The default size a case names comes from KINDS - no size
+// literal stands in a test.
+test('a click on 列表框 places a list box and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uilistbox"]');
+    assert.equal((await stateOf(tool)).status, ARMED('列表框'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    // the draft, selected, at the kind's default size from the table
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uilistbox', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'ListBox');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['ListBox']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'ListBox'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uilistbox.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    // saved: the declaration and the block byte-exact, the file otherwise untouched
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.ListBox = uilistbox(app.UIFigure);'),
+        'the creation names the figure');
+
+    // the file read again holds the list box
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'ListBox');
+    assert.equal(control.type, 'uilistbox');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 图像 places an image and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uiimage"]');
+    assert.equal((await stateOf(tool)).status, ARMED('图像'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uiimage', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Image');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Image']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Image'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uiimage.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Image = uiimage(app.UIFigure);'),
+        'the creation names the figure');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Image');
+    assert.equal(control.type, 'uiimage');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 超链接 places a hyperlink whose default text saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uihyperlink"]');
+    assert.equal((await stateOf(tool)).status, ARMED('超链接'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uihyperlink', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Hyperlink');
+    assert.deepEqual(op.components[0].props, [{ name: 'Text', value: "'Hyperlink'" }],
+        'the row\'s default display text rides in the operation');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Hyperlink']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Hyperlink'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uihyperlink.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Hyperlink = uihyperlink(app.UIFigure);'),
+        'the creation names the figure');
+    assert.ok(afterText.includes("app.Hyperlink.Text = 'Hyperlink';"),
+        "the default text line the row pins");
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Hyperlink');
+    assert.equal(control.type, 'uihyperlink');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.equal(literalOf(control, 'Text'), 'Hyperlink', 'the default display text');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 微调器 places a spinner and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uispinner"]');
+    assert.equal((await stateOf(tool)).status, ARMED('微调器'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uispinner', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Spinner');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Spinner']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Spinner'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uispinner.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Spinner = uispinner(app.UIFigure);'),
+        'the creation names the figure');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Spinner');
+    assert.equal(control.type, 'uispinner');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 开关 places a switch and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uiswitch"]');
+    assert.equal((await stateOf(tool)).status, ARMED('开关'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uiswitch', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Switch');
+    assert.deepEqual(op.components[0].props, [],
+        'the style words stay unpinned: the creation carries no property line');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Switch']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Switch'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uiswitch.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Switch = uiswitch(app.UIFigure);'),
+        'the creation names the figure');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Switch');
+    assert.equal(control.type, 'uiswitch');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 日期选择器 places a date picker and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uidatepicker"]');
+    assert.equal((await stateOf(tool)).status, ARMED('日期选择器'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uidatepicker', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'DatePicker');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['DatePicker']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'DatePicker'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uidatepicker.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.DatePicker = uidatepicker(app.UIFigure);'),
+        'the creation names the figure');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'DatePicker');
+    assert.equal(control.type, 'uidatepicker');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 表 places a table and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uitable"]');
+    assert.equal((await stateOf(tool)).status, ARMED('表'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uitable', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Table');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Table']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Table'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uitable.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Table = uitable(app.UIFigure);'),
+        'the creation names the figure');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Table');
+    assert.equal(control.type, 'uitable');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 树 places a tree and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uitree"]');
+    assert.equal((await stateOf(tool)).status, ARMED('树'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uitree', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Tree');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Tree']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Tree'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uitree.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Tree = uitree(app.UIFigure);'),
+        'the creation names the figure, the container namespace notwithstanding');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Tree');
+    assert.equal(control.type, 'uitree');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 灯 places a lamp and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uilamp"]');
+    assert.equal((await stateOf(tool)).status, ARMED('灯'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uilamp', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Lamp');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Lamp']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Lamp'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uilamp.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Lamp = uilamp(app.UIFigure);'),
+        'the creation names the figure');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Lamp');
+    assert.equal(control.type, 'uilamp');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 仪表 places a gauge and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uigauge"]');
+    assert.equal((await stateOf(tool)).status, ARMED('仪表'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uigauge', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Gauge');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Gauge']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Gauge'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uigauge.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Gauge = uigauge(app.UIFigure);'),
+        'the creation names the figure, the default circular style');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Gauge');
+    assert.equal(control.type, 'uigauge');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
+});
+
+test('a click on 旋钮 places a knob and saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uiknob"]');
+    assert.equal((await stateOf(tool)).status, ARMED('旋钮'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uiknob', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Knob');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Knob']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Knob'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), KINDS.uiknob.size,
+        'the default size is the kind table\'s');
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, op));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(op, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Knob = uiknob(app.UIFigure);'),
+        'the creation names the figure, the default continuous style');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Knob');
+    assert.equal(control.type, 'uiknob');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), op.position);
 });

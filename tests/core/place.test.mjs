@@ -53,7 +53,7 @@ function clampedPosition(size, draw, point) {
     return [x, y, w, h];
 }
 
-test('the fourteen leaves are placeable and the twelve are not', async () => {
+test('the twenty-five leaves are placeable and the one is not', async () => {
     const lines = (await fixtureText('AApp.m')).split(/\r?\n/);
     const leaves = [
         ['uibutton', 'push'], ['uibutton', 'state'], ['uilabel', ''],
@@ -62,19 +62,42 @@ test('the fourteen leaves are placeable and the twelve are not', async () => {
         ['uitabgroup', ''], ['uiaxes', ''],
         // the three of the owner's amendment (2026-11-29, Task 41)
         ['uiradiobutton', ''], ['uibuttongroup', ''], ['uislider', ''],
+        // the eleven of the owner's second amendment (2026-11-29, Task 42)
+        ['uilistbox', ''], ['uiimage', ''], ['uihyperlink', ''], ['uispinner', ''],
+        ['uiswitch', ''], ['uidatepicker', ''], ['uitable', ''], ['uitree', ''],
+        ['uilamp', ''], ['uigauge', ''], ['uiknob', ''],
     ];
     const bases = ['Button', 'StateButton', 'Label', 'EditField', 'EditField', 'DropDown',
         'CheckBox', 'TextArea', 'Panel', 'TabGroup', 'UIAxes',
-        'RadioButton', 'ButtonGroup', 'Slider'];
+        'RadioButton', 'ButtonGroup', 'Slider',
+        'ListBox', 'Image', 'Hyperlink', 'Spinner', 'Switch', 'DatePicker', 'Table',
+        'Tree', 'Lamp', 'Gauge', 'Knob'];
+    // the classes the owner approved (the plan's entry of 2026-11-29) - no fixture pins them
+    const approvedClasses = {
+        uilistbox: 'matlab.ui.control.ListBox', uiimage: 'matlab.ui.control.Image',
+        uihyperlink: 'matlab.ui.control.Hyperlink', uispinner: 'matlab.ui.control.Spinner',
+        uiswitch: 'matlab.ui.control.Switch', uidatepicker: 'matlab.ui.control.DatePicker',
+        uitable: 'matlab.ui.control.Table', uitree: 'matlab.ui.container.Tree',
+        uilamp: 'matlab.ui.control.Lamp', uigauge: 'matlab.ui.control.Gauge',
+        uiknob: 'matlab.ui.control.Knob',
+    };
+    assert.equal(Object.keys(approvedClasses).length, 11, 'the eleven of Amendment B');
     for (let k = 0; k < leaves.length; k += 1) {
         const [type, variant] = leaves[k];
         const row = placeableOf(type, variant);
         assert.ok(row !== null, `${type} of style ${variant} is placeable`);
         assert.equal(row.base, bases[k], `the base name of ${type} is ${bases[k]}`);
-        const [file, lineText] = row.pinnedAt.split(':');
-        const line = lines[Number(lineText) - 1];
-        assert.ok(line.includes(row.class),
-            `the class of ${type} is pinned by ${file} line ${lineText}, which reads: ${line.trim()}`);
+        if (row.pinnedAt.startsWith('owner-approved')) {
+            assert.equal(row.pinnedAt, 'owner-approved 2026-11-29',
+                `the class of ${type} is pinned by the owner's approval, recorded in the plan`);
+            assert.equal(row.class, approvedClasses[type],
+                `the class of ${type} is the one the owner approved`);
+        } else {
+            const [file, lineText] = row.pinnedAt.split(':');
+            const line = lines[Number(lineText) - 1];
+            assert.ok(line.includes(row.class),
+                `the class of ${type} is pinned by ${file} line ${lineText}, which reads: ${line.trim()}`);
+        }
     }
 
     // the tab of the tab group is pinned by its own fixture line
@@ -86,13 +109,13 @@ test('the fourteen leaves are placeable and the twelve are not', async () => {
     // a missing variant is the kind's own default
     assert.equal(placeableOf('uibutton').base, 'Button');
     assert.equal(placeableOf('uieditfield').class, 'matlab.ui.control.TextEditField');
+    assert.equal(placeableOf('uilistbox').base, 'ListBox');
 
-    // the twelve that refuse since the owner's amendment (the three of it joined the
-    // placeable leaves), and the figure, which is the root itself
-    const refused = ['uilistbox', 'uigridlayout',
-        'uiimage', 'uihyperlink', 'uispinner', 'uiswitch', 'uidatepicker', 'uitable',
-        'uitree', 'uilamp', 'uigauge', 'uiknob', 'uifigure'];
-    assert.equal(refused.length, 13, 'the twelve refusals plus the figure');
+    // the one leaf that refuses since the owner's second amendment (2026-11-29, Task 42) -
+    // the twelve of the first recount joined the placeable leaves - and the figure, which is
+    // the root itself
+    const refused = ['uigridlayout', 'uifigure'];
+    assert.equal(refused.length, 2, 'the one refusal plus the figure');
     for (const type of refused) {
         assert.equal(placeableOf(type, ''), null, `${type} is not placeable`);
     }
@@ -459,6 +482,46 @@ test("the rectangle is clamped inside the parent's drawable area", async () => {
     });
     assert.equal(leaf, null);
     assert.match(leafReason, /not a container that positions its children by pixels/);
+});
+
+test('a drop on one of the eleven amendment kinds refuses as on every leaf', () => {
+    // a leaf is no parent that positions its children by pixels, whatever its kind: the
+    // ListBox of Amendment B refuses the drop that names it, and so does the tree, whose
+    // class sits in the container namespace - the container of a file's parent chain is a
+    // uipanel or a uitab alone
+    const text = [
+        'classdef LeafApp < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        ListBox',
+        '        Tree',
+        '    end',
+        '',
+        '    methods (Access = public)',
+        '',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.UIFigure.Position = [100 100 400 300];',
+        '            app.ListBox = uilistbox(app.UIFigure);',
+        '            app.ListBox.Position = [40 40 100 100];',
+        '            app.Tree = uitree(app.UIFigure);',
+        '            app.Tree.Position = [200 40 120 100];',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+    const m = modelOf(text);
+    const [op, reason] = makeAddControl(m, {
+        type: 'uibutton', variant: 'push', parent: 'ListBox', point: [60, 60],
+    });
+    assert.equal(op, null);
+    assert.match(reason, /not a container that positions its children by pixels/);
+    const [treeOp, treeReason] = makeAddControl(m, {
+        type: 'uibutton', variant: 'push', parent: 'Tree', point: [240, 60],
+    });
+    assert.equal(treeOp, null);
+    assert.match(treeReason, /not a container that positions its children by pixels/);
 });
 
 test('the components anchor never lands after the line that shows the figure', async () => {
