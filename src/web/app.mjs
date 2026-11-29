@@ -456,16 +456,28 @@ async function openFromDialog() {
     }
 }
 
-// 新建空白应用 (Task 38, design 7.7): the server's dialog in the save mode asks for the path -
-// the native SaveFileDialog with its overwrite prompt stays, and the tool refuses an existing
-// answer at the writer. The page takes the base name, refuses a name that is not a legal MATLAB
-// class name before any bytes are built, writes the skeleton template through POST /api/new, and
-// opens the window on the answer exactly the way 打开 opens its answer. A refusal's message
-// reaches the diagnostics and, while the empty state stands, its box, failOpen's way.
+// 新建空白应用 (Task 38, design 7.7), and, since the amendment of 2026-11-29 (Task 43), the
+// toolbar's 新建 too: both entries run this one flow. The server's dialog in the save mode asks
+// for the path - the native SaveFileDialog with its overwrite prompt stays, and the tool refuses
+// an existing answer at the writer. The page takes the base name, refuses a name that is not a
+// legal MATLAB class name before any bytes are built, writes the skeleton template through
+// POST /api/new, and opens the window on the answer exactly the way 打开 opens its answer. A
+// refusal's message reaches the diagnostics and, while the empty state stands, its box,
+// failOpen's way. A file open with edits pending asks first (the guard below).
 async function newFromDialog() {
     if (opening) return;
     opening = true;
     try {
+        // The dirty guard (Task 43): the reload path's own 重新应用/放弃 ask. Pending records and
+        // an unsaved draft alike sit in session.pending, so one check covers both. 放弃 throws
+        // the records away and the flow runs on; 重新应用 keeps them and cancels the flow; 取消
+        // (Esc) cancels. The empty state arrives here with nothing pending, so its New never
+        // asks.
+        if (session.pending.size > 0) {
+            const choice = await confirmReload(document.body);
+            if (choice !== 'discard') return;
+            session.revert();
+        }
         const answer = await client.dialog({ mode: 'save' });
         if (answer === null || typeof answer !== 'object' || typeof answer.path !== 'string') {
             clearOpenError();      // { path: null } - the owner cancelled the dialog
@@ -704,6 +716,13 @@ document.getElementById('btnSave').addEventListener('click', () => {
 // 打开 button makes, with its one-ask-at-a-time guard. openRecent guards the same way.
 document.getElementById('btnOpen').addEventListener('click', () => {
     void openFromDialog();
+});
+
+// 新建 (#btnNew, the amendment of 2026-11-29, Task 43): the same New flow the empty state's own
+// 新建空白应用 button runs, dirty guard included. Always enabled - a new app is valid with no
+// file and with one open - and no shortcut key: the spec names none.
+document.getElementById('btnNew').addEventListener('click', () => {
+    void newFromDialog();
 });
 
 // 撤销 and 重做, and the three keys that are them: Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo.
