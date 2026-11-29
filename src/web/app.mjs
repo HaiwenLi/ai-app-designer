@@ -54,6 +54,12 @@
  * disabled property and the grey of the mock come and go together - and a click on them is an
  * undo or a redo. The status line says 已撤销 and 已重做.
  *
+ * 上移一层 (#btnLayerUp) and 下移一层 (#btnLayerDown) are the two buttons of the draw order
+ * (design 7.5): they ride the selection - enabled while the primary is a movable, placed control
+ * of the file, disabled on nothing, a draft, a grid-placed child and a tab, through the drag's
+ * own canMove - and a click on them is session.reorderControl's op, whose words the command path
+ * of commands.mjs says on the status line.
+ *
  * Nothing else is written anywhere; an open only reads the file.
  */
 import { createClient } from './client.mjs';
@@ -70,7 +76,7 @@ import { confirmSave, confirmReload, confirmJournal, showEmptyState } from './di
 import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
 import { bindReload } from './reload.mjs';
 import { journalKey, readJournal, writeJournal, clearJournal } from './journal.mjs';
-import { positionOf } from '../core/rectsOf.mjs';
+import { positionOf, canMove } from '../core/rectsOf.mjs';
 import { blankAppBytes, classNameIsLegal } from '../core/blankTemplate.mjs';
 
 const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App Designer 导出风格的 app';
@@ -125,6 +131,8 @@ const docDot = document.querySelector('.doctab .dot');
 const paletteCount = document.getElementById('palCount');
 const undoButton = document.getElementById('btnUndo');
 const redoButton = document.getElementById('btnRedo');
+const layerUpButton = document.getElementById('btnLayerUp');
+const layerDownButton = document.getElementById('btnLayerDown');
 let status = '';
 let snapText = '';
 let empty = null;               // the empty state's layer (Task 30), or null once a file opened
@@ -164,6 +172,12 @@ function render() {
     setEnabled(undoButton, view.canUndo === true);
     setEnabled(redoButton, view.canRedo === true);
 
+    // The two layer buttons ride the selection: enabled while the primary is a movable, placed
+    // control of the file (design 7.5).
+    const layers = layerButtonsEnabled(view);
+    setEnabled(layerUpButton, layers);
+    setEnabled(layerDownButton, layers);
+
     const fields = primaryFields(view);
     bar.update({
         name: view.name,
@@ -187,6 +201,30 @@ function setEnabled(button, enabled) {
     if (button === null) return;
     button.disabled = !enabled;
     button.classList.toggle('off', !enabled);
+}
+
+// ===========================================================================
+// The two layer buttons' rule (design 7.5): they enable while the primary selection - the last
+// name picked - is a movable, placed control of the file. Movable is canMove, the drag's own
+// word - the one definition the commands and the gestures share - so a tab, a grid-placed
+// child, a control with no Position and the figure keep the buttons down; a draft - a control
+// a pending placement holds, which no drag may move either - keeps them down as well, for its
+// order in the file is the placement's to settle at the save. Nothing selected keeps them down.
+function layerButtonsEnabled(view) {
+    if (view.selection.length === 0) return false;
+    const name = view.selection[view.selection.length - 1];
+    const model = session.current();
+    const control = model === null ? undefined : model.controls.find((entry) => entry.name === name);
+    if (control === undefined || !canMove(control)) return false;
+    for (const op of session.pending.values()) {
+        if (op !== null && typeof op === 'object' && op.kind === 'addControl'
+                && Array.isArray(op.components)
+                && op.components.some((comp) => comp !== null && typeof comp === 'object'
+                    && comp.name === name)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // ===========================================================================

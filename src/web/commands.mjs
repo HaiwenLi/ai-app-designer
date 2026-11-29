@@ -5,9 +5,9 @@ import { alignRects } from '../core/alignRects.mjs';
 import { distributeRects } from '../core/distributeRects.mjs';
 import { canMove } from '../core/rectsOf.mjs';
 import { parentKey } from '../core/rectTable.mjs';
-import { placementRows, refusalFor, fileRectOf, say } from './gestures.mjs';
+import { placementRows, refusalFor, fileRectOf, say, structuralRefusalZh } from './gestures.mjs';
 
-// The ten buttons of the toolbar, by their id, and what each of them does.
+// The twelve buttons of the toolbar, by their id, and what each of them does.
 const ACTIONS = new Map([
     ['btnAlignLeft', { kind: 'align', command: 'left' }],
     ['btnAlignHCenter', { kind: 'align', command: 'hcenter' }],
@@ -19,6 +19,8 @@ const ACTIONS = new Map([
     ['btnDistV', { kind: 'distribute', axis: 'vertical' }],
     ['btnSameWidth', { kind: 'size', size: 'w' }],
     ['btnSameHeight', { kind: 'size', size: 'h' }],
+    ['btnLayerUp', { kind: 'reorder', direction: 'backward' }],
+    ['btnLayerDown', { kind: 'reorder', direction: 'forward' }],
 ]);
 
 // The sentences the page says. The page shows Chinese, so v1's English reasons are translated
@@ -61,10 +63,12 @@ export function refusalZh(reason) {
  * BIND = bindCommands(ROOT, SESSION) binds the commands of the toolbar to ROOT - the page's
  * .toolbar - and answers { destroy() }.
  *
- * One click listener stands on ROOT. A click on one of the ten buttons of the toolbar - the ones
- * index.html gives the ids #btnAlignLeft, #btnAlignHCenter, #btnAlignRight, #btnAlignTop,
- * #btnAlignVCenter, #btnAlignBottom, #btnDistH, #btnDistV, #btnSameWidth and #btnSameHeight -
- * runs the command the button names; a click on anything else is left to the page.
+ * One click listener stands on ROOT. A click on one of the twelve buttons of the toolbar - the
+ * ones index.html gives the ids #btnAlignLeft, #btnAlignHCenter, #btnAlignRight, #btnAlignTop,
+ * #btnAlignVCenter, #btnAlignBottom, #btnDistH, #btnDistV, #btnSameWidth, #btnSameHeight,
+ * #btnLayerUp and #btnLayerDown - runs the command the button names; a click on anything else
+ * is left to the page. The two layer buttons are enabled by app.mjs's rule over the selection
+ * (design 7.5), so their command runs only when the primary is a movable, placed control.
  *
  * THE RULE OF A COMMAND.
  *
@@ -88,6 +92,11 @@ export function refusalZh(reason) {
  *      pixel - and the edits of the command are one applyEdits, so that the page is drawn once
  *      and the command is one step of the history. A control whose rectangle did not change gets
  *      no edit, so the file keeps its line. A command that moved nothing says nothing.
+ *   7. The two layer buttons take the other road: the reorder is the session's own structural
+ *      op, planned at the press on the primary selection and said the structural way - the
+ *      success word names the control and the direction (「已上移 A 一层，未保存」), a refusal
+ *      goes through the structural refusals' Chinese. A structural op is not undoable and makes
+ *      no step of the history (design 3, D6).
  *
  * A refusal of applyEdits is said the way a drag says the refusal of its own edit - the first
  * reason it answers, through refusalZh, so the page shows Chinese here as everywhere else.
@@ -109,6 +118,10 @@ export function bindCommands(root, session) {
 
     // One command over the session's selection.
     function run(action) {
+        if (action.kind === 'reorder') {
+            reorder(action.direction);
+            return;
+        }
         const view = session.state();
         const selection = view.selection;
         if (selection.length === 0) {
@@ -175,6 +188,28 @@ export function bindCommands(root, session) {
     }
 
     root.addEventListener('click', onClick);
+
+    // The layer buttons' command (design 7.5, 7.8): the primary selection - the last name
+    // picked - goes to session.reorderControl, which plans the op at the press and joins it to
+    // the pending set; the file's block group moves at the save, and the canvas re-derives.
+    // Nothing selected is refused with the standing words; a refusal of the op is said the way
+    // the other structural ops say theirs, through structuralRefusalZh.
+    function reorder(direction) {
+        const selection = session.state().selection;
+        if (selection.length === 0) {
+            say(root, NO_SELECTION);
+            return;
+        }
+        const primary = selection[selection.length - 1];
+        const answer = session.reorderControl(primary, direction);
+        if (answer.ok !== true) {
+            say(root, structuralRefusalZh(answer.why));
+            return;
+        }
+        say(root, direction === 'backward'
+            ? `已上移 ${primary} 一层，未保存`
+            : `已下移 ${primary} 一层，未保存`);
+    }
 
     return {
         destroy() {
