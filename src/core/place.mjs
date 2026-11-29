@@ -4,7 +4,7 @@
 // insertions in the file.
 
 import { KINDS } from './kinds.mjs';
-import { rectsOf } from './rectsOf.mjs';
+import { rectsOf, positionOf } from './rectsOf.mjs';
 import { controlRects } from './controlRects.mjs';
 import { propertyTable } from './propertyTable.mjs';
 
@@ -535,6 +535,109 @@ export function addControlParentProblem(lines, parent, figureName) {
         }
     }
     return `the parent ${parent} is gone from the file, so the operation is skipped`;
+}
+
+/**
+ * PROBLEM = reparentParentProblem(LINES, PARENT, FIGURENAME) re-checks, at apply time, that the
+ * reparent's new parent still exists in LINES and is still in the reparent's accepting set -
+ * makeAddControl's own parent rules: the app root, the uipanels and the uitabs, the parents
+ * that position children by pixels (plan Changes, 2026-11-29, during Task 3: the set is the
+ * placement's own, tabs included). A grid and everything else refuse. PARENT is '' or '$root'
+ * for the figure, a control name otherwise. The answer is '' when the parent is good, and the
+ * skip reason otherwise.
+ *
+ * See also addControlParentProblem, makeReparentControl, rebasedPosition.
+ */
+export function reparentParentProblem(lines, parent, figureName) {
+    if (parent === '' || parent === '$root') {
+        if (figureName === undefined || figureName === '') {
+            return 'the app root is gone from the file, so the operation is skipped';
+        }
+        for (const line of lines) {
+            const hit = FIGURE_CREATION.exec(line);
+            if (hit !== null && hit[1] === figureName) return '';
+        }
+        return `the app root ${figureName} is gone from the file, so the operation is skipped`;
+    }
+    for (const line of lines) {
+        const hit = CREATION.exec(line);
+        if (hit !== null && hit[1] === parent) {
+            if (hit[2] === 'uipanel' || hit[2] === 'uitab') return '';
+            return `the parent ${parent} is not a container that positions its children by `
+                + 'pixels, so the operation is skipped';
+        }
+    }
+    return `the file has no control ${parent} to place the control in, so the operation is skipped`;
+}
+
+/**
+ * [POSITION, REASON] = rebasedPosition(MODEL, NAME, PARENT) re-expresses the control NAME's
+ * Position, as the file holds it, in the frame of its NEW parent PARENT - the frame math the
+ * canvas draws with, applied to writing (the v2 design's 7.4). PARENT is '' or '$root' for the
+ * figure, a control name otherwise; only a parent in the reparent's accepting set is taken here
+ * (reparentParentProblem says which), and the caller refuses the rest before it calls.
+ *
+ * The re-expression, stated once: the file stores Position relative to the DRAWABLE origin of
+ * the control's parent, so the control's origin in the app root's frame is the old parent's
+ * absolute drawable origin plus the stored Position; the new Position is that origin less the
+ * new parent's absolute drawable origin, the size carried through unchanged:
+ *
+ *   rootOrigin(1:2) = oldDraw(1:2) + oldPosition(1:2)
+ *   position        = [rootOrigin(1) - newDraw(1), rootOrigin(2) - newDraw(2), 3:4]
+ *
+ * The origins are the rows controlRects answers for rectsOf(model) - the same table the canvas
+ * draws with; positionOf's reading is the one the whole tool shares. [null, reason] when the
+ * frames cannot be computed: a control without a literal Position, or a parent on the way with
+ * no drawable area in the file. The model given is never changed.
+ *
+ * Errors:
+ *   BadModel  the argument is not the model parseComponents answered (rectsOf refuses it).
+ *
+ * See also reparentParentProblem, makeAddControl, rectsOf, controlRects, positionOf.
+ */
+export function rebasedPosition(model, name, parent) {
+    const refuse = (reason) => [null, reason];
+    const control = model.controls.find((entry) => entry.name === name);
+    if (control === undefined) {
+        return refuse(`the file does not create a control called ${name}, so no operation can name it`);
+    }
+    const oldPosition = positionOf(control);
+    if (oldPosition === null) {
+        return refuse(`the control ${name} has no Position line`);
+    }
+
+    // the rows, absolute in app-root pixels - the table the canvas draws with
+    const absolute = controlRects(rectsOf(model));
+    const figure = model.controls.find((entry) => entry.type === 'uifigure');
+    const figureName = figure === undefined ? '' : figure.name;
+    const isRoot = (value) => value === '' || value === '$root' || value === figureName;
+
+    // the OLD parent's drawable origin, absolute. A parent whose row the table does not hold,
+    // or that holds no drawable area, refuses: the frame the Position is measured from is not
+    // known, so no re-expression can be computed.
+    const oldRow = isRoot(control.parent)
+        ? absolute.find((row) => row.name === '$root')
+        : absolute.find((row) => row.name === control.parent);
+    if (oldRow === undefined
+            || [oldRow.drawX, oldRow.drawY].some((value) => typeof value !== 'number')) {
+        return refuse(`the parent ${control.parent === '' ? 'the app root' : control.parent} `
+            + 'has no drawable area in the file, so the reparent is refused');
+    }
+
+    // the NEW parent's drawable origin, absolute - the '$root' row for the figure
+    const newRow = isRoot(parent)
+        ? absolute.find((row) => row.name === '$root')
+        : absolute.find((row) => row.name === parent);
+    if (newRow === undefined
+            || [newRow.drawX, newRow.drawY].some((value) => typeof value !== 'number')) {
+        return refuse(`the parent ${parent} has no drawable area in the file, so the reparent is refused`);
+    }
+
+    // the re-expression itself: through the root frame, then into the new parent's frame
+    const rootX = oldRow.drawX + oldPosition[0];
+    const rootY = oldRow.drawY + oldPosition[1];
+    const position = [rootX - newRow.drawX, rootY - newRow.drawY, oldPosition[2], oldPosition[3]];
+    return [position, ''];
 }
 
 // ===========================================================================

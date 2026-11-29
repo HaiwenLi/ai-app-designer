@@ -486,6 +486,105 @@ export function makeRenameControl(model, from, to) {
 }
 
 // ===========================================================================
+// Plan the reparent of a control - the parent argument and the rebased Position.
+//
+// [null, reason] when the reparent cannot be made; [{ kind: 'reparentControl', name, parent },
+// ''] when it can. The Position is NOT carried in the op: it is computed at apply, from both
+// frames (rebasedPosition in place.mjs). The creation block stays in its sequence (decision D4
+// of the v2 design - App Designer exports keep the creations flat), so the apply rewrites the
+// parent argument and the Position line in place and no line moves.
+//
+// The new parent must be in the accepting set - makeAddControl's own parent rules: the app
+// root, the uipanels and the uitabs, the parents that position children by pixels (plan
+// Changes, 2026-11-29, during Task 3: the original "a tab refuses" line was a plan-text
+// error - the set is the placement's own). A grid and everything else refuse with the
+// standing words. A control
+// that is placed by a grid refuses (its place is the grid's, makeSetPosition's words), a
+// control without a Position line refuses (nothing to rebase - a tab refuses here, whose place
+// is its group's), and a later unowned statement that assigns the Position refuses as
+// makeSetPosition's does. A move into the control itself or one of its descendants refuses:
+// the file would error at run time and the frame tables would cycle.
+//
+// PARENT is '' or '$root' for the figure; the op carries '' for it, as makeAddControl's op does.
+export function makeReparentControl(model, name, parent) {
+    let op = null;
+    let reason = '';
+
+    if (typeof name !== 'string' || name === '') {
+        reason = 'the reparent must be given the name of the control to reparent';
+        return [op, reason];
+    }
+    if (typeof parent !== 'string') {
+        reason = "the reparent must be given the new parent's name as text";
+        return [op, reason];
+    }
+
+    if (findControl(model, name) < 0) {
+        reason = `the file does not create a control called ${name}, so no operation can name it`;
+        return [op, reason];
+    }
+    const control = model.controls.find((entry) => entry.name === name);
+
+    if (control.type === 'uifigure') {
+        reason = `the control ${name} is the app root itself, so the reparent is refused`;
+        return [op, reason];
+    }
+    if (control.gridPlaced) {
+        reason = `the control ${name} is placed by a grid, so it has no position of its own`;
+        return [op, reason];
+    }
+
+    // the Position line, the last assignment by line number, never by matching text - the line
+    // the apply rewrites; a later unowned statement that assigns it would override the rebase
+    // at run time, as for makeSetPosition
+    const positionProps = control.props.filter((prop) => prop.name === 'Position');
+    if (positionProps.length === 0) {
+        reason = `the control ${name} has no Position line`;
+        return [op, reason];
+    }
+    const line = Math.max(...positionProps.map((prop) => prop.line));
+    const later = laterUnownedAssignment(model, name, 'Position', line);
+    if (later !== 0) {
+        reason = `a later statement (line ${later}) assigns ${name}.Position a value that is `
+            + 'not a literal, so this edit could be overridden at run time';
+        return [op, reason];
+    }
+
+    // the new parent, and the accepting set
+    const isRoot = parent === '' || parent === '$root';
+    if (!isRoot) {
+        const parentControl = model.controls.find((entry) => entry.name === parent);
+        if (parentControl === undefined) {
+            reason = `the file has no control ${parent} to place the control in, so the `
+                + 'reparent is refused';
+            return [op, reason];
+        }
+        if (parentControl.type !== 'uipanel' && parentControl.type !== 'uitab') {
+            reason = `the parent ${parent} is not a container that positions its children by `
+                + 'pixels, so the reparent is refused';
+            return [op, reason];
+        }
+
+        // into the control itself or one of its descendants refuses; the seen set stops a
+        // broken parent chain from looping
+        let row = parentControl;
+        const seen = new Set();
+        while (row !== undefined && !seen.has(row.name)) {
+            seen.add(row.name);
+            if (row.name === name) {
+                reason = `the parent ${parent} is the control ${name} itself or one of its `
+                    + 'descendants, so the reparent is refused';
+                return [op, reason];
+            }
+            row = model.controls.find((entry) => entry.name === row.parent);
+        }
+    }
+
+    op = { kind: 'reparentControl', name, parent: isRoot ? '' : parent };
+    return [op, reason];
+}
+
+// ===========================================================================
 // The first line of the control NAME that the reader owns but the creation block does not
 // hold - a property assigned outside the block, an axes label elsewhere, a binding that lost
 // its place. 0 when everything the reader owns sits inside the block.
@@ -659,8 +758,9 @@ function lastSignificant(text) {
 // A whole number is written without a point, as the app files write it, and anything else keeps
 // ten significant digits, near the way MATLAB's '%.10g' writes one: 220.1 + 0.2 is
 // 220.29999999999998 in JavaScript and is written 220.3 (the exponent form differs, see
-// generalText).
-function positionText(pos) {
+// generalText). Exported for applyOps's reparentControl case, which writes the rebased
+// Position with the same spelling.
+export function positionText(pos) {
     const parts = [];
     for (let k = 0; k < 4; k += 1) {
         const v = pos[k];

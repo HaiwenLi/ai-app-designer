@@ -5,6 +5,7 @@ import { serializeModel } from './serializeModel.mjs';
 import { parseComponents } from './parseComponents.mjs';
 import { syntaxCheck } from './syntaxCheck.mjs';
 import { solelyBoundMethods } from './opsSpans.mjs';
+import { rebasedPosition } from './place.mjs';
 
 /**
  * REPORT = validateSave(MODEL, PENDING, DISKBYTES) checks the save of the app file that MODEL
@@ -343,6 +344,23 @@ function intendedModel(model, pending, applyReport) {
                 for (const control of expected.controls) {
                     if (control.name === op.from) control.name = op.to;
                     if (control.parent === op.from) control.parent = op.to;
+                }
+                break;
+            }
+            case 'reparentControl': {
+                // the control's record carries the new parent, and its Position record the
+                // rebased value - exactly what the rewritten text re-parses to; the rebase is
+                // the apply's own computation (place.rebasedPosition, from the opened model's
+                // frames)
+                const [position] = rebasedPosition(model, op.name, op.parent);
+                for (const control of expected.controls) {
+                    if (control.name !== op.name) continue;
+                    control.parent = op.parent === '' || op.parent === '$root' ? '' : op.parent;
+                    if (position !== null) {
+                        const idx = findLastProp(control.props, 'Position');
+                        if (idx !== -1) control.props[idx].valueText = `[${position.join(' ')}]`;
+                    }
+                    break;
                 }
                 break;
             }

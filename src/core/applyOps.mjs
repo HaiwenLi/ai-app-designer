@@ -2,7 +2,9 @@
 // text is ever evaluated. The model given is never changed; the answer is a new one.
 import {
     findAddControlAnchors, addControlLines, addControlNameTaken, addControlParentProblem,
+    reparentParentProblem, rebasedPosition,
 } from './place.mjs';
+import { positionText } from './makeOp.mjs';
 import { spansInLines, solelyBoundMethods } from './opsSpans.mjs';
 
 // ===========================================================================
@@ -72,6 +74,19 @@ function escapeRegExpText(text) {
  * old name (decision D3). The control records of MODEL2 are STALE, as for every case - the
  * caller re-parses the text before it uses them.
  *
+ * An operation of kind 'reparentControl' is anchored by content like 'deleteControl': the
+ * creation block is computed from THE LINES THE REPLAY HOLDS at every apply
+ * (opsSpans.spansInLines), the parent rules are re-checked on them
+ * (place.reparentParentProblem), and the callback records of the MODEL decide the moved
+ * control's own state (a control placed by a grid skips). The Position is computed HERE, from
+ * both frames (place.rebasedPosition, the model carrying the file frame and the drawable
+ * frames): the old Position is re-expressed in the root frame, then in the new parent's
+ * drawable frame, the same frame math the canvas draws with. The rewrite is in place - the
+ * creation line's parent argument and the block's last Position line - so the creation block
+ * stays in its sequence, the line count and every terminator stand, no method shifts
+ * (decision D4). The control records of MODEL2 are STALE, as for every case - the caller
+ * re-parses the text before it uses them.
+ *
  * MODEL2 is a new model, and the model given is never changed.
  *
  * Deviations from v1 (uid.applyOps):
@@ -118,7 +133,9 @@ export function applyOps(model, ops) {
                 ? 'the operation does not carry the fields makeAddControl makes'
                 : shapeOf === 'renameControl'
                     ? 'the operation does not carry the fields makeRenameControl makes'
-                    : 'the operation does not carry the fields makeOp makes';
+                    : shapeOf === 'reparentControl'
+                        ? 'the operation does not carry the fields makeReparentControl makes'
+                        : 'the operation does not carry the fields makeOp makes';
             noteSkip(skipped, applied, i + 1, why);
             continue;
         }
@@ -373,6 +390,87 @@ export function applyOps(model, ops) {
                 applied[i] = true;
                 break;
             }
+            case 'reparentControl': {
+                // anchored by content like deleteControl: the block is found on THE LINES THE
+                // REPLAY HOLDS at every apply, the parent rules are re-checked on them, and the
+                // Position is computed here from both frames - the rewrite is in place, the
+                // block stays in its sequence (decision D4), so no line moves and no method
+                // shifts
+                if (typeof op.name !== 'string' || op.name === ''
+                        || typeof op.parent !== 'string') {
+                    noteSkip(skipped, applied, i + 1,
+                        'the operation does not carry the fields makeReparentControl makes');
+                    break;
+                }
+                const control = model.controls.find((entry) => entry.name === op.name);
+                if (control === undefined || control.gridPlaced === true) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} does not exist in the file as it stands now, `
+                            + 'so the whole operation is skipped');
+                    break;
+                }
+                const found = spansInLines(lines, op.name);
+                if (found.createLineCount !== 1 || found.blockStart === 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} does not exist in the file as it stands now, `
+                            + 'so the whole operation is skipped');
+                    break;
+                }
+                const figure = model.controls.find((entry) => entry.type === 'uifigure');
+                const parentProblem = reparentParentProblem(lines, op.parent,
+                    figure === undefined ? '' : figure.name);
+                if (parentProblem !== '') {
+                    noteSkip(skipped, applied, i + 1, parentProblem);
+                    break;
+                }
+
+                // the Position line: the LAST assignment inside the creation block, by line
+                // number - the line the rebase rewrites
+                const positionPattern = new RegExp(
+                    `^([ \\t]*app\\.${escapeRegExpText(op.name)}\\.Position[ \\t]*=[ \\t]*)`
+                        + '\\[[^\\]]*\\]([ \\t]*;.*)$');
+                let positionLine = 0;
+                for (let n = found.blockStart; n <= found.blockEnd; n += 1) {
+                    if (positionPattern.test(lines[n - 1])) positionLine = n;
+                }
+                if (positionLine === 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} has no Position line in the file as it stands `
+                            + 'now, so the whole operation is skipped');
+                    break;
+                }
+
+                // the rebase: the old Position through the root frame, then into the new
+                // parent's drawable frame - the same frames the canvas draws with
+                const [position, frameReason] = rebasedPosition(model, op.name, op.parent);
+                if (position === null) {
+                    noteSkip(skipped, applied, i + 1, frameReason);
+                    break;
+                }
+
+                // the creation line's parent argument, the first app.<...> of the call: the op
+                // names the figure with '', whose NAME the creation line carries
+                const newArg = op.parent === '' ? (figure === undefined ? '' : figure.name)
+                    : op.parent;
+                const oldArg = control.parent === '' || control.parent === '$root'
+                    ? (figure === undefined ? '' : figure.name)
+                    : control.parent;
+                const creationPattern = new RegExp(
+                    `^([ \\t]*app\\.${escapeRegExpText(op.name)}[ \\t]*=[ \\t]*[A-Za-z]\\w*`
+                        + `[ \\t]*\\([ \\t]*)app\\.${escapeRegExpText(oldArg)}([ \\t]*[,)].*)$`);
+                if (oldArg === '' || !creationPattern.test(lines[found.createLine - 1])) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the creation line of ${op.name} does not name a parent, so the whole `
+                            + 'operation is skipped');
+                    break;
+                }
+                lines[found.createLine - 1] = lines[found.createLine - 1].replace(
+                    creationPattern, `$1app.${newArg}$2`);
+                lines[positionLine - 1] = lines[positionLine - 1].replace(
+                    positionPattern, `$1${positionText(position)}$2`);
+                applied[i] = true;
+                break;
+            }
             case 'addControl': {
                 // anchored by content: the two anchors are found on the lines the replay
                 // holds, at every apply, never line numbers stored in the operation
@@ -419,7 +517,7 @@ export function applyOps(model, ops) {
             default:
                 noteSkip(skipped, applied, i + 1,
                     `the operation kind ${op.kind} is not one of setProperty, setPosition, `
-                    + 'addCallback, addControl, deleteControl, renameControl');
+                    + 'addCallback, addControl, deleteControl, renameControl, reparentControl');
         }
     }
 
@@ -496,6 +594,10 @@ function hasOpFields(op) {
     if (op.kind === 'renameControl') {
         return typeof op.from === 'string' && op.from !== ''
             && typeof op.to === 'string' && op.to !== '';
+    }
+    if (op.kind === 'reparentControl') {
+        return typeof op.name === 'string' && op.name !== ''
+            && typeof op.parent === 'string';
     }
     if (op.kind === 'addControl') {
         return ['kind', 'parent', 'position', 'components']

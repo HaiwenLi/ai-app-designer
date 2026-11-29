@@ -1,0 +1,282 @@
+// Task 3 of version 2: the reparentControl op - the planner (makeReparentControl) and the
+// applyOps case that rewrites a control's parent argument and its Position line: the old
+// Position is re-expressed in the app root's frame, then in the new parent's drawable frame -
+// the same frame math the canvas draws with (rectsOf + controlRects), applied to writing. The
+// creation block STAYS in its sequence (App Designer exports keep the creations flat): no line
+// moves, the block's line count does not change. Nothing touches a file: the fixture is a small
+// app written here, in the array-of-lines style the other core tests use.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readAppSource } from '../../src/core/readAppSource.mjs';
+import { parseComponents } from '../../src/core/parseComponents.mjs';
+import { serializeModel } from '../../src/core/serializeModel.mjs';
+import { applyOps } from '../../src/core/applyOps.mjs';
+import { validateSave } from '../../src/core/validateSave.mjs';
+import { makeReparentControl } from '../../src/core/makeOp.mjs';
+import { rectsOf } from '../../src/core/rectsOf.mjs';
+import { controlRects } from '../../src/core/controlRects.mjs';
+
+// Button sits in PanelA; the move under test carries it into PanelB, which overlaps PanelA so
+// the rebased numbers stay positive. TabGroup holds TabOne (a tab is a pixel parent the move
+// accepts, and a moved tab itself has no Position line of its own to rebase - refused);
+// GridLayout holds GridLabel by Layout.Row and Layout.Column (a grid-placed control's place is
+// the grid's).
+const APP_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        PanelA',
+    '        PanelB',
+    '        TabGroup',
+    '        TabOne',
+    '        GridLayout',
+    '        GridLabel',
+    '        Button',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    '',
+    '            % Create UIFigure',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    '',
+    '            % Create PanelA',
+    '            app.PanelA = uipanel(app.UIFigure);',
+    "            app.PanelA.Title = 'A';",
+    '            app.PanelA.Position = [20 20 200 240];',
+    '',
+    '            % Create PanelB',
+    '            app.PanelB = uipanel(app.UIFigure);',
+    "            app.PanelB.Title = 'B';",
+    '            app.PanelB.Position = [40 30 220 240];',
+    '',
+    '            % Create TabGroup',
+    '            app.TabGroup = uitabgroup(app.UIFigure);',
+    '            app.TabGroup.Position = [280 180 180 120];',
+    '',
+    '            % Create TabOne',
+    '            app.TabOne = uitab(app.TabGroup);',
+    "            app.TabOne.Title = 'One';",
+    '',
+    '            % Create GridLayout',
+    '            app.GridLayout = uigridlayout(app.UIFigure);',
+    '            app.GridLayout.Position = [280 20 180 140];',
+    '',
+    '            % Create GridLabel',
+    '            app.GridLabel = uilabel(app.GridLayout);',
+    '            app.GridLabel.Layout.Row = 1;',
+    '            app.GridLabel.Layout.Column = 1;',
+    '',
+    '            % Create Button',
+    '            app.Button = uibutton(app.PanelA);',
+    "            app.Button.Text = 'Run';",
+    '            app.Button.Position = [30 40 100 22];',
+    '        end',
+    '',
+    '    end',
+    'end',
+    '',
+];
+
+// The file after Button moves from PanelA to PanelB: the creation line's parent argument and
+// the Position line take the new frame; every other byte stands.
+const APP_AFTER_MOVE = APP_LINES.slice();
+APP_AFTER_MOVE[49] = '            app.Button = uibutton(app.PanelB);';
+APP_AFTER_MOVE[51] = '            app.Button.Position = [10 30 100 22];';
+
+function modelOf(text) {
+    return parseComponents(readAppSource(new TextEncoder().encode(text), 'sample app'));
+}
+
+test('the move from panel A to panel B carries the parent arg and the rebased Position', () => {
+    const m = modelOf(APP_LINES.join('\n'));
+
+    // both frames, computed from the model the way the canvas draws them (rectsOf + controlRects):
+    //   PanelA absolute (20, 20), titled - drawable origin (20 + 1, 20 + 1) = (21, 21)
+    //   PanelB absolute (40, 30), titled - drawable origin (40 + 1, 30 + 1) = (41, 31)
+    //   Button: Position [30 40 100 22] measured from PanelA's drawable origin
+    //           -> absolute (21 + 30, 21 + 40) = (51, 61), the size carried through
+    //   re-expressed in PanelB's frame: (51 - 41, 61 - 31) = (10, 30) -> [10 30 100 22]
+    const frames = controlRects(rectsOf(m));
+    const drawOf = (name) => {
+        const row = frames.find((entry) => entry.name === name);
+        return [row.drawX, row.drawY];
+    };
+    assert.deepEqual(drawOf('PanelA'), [21, 21], 'PanelA drawable origin, the test frame');
+    assert.deepEqual(drawOf('PanelB'), [41, 31], 'PanelB drawable origin, the test frame');
+    const button = frames.find((entry) => entry.name === 'Button');
+    assert.deepEqual([button.x, button.y, button.w, button.h], [51, 61, 100, 22],
+        'Button absolute in the root frame, the test frame');
+
+    const [op, reason] = makeReparentControl(m, 'Button', 'PanelB');
+    assert.equal(reason, '');
+    assert.deepEqual(op, { kind: 'reparentControl', name: 'Button', parent: 'PanelB' },
+        'the op is the plain JSON-able pair the design pins - the Position is computed at apply');
+
+    const [m2, report] = applyOps(m, JSON.parse(JSON.stringify(op)));
+    assert.deepEqual(report.applied, [true]);
+    assert.equal(report.skipped.length, 0);
+
+    // the two rewritten lines, the exact bytes both ways
+    assert.equal(m2.lines[49], '            app.Button = uibutton(app.PanelB);',
+        'the creation line takes the new parent argument');
+    assert.equal(m2.lines[51], '            app.Button.Position = [10 30 100 22];',
+        'the Position line is the old position re-expressed in the new frame');
+
+    // the creation block does not move: the line count stands, the lines before and after the
+    // block are byte-identical, and the Text line inside it keeps its bytes
+    assert.equal(m2.lines.length, m.lines.length, 'the reparent adds and removes no line');
+    assert.deepEqual(m2.lines.slice(0, 48), m.lines.slice(0, 48),
+        'every line before the block is byte-identical');
+    assert.equal(m2.lines[50], m.lines[50], 'the Text line inside the block keeps its bytes');
+    assert.deepEqual(m2.lines.slice(52), m.lines.slice(52),
+        'every line after the block is byte-identical');
+
+    assert.equal(serializeModel(m2), APP_AFTER_MOVE.join('\n'));
+});
+
+test('a move to the app root re-expresses the Position in the root frame', () => {
+    const m = modelOf(APP_LINES.join('\n'));
+
+    // Button absolute (51, 61) - the arithmetic above; the root's drawable origin is (0, 0),
+    // so the file Position is the absolute rectangle itself: [51 61 100 22]
+    const [op, reason] = makeReparentControl(m, 'Button', '$root');
+    assert.equal(reason, '');
+    assert.deepEqual(op, { kind: 'reparentControl', name: 'Button', parent: '' },
+        'the op names the figure with the empty parent, as makeAddControl writes it');
+
+    const [m2, report] = applyOps(m, op);
+    assert.deepEqual(report.applied, [true]);
+    assert.equal(m2.lines[49], '            app.Button = uibutton(app.UIFigure);',
+        'the parent argument takes the figure name');
+    assert.equal(m2.lines[51], '            app.Button.Position = [51 61 100 22];',
+        'the root frame Position');
+});
+
+test('a move onto a tab is accepted and re-expresses the Position in the tab frame', () => {
+    const m = modelOf(APP_LINES.join('\n'));
+
+    // the tab frame, computed from the model the way the canvas draws it:
+    //   TabGroup absolute (280, 180), its drawable origin (280 + 0, 180 + 0) = (280, 180)
+    //   TabOne: the tab row [1 1 178 95] in the group's frame, drawable origin (0, 0) in it
+    //           -> absolute drawable origin (280 + 1, 180 + 1) = (281, 181)
+    //   Button absolute (51, 61) - the arithmetic of the panel-move test
+    //   re-expressed in the tab frame: (51 - 281, 61 - 181) = (-230, -120) -> [-230 -120 100 22]
+    //   the rebase never clamps: the true rect stands even when it lands outside the tab
+    const frames = controlRects(rectsOf(m));
+    const tab = frames.find((entry) => entry.name === 'TabOne');
+    assert.deepEqual([tab.drawX, tab.drawY, tab.w, tab.h], [281, 181, 178, 95],
+        'TabOne absolute rect and drawable origin, the test frame');
+
+    const [op, reason] = makeReparentControl(m, 'Button', 'TabOne');
+    assert.equal(reason, '');
+    assert.deepEqual(op, { kind: 'reparentControl', name: 'Button', parent: 'TabOne' },
+        'a tab is in the accepting set - makeAddControl parent rules, tabs included');
+
+    const [m2, report] = applyOps(m, JSON.parse(JSON.stringify(op)));
+    assert.deepEqual(report.applied, [true]);
+    assert.equal(report.skipped.length, 0);
+    assert.equal(m2.lines[49], '            app.Button = uibutton(app.TabOne);',
+        'the creation line takes the tab as the parent argument');
+    assert.equal(m2.lines[51], '            app.Button.Position = [-230 -120 100 22];',
+        'the Position line is the old position re-expressed in the tab frame');
+    assert.equal(m2.lines.length, m.lines.length, 'the reparent adds and removes no line');
+
+    // the re-read gate takes the tab parent too
+    const gate = validateSave(m, [op], m.src.bytes);
+    assert.deepEqual(gate.problems, []);
+    assert.equal(gate.ok, true);
+});
+
+test('the refusals name the standing words', () => {
+    const m = modelOf(APP_LINES.join('\n'));
+
+    // the grid as the new parent
+    const [opGrid, reasonGrid] = makeReparentControl(m, 'Button', 'GridLayout');
+    assert.equal(opGrid, null);
+    assert.equal(reasonGrid,
+        'the parent GridLayout is not a container that positions its children by pixels, '
+            + 'so the reparent is refused');
+
+    // a parent that does not exist
+    const [opGhostParent, reasonGhostParent] = makeReparentControl(m, 'Button', 'GhostPanel');
+    assert.equal(opGhostParent, null);
+    assert.equal(reasonGhostParent,
+        'the file has no control GhostPanel to place the control in, so the reparent is refused');
+
+    // a control that does not exist
+    const [opGhost, reasonGhost] = makeReparentControl(m, 'GhostButton', 'PanelB');
+    assert.equal(opGhost, null);
+    assert.equal(reasonGhost,
+        'the file does not create a control called GhostButton, so no operation can name it');
+
+    // a control placed by a grid: its place is the grid's
+    const [opGridChild, reasonGridChild] = makeReparentControl(m, 'GridLabel', 'PanelB');
+    assert.equal(opGridChild, null);
+    assert.equal(reasonGridChild,
+        'the control GridLabel is placed by a grid, so it has no position of its own');
+
+    // a tab as the moved control: the file holds no Position line for it, its place is the
+    // group's
+    const [opTabMoved, reasonTabMoved] = makeReparentControl(m, 'TabOne', 'PanelB');
+    assert.equal(opTabMoved, null);
+    assert.equal(reasonTabMoved, 'the control TabOne has no Position line');
+
+    // into itself: the file would error at run time and the frames would cycle
+    const [opSelf, reasonSelf] = makeReparentControl(m, 'PanelA', 'PanelA');
+    assert.equal(opSelf, null);
+    assert.equal(reasonSelf,
+        'the parent PanelA is the control PanelA itself or one of its descendants, '
+            + 'so the reparent is refused');
+});
+
+test('validateSave accepts the reparented file', () => {
+    const m = modelOf(APP_LINES.join('\n'));
+
+    // the rebase passes the whole gate, the re-read comparison included
+    const [op] = makeReparentControl(m, 'Button', 'PanelB');
+    const report = validateSave(m, [op], m.src.bytes);
+    assert.deepEqual(report.problems, []);
+    assert.equal(report.ok, true);
+});
+
+test('the apply re-checks the parent on the lines as they stand now', () => {
+    const m = modelOf(APP_LINES.join('\n'));
+
+    // an op handed over directly whose parent the file does not hold: the whole operation is
+    // skipped and every line stands
+    const [m2, report] = applyOps(m,
+        { kind: 'reparentControl', name: 'Button', parent: 'GhostPanel' });
+    assert.deepEqual(report.applied, [false]);
+    assert.equal(report.skipped.length, 1);
+    assert.match(report.skipped[0].reason, /GhostPanel/);
+    assert.match(report.skipped[0].reason, /skipped/);
+    assert.deepEqual(m2.lines, APP_LINES.slice(0, -1),
+        'a skipped reparent leaves every line as it was');
+});
+
+test('a CRLF file with no final newline keeps its EOLs and final-newline state', () => {
+    // the trailing '' of APP_LINES stands for the final newline, so the CRLF fixture drops it
+    const crlfText = APP_LINES.slice(0, -1).join('\r\n');
+    assert.ok(!crlfText.endsWith('\n'), 'the fixture has no final newline');
+    const m = modelOf(crlfText);
+    assert.equal(m.src.finalNewline, false);
+    assert.equal(m.src.dominantEol, '\r\n');
+
+    const [op] = makeReparentControl(m, 'Button', 'PanelB');
+    const [m2, report] = applyOps(m, op);
+    assert.deepEqual(report.applied, [true]);
+
+    const text = serializeModel(m2);
+    assert.equal(text, APP_AFTER_MOVE.slice(0, -1).join('\r\n'),
+        'the untouched lines keep their CRLF terminators, byte for byte');
+    assert.ok(!text.endsWith('\n'), 'the final-newline state is kept');
+    for (const t of m2.src.terminators) {
+        assert.ok(t === '\r\n' || t === '', `no line ending was invented: ${JSON.stringify(t)}`);
+    }
+    assert.equal(m2.src.terminators[m2.src.terminators.length - 1], '',
+        'the last line still carries the empty terminator');
+});
