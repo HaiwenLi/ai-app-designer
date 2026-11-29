@@ -53,9 +53,15 @@ import { callbackMethodName } from './callbackMethodName.mjs';
  *   - v1's laterUnownedAssignment answers [] when no later statement assigns the property; here it
  *     answers 0, because a line number is 1-based and 0 is never one.
  *   - v1's findControl answers [] when the control is absent; here it answers -1.
- *   - a number of a position is written with ten significant digits, the way '%.10g' writes it, so
- *     that 220.1 + 0.2 is written 220.3 and never 220.29999999999998. A whole number keeps no
- *     point, as the app files write it.
+ *   - two local helpers are new in the port, where v1 had none of the name: generalText, the ten
+ *     significant digits a fraction is written with, and escapeRegExpText, which stands in for v1's
+ *     regexptranslate('escape') in laterUnownedAssignment's pattern.
+ *   - a number of a position is written with ten significant digits, close to the way '%.10g'
+ *     writes it, so that 220.1 + 0.2 is written 220.3 and never 220.29999999999998. A whole number
+ *     keeps no point, as the app files write it. The one place the forms differ: a magnitude that
+ *     goes to the exponent form is taken at e < -6 here (JavaScript's toPrecision, so 1e-7) where
+ *     MATLAB takes it at e < -4 (so 1e-07). The values are equal and both literals are valid
+ *     MATLAB; only the spelling differs.
  *
  * Nothing from the file is evaluated. Values are read with literalInfo, which never runs the text
  * it is given.
@@ -411,8 +417,9 @@ function lastSignificant(text) {
 // The text of a position, in the shape the file stores it.
 //
 // A whole number is written without a point, as the app files write it, and anything else keeps
-// ten significant digits, the way MATLAB's '%.10g' writes it: 220.1 + 0.2 is 220.29999999999998 in
-// JavaScript and is written 220.3.
+// ten significant digits, near the way MATLAB's '%.10g' writes one: 220.1 + 0.2 is
+// 220.29999999999998 in JavaScript and is written 220.3 (the exponent form differs, see
+// generalText).
 function positionText(pos) {
     const parts = [];
     for (let k = 0; k < 4; k += 1) {
@@ -427,7 +434,10 @@ function positionText(pos) {
 }
 
 // ===========================================================================
-// A number with ten significant digits, as '%.10g' writes it: no trailing zeros, no bare point.
+// A number with ten significant digits, near the way '%.10g' writes it: no trailing zeros, no
+// bare point. The one difference from MATLAB's %.10g is the exponent form, taken at e < -6
+// here (toPrecision's own cut) where MATLAB takes it at e < -4; the values are equal and both
+// literals are valid.
 function generalText(v) {
     const text = v.toPrecision(10);
     const e = text.indexOf('e');

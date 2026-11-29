@@ -435,13 +435,17 @@ async function openFromDialog() {
     try {
         const answer = await client.dialog();
         if (answer === null || typeof answer !== 'object' || typeof answer.path !== 'string') {
-            return;                    // { path: null } - the owner cancelled the dialog
+            clearOpenError();      // { path: null } - the owner cancelled the dialog
+            return;
         }
         if (answer.error !== null && typeof answer.error === 'object') {
             failOpen(describe(errorOfBody(answer.error)));
             return;
         }
-        if (answer.file === null || typeof answer.file !== 'object') return;
+        if (answer.file === null || typeof answer.file !== 'object') {
+            clearOpenError();      // the dialog answered no file: a cancelled open too
+            return;
+        }
         closeEmpty();
         await openFileAnswer(answer.file);
         render();
@@ -464,7 +468,8 @@ async function newFromDialog() {
     try {
         const answer = await client.dialog({ mode: 'save' });
         if (answer === null || typeof answer !== 'object' || typeof answer.path !== 'string') {
-            return;                    // { path: null } - the owner cancelled the dialog
+            clearOpenError();      // { path: null } - the owner cancelled the dialog
+            return;
         }
         if (answer.error !== null && typeof answer.error === 'object') {
             failOpen(describe(errorOfBody(answer.error)));
@@ -540,6 +545,13 @@ function closeEmpty() {
     if (empty === null) return;
     empty.close();
     empty = null;
+}
+
+// The empty state's error box, taken down when an open is cancelled: a message about a file
+// the owner has walked away from must not stand under the box the next dialog leaves.
+function clearOpenError() {
+    const note = document.querySelector('#emptyError');
+    if (note !== null) note.remove();
 }
 
 // The error describe() reads out of a /api/dialog error body - the server's

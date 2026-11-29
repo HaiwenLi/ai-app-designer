@@ -169,8 +169,9 @@ function resolveVariant(controlType, v) {
             return 'text';
         // The ten of the last slice (Task 33): the defaults R2021b has. A knob is continuous
         // or discrete, a gauge circular, linear, ninetydegree or semicircular; their tables
-        // are variant-less and hold for every style. A uiswitch has style variants on R2021b
-        // too, but the words of the release were not pinned, so its default alone is recorded.
+        // are variant-less and hold for every style. For the switch the one variant the
+        // release's default is recorded, one table - whether R2021b's switch carries a Style
+        // argument at all was not measured, so no further variant is claimed.
         case 'uiknob':
             return 'continuous';
         case 'uigauge':

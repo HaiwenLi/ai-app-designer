@@ -160,3 +160,36 @@ test('a tab is selected by a click and refuses a drag with a reason', async (t) 
     assert.equal(state.status, '选项卡不能拖动');
     assert.equal(state.dirty, false);
 });
+
+test('a mixed selection is dragged by its movable member, and the tab is said once', async (t) => {
+    const tool = await startTool({ fixture: 'tabs_app.m' });
+    t.after(() => tool.close());
+    const root = await tool.page.box('#appRoot');
+
+    // First (a tab, immovable) and OnFirst (a button on it) selected together.
+    await clickPoint(tool, root, [300, 200]);
+    const buttonRect = rectOf(await stateOf(tool), 'OnFirst');
+    const atButton = [buttonRect[0] + buttonRect[2] / 2, buttonRect[1] + buttonRect[3] / 2];
+    await clickPoint(tool, root, atButton, { modifiers: ['ctrl'] });
+    assert.deepEqual((await stateOf(tool)).selection, ['First', 'OnFirst']);
+
+    // The sentences the status line hears during the drag, counted on the document.
+    await tool.page.evaluate(`(() => {
+        window.__statusSaid = [];
+        document.addEventListener('designer-status', (event) => window.__statusSaid.push(event.detail));
+        return true;
+    })()`);
+    const tabBefore = rectOf(await stateOf(tool), 'First');
+    const groupBefore = rectOf(await stateOf(tool), 'TabGroup');
+
+    // The drag moves the movable member and says the tab's sentence - once, at the first move.
+    await dragRect(tool, root, buttonRect, 10, 0);
+
+    const state = await stateOf(tool);
+    assert.deepEqual(rectOf(state, 'OnFirst'), [buttonRect[0] + 10, buttonRect[1], 100, 22]);
+    assert.deepEqual(rectOf(state, 'First'), tabBefore);               // the tab keeps its place
+    assert.deepEqual(rectOf(state, 'TabGroup'), groupBefore);
+    assert.equal(state.dirty, true);
+    assert.equal(state.status, '选项卡不能拖动');
+    assert.deepEqual(await tool.page.evaluate('window.__statusSaid'), ['选项卡不能拖动']);
+});

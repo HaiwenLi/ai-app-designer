@@ -220,6 +220,37 @@ test('an open failure lands in the empty state\'s box', async (t) => {
     assert.ok(diag.includes(message), diag);
 });
 
+test('a cancelled open takes the empty state\'s error box back down', async (t) => {
+    const tool = await startPlain();
+    t.after(() => tool.close());
+    await openEmptyPage(tool);
+
+    // The first dialog answers a failure - the box comes up - and the second is cancelled
+    // ({ path: null }, the server's word for 取消): the stale box must not stand.
+    await tool.page.evaluate(`(() => {
+        const realFetch = window.fetch.bind(window);
+        let calls = 0;
+        window.fetch = (route, options) => {
+            if (route === '/api/dialog') {
+                calls += 1;
+                if (calls === 1) {
+                    return Promise.resolve({ ok: true, json: async () => ({
+                        path: 'unused.m', file: null, error: { code: 'NotUtf8' } }) });
+                }
+                return Promise.resolve({ ok: true, json: async () => ({ path: null }) });
+            }
+            return realFetch(route, options);
+        };
+        return true;
+    })()`);
+    await clickElement(tool, '#emptyOpen');
+    await tool.page.waitFor("document.querySelector('#emptyError') !== null");
+
+    await clickElement(tool, '#emptyOpen');
+    await tool.page.waitFor("document.querySelector('#emptyError') === null");
+    assert.equal((await stateOf(tool)).empty, true);     // the empty state itself stands
+});
+
 test('the enum editor follows the mock\'s dropdown', async (t) => {
     // canvas_app.m's Small has no HorizontalAlignment line, and the row would be read-only:
     // this app assigns it, as the mock's inspector shows 居中 assigned.

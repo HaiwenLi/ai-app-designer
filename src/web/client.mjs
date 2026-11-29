@@ -32,8 +32,11 @@ export const STAT_POLL_MS = 2000;
  * an error whose code is 'Timeout', so the page can say that the server did not answer instead of
  * waiting for ever.
  *
- * The two options are for the tests in Node, which need a fetch of their own and a time of their
- * own: the page passes neither, and gets the browser's fetch and the ten seconds. A fetch that
+ * The two options are for the tests in Node, which need a fetch of their own and a time of
+ * their own. The page passes the token and a call-time fetchImpl wrapper - (input, init) =>
+ * fetch(input, init) - so every call reads window.fetch at the moment it runs, and a test can
+ * wrap window.fetch on the live page (the open failure's stub and the reload poll's counter
+ * do); it passes no timeout of its own and gets the ten seconds. A fetch that
  * never answers is given up on whatever the time is - the call is given up on, not the fetch.
  *
  * fetch is the page's own: nothing is imported from node:, and nothing is written anywhere.

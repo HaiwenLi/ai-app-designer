@@ -100,7 +100,22 @@ test('取消 leaves everything', async (t) => {
     await tool.page.waitFor("document.querySelector('#dlgReload') === null");
 
     assert.equal((await stateOf(tool)).dirty, true);
-    await tool.page.waitFor("document.querySelector('#dlgReload') === null", 3500);
+
+    // The poll must not ask again while the dismissed disk hash stands: instead of waiting
+    // out a fixed clock, count the poll's own stat calls and require one full tick past the
+    // cancel that brings no dialog back - the conditional form of the old 3500 ms wait.
+    await tool.page.evaluate(`(() => {
+        const realFetch = window.fetch.bind(window);
+        window.__statCount = 0;
+        window.fetch = (route, options) => {
+            if (String(route).includes('/stat')) window.__statCount += 1;
+            return realFetch(route, options);
+        };
+        return true;
+    })()`);
+    await tool.page.evaluate('window.__statBase = window.__statCount');
+    await tool.page.waitFor('window.__statCount > window.__statBase', 8000);
+    assert.equal(await tool.page.evaluate("document.querySelector('#dlgReload') === null"), true);
 
     await replaceLine(tool.filePath, B_LINE_ALT, "            app.B.Text = 'third';");
     await waitForReloadDialog(tool);

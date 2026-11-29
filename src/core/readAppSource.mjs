@@ -38,7 +38,9 @@ import { syntaxCheck } from './syntaxCheck.mjs';
  * The bytes are decoded strictly: the decoder refuses them with fatal: true when they are not
  * valid UTF-8, and it leaves a leading mark in the text (ignoreBOM) - this function strips the
  * mark it counted from the bytes itself, and a file may legitimately carry U+FEFF as its first
- * character, as a doubled mark is. The decoded text is then encoded back and compared with the
+ * character, as a doubled mark is. The open accepts that; the save gate does not - validateSave's
+ * check 4 refuses a new text that begins with the mark character, which the writer would then
+ * write twice. The decoded text is then encoded back and compared with the
  * bytes it came from, the comparison v1 used to tell a file that really contains U+FFFD (EF BF
  * BD), which round-trips and is accepted, from bytes that are not UTF-8, which do not. It is a
  * guard here, and can no longer fire: the decoder throws on bytes that are not UTF-8, where

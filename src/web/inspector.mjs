@@ -58,6 +58,62 @@ const REFUSALS_ZH = new Map([
     ['is not a finite number', '不是有效数字'],
 ]);
 
+// The whole sentences the page's own flows can receive, each mapped as one line and tried
+// before the word-for-word map above, so a mapped reason never comes out as mixed text:
+// the later-override refusal of makeOp, the addCallback refusals of makeOp and
+// callbackMethodName, and the read-only reasons of propertyTable the rows show. A reason
+// that matches nothing here falls through REFUSALS_ZH and, if nothing matches there either,
+// passes through as it is - the unreachable ones (the replay's skip net, the shape refusals
+// the page pre-validates) are the pass-through the doc block of each call site keeps.
+const SENTENCES_ZH = [
+    [/^the value is not a literal, so it is read-only$/, '值不是字面量，因此该行只读'],
+    [/^a later statement \(line (\d+)\) assigns \S+ a value that is not a literal, so this edit could be overridden at run time$/,
+        '第 $1 行的语句会在运行时由别的语句覆盖'],
+    [/^the method name (\S+) already exists in the class; (\S+) does not exist yet$/,
+        '方法名 $1 已存在于类中，可改用 $2'],
+    [/^the file has no methods block to add the callback method to$/, '文件里没有 methods 块，无法添加回调方法'],
+    [/^the class has no callback method and no close-request function, so the callback method has no place$/,
+        '类里既没有回调方法，也没有 CloseRequest 函数，回调方法无处放置'],
+    [/^the method name is a MATLAB keyword$/, '方法名是 MATLAB 的关键字'],
+    [/^the method name is not a legal MATLAB identifier$/, '方法名不是合法的 MATLAB 标识符'],
+    [/^the method name is empty$/, '方法名为空'],
+    [/^a callback is added with the Add callback button, which writes the binding line and an empty method; it is not edited here$/,
+        '回调通过「添加回调」按钮添加，它写入绑定行和一个空方法；不能在此编辑'],
+    [/^the control is placed by a grid, and editing the grid is not part of version 1$/,
+        '此控件由网格布局放置，网格的行列不能在此编辑'],
+    [/^the tab group places its tabs: R2021b refuses a Position on a tab, and the file writes none$/,
+        '选项卡的位置由选项卡组决定，文件不给选项卡写 Position 行'],
+    [/^the source names an image file on disk; the page does not serve the file, so the line is read-only$/,
+        '图像来源是磁盘上的图像文件，页面不读取文件内容，因此该行只读'],
+    [/^the value is a two-number vector, and the page edits one number per row, so the line is read-only$/,
+        '该值是两个数的向量，页面每行只编辑一个数，因此该行只读'],
+    [/^the value is a datetime, and the page does not write datetime literals, so the line is read-only$/,
+        '该值是 datetime，页面不写 datetime 字面量，因此该行只读'],
+    [/^the data is a matrix or a cell of values, and the page does not edit a table array, so the line is read-only$/,
+        '该数据是矩阵或由值组成的单元数组，页面不编辑 table 数组，因此该行只读'],
+];
+
+// The tails of `the value is not a literal: <tail>` - literalInfo's own words, which the
+// editors' first gate (validateMatlab) puts under the 值不是字面量 sentence. A tail that is
+// not one of these passes through after the colon.
+const LITERAL_TAILS_ZH = new Map([
+    ['the value is a variable', '它是一个变量'],
+    ['the value is a function call', '它是一个函数调用'],
+    ['the value is a field of something', '它是某个值的字段'],
+    ['the value is an expression', '它是一个表达式'],
+    ['the string is not closed', '字符串没有闭合'],
+    ['there is text after the string', '字符串后面还有内容'],
+    ['the cell is not closed', '单元数组没有闭合'],
+    ['the cell holds something that is not a string', '单元数组里有不是字符串的内容'],
+    ['a string in the cell is not closed', '单元数组里的字符串没有闭合'],
+    ['there is text after the cell', '单元数组后面还有内容'],
+    ['the matrix is not closed', '矩阵没有闭合'],
+    ['the matrix holds something that is not a number', '矩阵里有不是数字的内容'],
+    ['the rows of the matrix have different lengths', '矩阵各行的长度不一致'],
+    ['there is text after the matrix', '矩阵后面还有内容'],
+    ['the value is not text', '值不是文本'],
+]);
+
 /**
  * BIND = bindInspector(ROOT, SESSION) fills ROOT (#inspector) from the primary selection (the last
  * name in selection). Groups: 位置和大小, 值, 文本和字体, 颜色, 交互, 回调. Commits call
@@ -642,8 +698,18 @@ function kindAccepts(kind, value) {
     }
 }
 
-function reasonToChinese(reason) {
+// The reasons of the surface, in Chinese: the sentences first, the literalInfo tails under
+// their 值不是字面量 sentence, then the word-for-word map and its fallbacks. Exported for the
+// Node test that pins the mappings (tests/web/refusals.test.mjs).
+export function reasonToChinese(reason) {
     if (reason === '') return '';
+    for (const [pattern, zh] of SENTENCES_ZH) {
+        if (pattern.test(reason)) return reason.replace(pattern, zh);
+    }
+    const literal = reason.match(/^the value is not a literal: (.+)$/);
+    if (literal !== null) {
+        return `值不是字面量：${LITERAL_TAILS_ZH.get(literal[1]) ?? literal[1]}`;
+    }
     let out = reason;
     for (const [en, zh] of REFUSALS_ZH) {
         if (out.includes(en)) out = out.replaceAll(en, zh);

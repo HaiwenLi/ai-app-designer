@@ -9,9 +9,10 @@ import assert from 'node:assert/strict';
 import { startTool } from '../helpers/tool.mjs';
 import { stateOf, clickElement, clickPoint } from '../helpers/page.mjs';
 
-// The centre of OnFirst [40 40 100 22] in First, as a file point of the app root: First's
-// content area starts at [21 21] inside TabGroup [20 20 460 260], so the centre of OnFirst
-// falls on [111, 72] of the root.
+// The centre of OnFirst, as a file point of the app root: First's frame stands at [21 21] of
+// the app root's frame already - 1 px inside TabGroup [20 20 460 260] on the left and the
+// bottom, the tabInset - not inside a frame of the group's own. First holds OnFirst at
+// [40 40], so OnFirst is [61 61 100 22] of the root and its centre is [111, 72].
 const AT_ON_FIRST = [111, 72];
 
 test('the first tab is shown when the file names none', async (t) => {

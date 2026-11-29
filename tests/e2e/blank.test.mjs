@@ -335,7 +335,8 @@ test('a class with no callback and no close-request function refuses Add callbac
 
         const press = await pressAddCallback(tool, 'B', 'BButtonPushed');
         assert.equal(press.pressed, true);
-        assert.match(press.msg, /close-request function/);
+        // The core's English reason, as the page's row shows it - the sweep's Chinese.
+        assert.equal(press.msg, '类里既没有回调方法，也没有 CloseRequest 函数，回调方法无处放置');
 
         assert.equal((await stateOf(tool)).dirty, false, 'nothing is queued');
         assert.equal(await readFile(tool.filePath, 'utf8'), before, 'the file is unchanged');
@@ -363,7 +364,8 @@ test('a class with no methods block refuses Add callback at the press', async (t
 
     const press = await pressAddCallback(tool, 'B', 'BButtonPushed');
     assert.equal(press.pressed, true);
-    assert.match(press.msg, /methods block/);
+    // The core's English reason, as the page's row shows it - the sweep's Chinese.
+    assert.equal(press.msg, '文件里没有 methods 块，无法添加回调方法');
 
     assert.equal((await stateOf(tool)).dirty, false, 'nothing is queued');
     assert.equal(await readFile(tool.filePath, 'utf8'), before, 'the file is unchanged');

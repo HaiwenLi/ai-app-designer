@@ -39,6 +39,23 @@ const REFUSALS = new Map([
     ['the parent of the selected control is not on the canvas', NOT_ON_CANVAS],
 ]);
 
+// The refusal a command says, in Chinese: a port's reason through REFUSALS, and the one
+// reason applyEdits can answer beyond them - a later unowned assignment that is not a
+// literal (makeSetPosition; every other refusal of the edits is gated above, the selection
+// being canMove-checked and the values computed numbers, so they cannot reach here) - with
+// the same words the inspector and the status bar map it to. What can never reach the
+// command - the port's caller-mistake reasons, the replay's skip net - says the default
+// 无法执行该命令. Exported for the Node test that pins the mappings
+// (tests/web/refusals.test.mjs).
+const LATER_OVERRIDE = /^a later statement \(line (\d+)\) assigns \S+ a value that is not a literal, so this edit could be overridden at run time$/;
+
+export function refusalZh(reason) {
+    if (typeof reason !== 'string' || reason === '') return REFUSED;
+    const later = reason.match(LATER_OVERRIDE);
+    if (later !== null) return `第 ${later[1]} 行的语句会在运行时由别的语句覆盖`;
+    return REFUSALS.get(reason) ?? REFUSED;
+}
+
 /**
  * BIND = bindCommands(ROOT, SESSION) binds the commands of the toolbar to ROOT - the page's
  * .toolbar - and answers { destroy() }.
@@ -71,8 +88,8 @@ const REFUSALS = new Map([
  *      and the command is one step of the history. A control whose rectangle did not change gets
  *      no edit, so the file keeps its line. A command that moved nothing says nothing.
  *
- * A refusal of applyEdits is said the way a drag says the refusal of its own edit: the first
- * reason it answers.
+ * A refusal of applyEdits is said the way a drag says the refusal of its own edit - the first
+ * reason it answers, through refusalZh, so the page shows Chinese here as everywhere else.
  *
  * destroy() removes the listener; it is idempotent.
  */
@@ -129,7 +146,7 @@ export function bindCommands(root, session) {
             out = sized.rows;
         }
         if (reason !== '') {
-            say(root, REFUSALS.get(reason) ?? REFUSED);
+            say(root, refusalZh(reason));
             return;
         }
 
@@ -153,7 +170,7 @@ export function bindCommands(root, session) {
         if (edits.length === 0) return;
 
         const answer = session.applyEdits(edits);
-        if (answer.ok !== true) say(root, answer.why);
+        if (answer.ok !== true) say(root, refusalZh(answer.why));
     }
 
     root.addEventListener('click', onClick);

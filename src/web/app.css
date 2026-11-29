@@ -120,9 +120,12 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 .doctab .dot{width:7px;height:7px;border-radius:50%;background:var(--warn)}
 .cvwrap{flex:1;position:relative}
 .canvas{position:absolute;left:18px;top:18px;right:0;bottom:0;overflow:auto}
-.rx{position:absolute;left:18px;right:0;top:0;height:18px;background:var(--win) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='18'><path d='M.5 5v13M10.5 13v5M20.5 13v5M30.5 13v5M40.5 13v5M50.5 9v9M60.5 13v5M70.5 13v5M80.5 13v5M90.5 13v5' stroke='%23a3a3a3' fill='none'/></svg>") repeat-x 34px 0;
+/* The strips clip their number spans: at a zoom with scroll a span stands at a negative
+   offset (rulers.mjs), and without the clip its glyphs paint over the palette and the
+   document tabs. The clip is pixel-neutral at 100 % and scroll 0 - every span sits inside. */
+.rx{position:absolute;left:18px;right:0;top:0;height:18px;overflow:hidden;background:var(--win) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='18'><path d='M.5 5v13M10.5 13v5M20.5 13v5M30.5 13v5M40.5 13v5M50.5 9v9M60.5 13v5M70.5 13v5M80.5 13v5M90.5 13v5' stroke='%23a3a3a3' fill='none'/></svg>") repeat-x 34px 0;
      border-bottom:1px solid var(--hair)}
-.ry{position:absolute;left:0;top:18px;bottom:0;width:18px;background:var(--win) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='18' height='100'><path d='M5 .5h13M13 10.5h5M13 20.5h5M13 30.5h5M13 40.5h5M9 50.5h9M13 60.5h5M13 70.5h5M13 80.5h5M13 90.5h5' stroke='%23a3a3a3' fill='none'/></svg>") repeat-y 0 132px;
+.ry{position:absolute;left:0;top:18px;bottom:0;width:18px;overflow:hidden;background:var(--win) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='18' height='100'><path d='M5 .5h13M13 10.5h5M13 20.5h5M13 30.5h5M13 40.5h5M9 50.5h9M13 60.5h5M13 70.5h5M13 80.5h5M13 90.5h5' stroke='%23a3a3a3' fill='none'/></svg>") repeat-y 0 132px;
      border-right:1px solid var(--hair)}
 .rcorner{position:absolute;left:0;top:0;width:18px;height:18px;background:var(--win);border-right:1px solid var(--hair);border-bottom:1px solid var(--hair)}
 .rx span,.ry span{position:absolute;font:9px/12px var(--font);color:var(--mut)}

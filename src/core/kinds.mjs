@@ -45,8 +45,10 @@
  *
  * Variants of the ten (R2021b): a uiknob is continuous (default) or discrete, a uigauge
  * circular (default), linear, ninetydegree or semicircular; propertyTable resolves those
- * defaults. A uiswitch has style variants on R2021b too, but the words the release takes were
- * not pinned, so its default variant alone is recorded and its table is the one table.
+ * defaults. What is pinned for the uiswitch is the one variant the module records - the
+ * release's default, one table; whether R2021b's uiswitch carries a Style argument at all
+ * was not measured (R2021b took the Style argument off the uibutton), so no words of
+ * further variants are claimed here.
  *
  * Nothing from the file is evaluated: a type is looked up by name, and the answer is one of
  * this module's own objects.

@@ -166,7 +166,10 @@ const WHEEL_DROP_MS = 500;
  * dispatches a 'designer-status' CustomEvent on ROOT whose detail is the sentence -
  * 「此控件由网格布局放置」 for a control a grid places, 「选项卡不能拖动」 for a tab, and
  * 「此控件没有 Position 行，不能拖动」 for a control the file places by nothing. The page shows
- * that sentence, so nothing else is global.
+ * that sentence, so nothing else is global. A selection that MIXES movable controls with an
+ * immovable member is dragged by its movable members, and the immovable member's sentence is
+ * said once, at the first move of the drag; a command over the same selection stays a whole
+ * refusal (commands.mjs's rule 1 - an alignment of a part is not the alignment of the group).
  *
  * Nothing is written anywhere and nothing from the file is evaluated. destroy() removes the
  * pointer listeners and the keyboard's keydown, clears any translation, resize or band that is
@@ -242,6 +245,11 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         }
 
         // The drag moves the whole selection, each control measured from where it is now.
+        // A selection that MIXES movable controls with an immovable member (a tab, a control
+        // a grid places, a control with no Position line) moves its movable members, and the
+        // immovable member's sentence is said once, at the first move - the owner's rule,
+        // where a command over the same selection stays a whole refusal (an alignment of a
+        // part is not the alignment of the group).
         const now = session.state();
         const byName = new Map(model.controls.map((control) => [control.name, control]));
         const movable = [];
@@ -255,7 +263,8 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         const selected = now.selection
             .map((name) => byName.get(name))
             .filter((control) => control !== undefined);
-        const refusal = selected.length > 0 && movable.length === 0 ? refusalFor(selected) : '';
+        const immovable = selected.filter((control) => !canMove(control));
+        const refusal = selected.length > 0 && immovable.length > 0 ? refusalFor(immovable) : '';
 
         gesture = {
             kind: 'drag',
@@ -390,13 +399,13 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
 
         const drag = dragDelta(gesture.rows, gesture.movable.map((item) => item.name), raw, snapOptions());
 
-        if (gesture.movable.length === 0) {
-            if (gesture.refusal !== '' && !gesture.refused) {
-                gesture.refused = true;
-                say(root, gesture.refusal);
-            }
-            return;
+        // The sentence of an immovable member, said once at the first move - whether or not
+        // the drag also has movable members to move.
+        if (gesture.refusal !== '' && !gesture.refused) {
+            gesture.refused = true;
+            say(root, gesture.refusal);
         }
+        if (gesture.movable.length === 0) return;
         translate(gesture.movable, drag.delta);
         showGuides(canvas, drag.guides, view.root[1]);
         saySnap(root, snapSentence(drag));
@@ -439,7 +448,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
     }
 
     // The end of a drag: the elements go back where they stood, and the delta of the release
-    // becomes one applyEdit per control moved.
+    // becomes one applyEdits call, one edit per control moved.
     function endDrag(ended, event) {
         translate(ended.movable, [0, 0]);
         if (ended.movable.length === 0) return;
@@ -464,8 +473,8 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
     }
 
     // The end of a resize: the delta is taken from the place of the release against the place of
-    // the press, as a drag's is; a rectangle other than the caught row's becomes one applyEdit
-    // with a setPosition in the parent's frame, and the rectangle of the row changes nothing. A
+    // the press, as a drag's is; a rectangle other than the caught row's becomes one applyEdits
+    // call with a setPosition in the parent's frame, and the rectangle of the row changes nothing. A
     // gesture a refusal marked records nothing. The element goes back where the canvas drew it
     // in every case; an edit's redraw replaces it at once.
     function endResize(ended, event) {
@@ -564,9 +573,9 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
     }
 
     // One arrow's move: clampDelta alone on the rows of the placement - a nudge is never snapped
-    // and the grid does not catch it, it is worth exactly its pixels - then one applyEdit per
-    // selected control that can be moved, a setPosition in the parent's frame, as a drag's
-    // release does. A delta of [0, 0] records nothing.
+    // and the grid does not catch it, it is worth exactly its pixels - then one applyEdits call
+    // with one edit per selected control that can be moved, a setPosition in the parent's frame,
+    // as a drag's release does. A delta of [0, 0] records nothing.
     function nudgeSelection(delta) {
         const model = session.current();
         if (model === null || root.querySelector('#appRoot') === null) return;

@@ -234,8 +234,18 @@ export function clearFieldError(input) {
     if (old !== null) old.remove();
 }
 
-function reasonToChinese(reason) {
+// The reasons the four fields' commit can receive, in Chinese. The commit pre-validates the
+// number and the parent's box, and canMove and positionOf gate the grid-placed and the
+// no-Position-line refusals away, so the one sentence the core can still answer beyond the
+// two checks below is the later unowned assignment that is not a literal (makeSetPosition) -
+// the same sentence the inspector maps, the same words. What cannot reach here - the draft
+// fold's shape refusal, the replay's skip reasons, the grid and no-line refusals - passes
+// through as it is. Exported for the Node test that pins the mappings
+// (tests/web/refusals.test.mjs).
+export function reasonToChinese(reason) {
     if (reason === '') return '';
+    const later = reason.match(/^a later statement \(line (\d+)\) assigns \S+ a value that is not a literal, so this edit could be overridden at run time$/);
+    if (later !== null) return `第 ${later[1]} 行的语句会在运行时由别的语句覆盖`;
     if (reason.includes('not a finite number') || reason.includes('four finite numbers')) {
         return REFUSAL_NUMBER;
     }

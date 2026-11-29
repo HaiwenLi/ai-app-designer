@@ -25,7 +25,8 @@ import { syntaxCheck } from './syntaxCheck.mjs';
  *      controls, property values and callbacks as the intended result. The intended result is
  *      the opened model with every operation the replay APPLIED reflected at the level of
  *      values: a setProperty or setPosition operation changes the value text of the last
- *      assignment it names, an addCallback operation adds the binding and the method, and an
+ *      assignment it names, an addCallback operation adds the binding and the method (both
+ *      addCallback branches are ported and tested in Task 26), and an
  *      addControl operation adds the components it creates, in order, with their Position and
  *      their properties as the written block holds them - so the save path's re-read proves
  *      the result. A mismatch is a problem with the line where the two differ, so an operation
@@ -33,16 +34,19 @@ import { syntaxCheck } from './syntaxCheck.mjs';
  *      turns into a call and makes the property uneditable - is caught here even though the
  *      syntax check passes. Line NUMBERS are not compared: insertions shift them by design.
  *   3. Every unowned statement of MODEL.UNOWNED is BYTE-IDENTICAL in the new text over its whole
- *      line span, its terminators included. The statements are matched IN ORDER, so the line
- *      shift the applied operations caused - a binding and a method inserted above an unowned
- *      line - cannot make the check fire, and a rewrite of an unowned line cannot slip past it:
- *      the statement is then simply not there anymore, byte for byte, and the problem carries
- *      its line.
+ *      line span, its terminators included. The statements are matched as DISTINCT BLOCKS: each
+ *      block the opened file holds is looked for anywhere in the new text and the counts are
+ *      compared, so the line shift the applied operations caused - a binding and a method
+ *      inserted above an unowned line - cannot make the check fire, and a rewrite of an unowned
+ *      line cannot slip past it: the statement is then simply not there anymore, byte for byte,
+ *      and the problem carries its line.
  *   4. The new text uses only the terminators the file uses - a CRLF file must not gain a lone
- *      LF line - keeps the file's final newline state, and does not begin with a byte-order mark
- *      character: the mark belongs to the writer (sourceBytes adds it when the file had one),
- *      and a text that began with one would be written with two. A mixed-ending file keeps each
- *      line's own terminator; nothing here normalises anything.
+ *      LF line. The check compares the SET of terminators the new text uses against the set the
+ *      opened file uses, not each line's own; the write itself keeps each line's own terminator
+ *      and nothing here normalises anything, so a mixed-ending file that keeps its mixture
+ *      passes. It also keeps the file's final newline state, and does not begin with a
+ *      byte-order mark character: the mark belongs to the writer (sourceBytes adds it when the
+ *      file had one), and a text that began with one would be written with two.
  *   5. syntaxCheck passes on the new text: its own balance check of the blocks, strings, comments
  *      and brackets.
  *
@@ -58,7 +62,9 @@ import { syntaxCheck } from './syntaxCheck.mjs';
  *   - syntaxCheck takes no class name (its own deviation), and its messages carry { line,
  *     message } with the line already apart, so v1's 'line N: ' prefix and its lineOfMessage
  *     have no port: the message is 'the syntax check rejected the new text: <complaint>' and
- *     LINE is the complaint's own line.
+ *     LINE is the complaint's own line. An argument that is not the text the reader gives -
+ *     syntaxCheck(42) - throws a raw TypeError that carries no code, as v1's indexing did;
+ *     unreachable through validateSave, which always passes the new text.
  *   - the re-parse of check 2: v1 built a src-like struct of text and terminators, because its
  *     parseComponents split the text; here a Source carries its lines, so the re-parse gets a
  *     Source of the new text - the path and class name of the opened file, the new text, the new
