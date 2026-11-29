@@ -336,6 +336,16 @@ function intendedModel(model, pending, applyReport) {
                     .filter((method) => !gone.has(method.name));
                 break;
             }
+            case 'renameControl': {
+                // the renamed control's record carries the new name, and so does the parent
+                // reference of every child it holds - exactly what the rewritten text re-parses
+                // to; the callback method names keep the old name (decision D3)
+                for (const control of expected.controls) {
+                    if (control.name === op.from) control.name = op.to;
+                    if (control.parent === op.from) control.parent = op.to;
+                }
+                break;
+            }
             case 'addControl': {
                 // the components the operation creates, in order, appended after the opened
                 // file's controls: the written block stands after the last component's block,

@@ -2,7 +2,8 @@
 // value's text is ever evaluated - literalInfo reads it without running it.
 import { literalInfo } from './literalInfo.mjs';
 import { propertyTable } from './propertyTable.mjs';
-import { callbackMethodName } from './callbackMethodName.mjs';
+import { callbackMethodName, MATLAB_KEYWORDS } from './callbackMethodName.mjs';
+import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods } from './opsSpans.mjs';
 
 /**
@@ -397,6 +398,90 @@ export function makeDeleteControl(model, names) {
     }
 
     op = { kind: 'deleteControl', names: set };
+    return [op, reason];
+}
+
+// ===========================================================================
+// Plan the rename of a control - the owned references only.
+//
+// [null, reason] when the rename cannot be made; [{ kind: 'renameControl', from, to }, ''] when
+// it can. The apply case rewrites, in place, the DECLARATION lines (the bare name, whole word)
+// and every app.<Old> token in the creation block - the creation line, the property and binding
+// lines, and the owned read-only lines such as title(app.Old, ...) that the block holds. The
+// callback METHOD names and their binding comments carry no app.<Old> token, so they keep the
+// old name - App Designer's own behaviour (decision D3 of the v2 design), which the op's report
+// states.
+//
+// The name rules are makeAddControl's (place.mjs): the new name is an identifier, not a MATLAB
+// keyword, and not taken by any control, declared property, method, or app.<New> occurrence
+// anywhere in the file - unowned code included. Renaming to the name the control already holds
+// refuses as taken (the creation line alone is an app.<Old> occurrence).
+//
+// The whole-word scan refuses the WHOLE rename: an app.<Old> reference on any line the owned
+// regions do not hold - a method body's, unowned code's - cannot be rewritten, and a rewrite
+// that missed it would leave a dangling name the re-read comparison fails (Review Focus 3). No
+// partial rewrite is ever planned or applied.
+export function makeRenameControl(model, from, to) {
+    let op = null;
+    let reason = '';
+
+    if (typeof from !== 'string' || from === '') {
+        reason = 'the rename must be given the name of the control to rename';
+        return [op, reason];
+    }
+    if (typeof to !== 'string' || to === '') {
+        reason = 'the rename must be given the new name as text';
+        return [op, reason];
+    }
+
+    if (findControl(model, from) < 0) {
+        reason = `the file does not create a control called ${from}, so no operation can name it`;
+        return [op, reason];
+    }
+
+    // the name rules, makeAddControl's own
+    if (!/^[A-Za-z]\w*$/.test(to)) {
+        reason = `the name ${to} is not a legal MATLAB identifier, so the rename is refused`;
+        return [op, reason];
+    }
+    if (MATLAB_KEYWORDS.has(to)) {
+        reason = `the name ${to} is a MATLAB keyword, so the rename is refused`;
+        return [op, reason];
+    }
+    if (addControlNameTaken(model.lines, model.methods, to)) {
+        reason = `the name ${to} is taken in the file, so the rename is refused`;
+        return [op, reason];
+    }
+
+    // the regions the rename owns: the declaration lines and the creation block, by content -
+    // the same spans the delete reads (opsSpans). A line of the control anywhere else - a
+    // property line that lost its place in the block, a method body - is a line the apply
+    // cannot rewrite in place, so an app.<Old> reference on it refuses the whole rename.
+    const spans = controlSpans(model, from);
+    if (spans.blockLines.length === 0) {
+        reason = `the file does not create a control called ${from}, so no operation can name it`;
+        return [op, reason];
+    }
+    const owned = new Set();
+    for (const line of spans.declarationLines) owned.add(line);
+    for (const line of spans.blockLines) owned.add(line);
+
+    // The whole-word probe of an app.<from> token, and the global pattern the rewrite uses.
+    // The boundary is written with the look-around shape the noTrace guard's own rules use:
+    // the backslash-b word-boundary spelling of the token would read as a UNC path to the
+    // guard's scanner.
+    const probe = new RegExp(
+        `(?<![A-Za-z0-9_])app\\.${escapeRegExpText(from)}(?![A-Za-z0-9_])`);
+    for (let n = 1; n <= model.lines.length; n += 1) {
+        if (owned.has(n)) continue;
+        if (probe.test(model.lines[n - 1])) {
+            reason = `an app.${from} reference sits at line ${n}, outside the regions the `
+                + 'rename owns, so the whole rename is refused and nothing is rewritten';
+            return [op, reason];
+        }
+    }
+
+    op = { kind: 'renameControl', from, to };
     return [op, reason];
 }
 

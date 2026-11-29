@@ -6,7 +6,7 @@ import { parseComponents } from '../core/parseComponents.mjs';
 import { rectsOf, positionOf, literalOf, numbersOf, numberPropOf, sizeList, assignedValueText } from '../core/rectsOf.mjs';
 import { solveGrid } from '../core/grid.mjs';
 import { controlRects } from '../core/controlRects.mjs';
-import { makeOp } from '../core/makeOp.mjs';
+import { makeOp, makeRenameControl } from '../core/makeOp.mjs';
 import { applyOps } from '../core/applyOps.mjs';
 import { validateSave } from '../core/validateSave.mjs';
 import { serializeModel } from '../core/serializeModel.mjs';
@@ -28,7 +28,8 @@ import { fittingStep } from './zoom.mjs';
  *                   save)
  *   pending         Map<string, Op>, one record per edit made since the file was opened: the
  *                   other kinds under `${control}:${prop}`, an addControl record under
- *                   `addControl:<first component's name>` - the latest value of each property
+ *                   `addControl:<first component's name>`, a renameControl record under
+ *                   `rename:<from>` - the latest value of each property
  *                   only, and the operation of each draft the page placed. dirty is pending
  *                   being non-empty.
  *   selection       string[], the names of the selected controls; the last is the primary. A
@@ -111,6 +112,19 @@ import { fittingStep } from './zoom.mjs';
  *                   expect are dropped. The answer is { skipped: string[] } with one Chinese
  *                   sentence per dropped record. opened becomes the disk text; kept records stay
  *                   in pending; the selection and the history are cleared; the zoom is refit.
+ *   renameControl(from, to)
+ *                   { ok: true } | { ok: false, why: string }. The rename is planned with
+ *                   makeRenameControl at the press - a refusal answers the why and leaves
+ *                   nothing pending - and the op joins the pending set under `rename:<from>`,
+ *                   FIRST in the pending order, so every replay applies it before the records
+ *                   it renames. THE MIGRATION (design 7.3): every pending record keyed
+ *                   `from:<prop>` is re-keyed onto `to:<prop>` - the record's control and its
+ *                   anchored expect/text re-written with the same whole-word app.<from> rule
+ *                   the op applies - so the replay re-lands each record on the renamed
+ *                   control, and pendingEdits() (what the journal stores) carries the rename
+ *                   entry followed by the re-keyed records. A structural op is not undoable
+ *                   (design 3, D6): the history is cleared, Revert is the out, and the method
+ *                   makes no step of its own.
  *   THE HISTORY. A step is made by applyEdit and by applyEdits - one call is one step, so a drag
  *                   of three controls, an alignment and a resize are each one step:
  *                     { edits: [{ key, kind, control, prop, before, after }] }
@@ -332,6 +346,8 @@ export function createSession({ measure = null } = {}) {
             valueText = '';
         } else if (edit.kind === 'addControl') {
             return applyAddControl(edit);
+        } else if (edit.kind === 'renameControl') {
+            return applyRenameControl(edit);
         } else {
             return {
                 ok: false,
@@ -374,8 +390,11 @@ export function createSession({ measure = null } = {}) {
         const before = valueBefore(key, edit, prop);
         let after = valueWritten(edit, prop);
 
-        // Always anchored on the file as opened: op.expect is the text of the line there.
-        const [op, reason] = makeOp(opened.model, edit.kind, edit.control, arg, valueText);
+        // Always planned on the file as opened - except for a control a pending rename has
+        // renamed: opened.model still holds the old name, so the operation is planned on
+        // current(), the model the pending operations replay to. The rename precedes this
+        // record in the pending order, and the replay re-lands the operation the same way.
+        const [op, reason] = makeOp(modelForPlanning(edit.control), edit.kind, edit.control, arg, valueText);
         if (Array.isArray(op)) return { ok: false, why: reason, change: null };
 
         if (edit.kind === 'addCallback') {
@@ -530,7 +549,8 @@ export function createSession({ measure = null } = {}) {
 
     // The pending record's key: the other kinds live under control:prop; an addControl record
     // lives under the first component's name, which no other record can take - makeAddControl
-    // refuses a name the file or another pending record already has.
+    // refuses a name the file or another pending record already has. A renameControl record
+    // lives under rename:<from>.
     function pendingKeyOf(op) {
         if (op !== null && typeof op === 'object' && op.kind === 'addControl'
                 && Array.isArray(op.components) && op.components.length > 0
@@ -538,8 +558,110 @@ export function createSession({ measure = null } = {}) {
                 && typeof op.components[0].name === 'string') {
             return `addControl:${op.components[0].name}`;
         }
+        if (op !== null && typeof op === 'object' && op.kind === 'renameControl') {
+            return `rename:${op.from}`;
+        }
         return `${op.control}:${op.prop}`;
     }
+
+    // The model an operation on CONTROL is planned on: opened.model - unless a pending rename
+    // holds the name CONTROL as its `to`, for opened.model does not know the new name yet. In
+    // that case the operation is planned on current(), the model the pending operations replay
+    // to: the rename op precedes the record in the pending order, so the replay re-lands the
+    // operation on the renamed control the same way the planning saw it.
+    function modelForPlanning(control) {
+        for (const op of pending.values()) {
+            if (op !== null && typeof op === 'object' && op.kind === 'renameControl'
+                    && op.to === control) {
+                return current();
+            }
+        }
+        return opened.model;
+    }
+
+    // A pending rename: the page (and the journal replay) plans the operation with
+    // makeRenameControl and hands it over as an edit of its own kind. On success the op joins
+    // the pending set FIRST - before the records the migration re-keys - and every pending
+    // record keyed onto the old name is migrated onto the new one, so the replay (in the
+    // pending order) re-lands each record on the renamed control. The record makes no step of
+    // the history: a structural op is not undoable (design 3, D6), and the steps the history
+    // already held cannot be replayed across the rename, so the history is cleared - Revert is
+    // the out. The record is replay-checked like any other: the apply case re-runs the
+    // whole-word scan on the lines the replay holds.
+    function applyRenameControl(edit) {
+        if (opened === null) return { ok: false, why: 'no file is open', change: null };
+        if (typeof edit.from !== 'string' || edit.from === ''
+                || typeof edit.to !== 'string' || edit.to === '') {
+            return {
+                ok: false,
+                why: 'the operation does not carry the fields makeRenameControl makes',
+                change: null,
+            };
+        }
+        const [op, reason] = makeRenameControl(opened.model, edit.from, edit.to);
+        if (op === null) return { ok: false, why: reason, change: null };
+
+        const ops = [...pending.values(), op];
+        const [, report] = applyOps(opened.model, ops);
+        if (report.applied[ops.length - 1] !== true) {
+            const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
+            return {
+                ok: false,
+                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
+                change: null,
+            };
+        }
+
+        renamePendingRecords(edit.from, edit.to);
+        const migrated = new Map();
+        migrated.set(pendingKeyOf(op), op);
+        for (const [key, record] of pending) migrated.set(key, record);
+        pending.clear();
+        for (const [key, record] of migrated) pending.set(key, record);
+
+        // the pending set changed without the version growing yet (the caller grows it), so
+        // the current model's version-keyed cache is stale within this batch: a record of the
+        // same replay planned on the renamed control reads current() next
+        currentVersion = -1;
+        undoStack.length = 0;
+        redoStack.length = 0;
+        return { ok: true, why: '', change: null };
+    }
+
+    // THE RENAME MIGRATION (design 7.3): every pending record whose control is FROM is re-keyed
+    // onto TO - the record's control field and its anchored expect/text re-written with the
+    // same whole-word app.<from> rule the op applies - so a replay (in the pending order, the
+    // rename first) re-lands the record on the renamed control, and pendingEdits() - what the
+    // journal stores - carries the record under the new name. The value the record holds keeps
+    // its key moved with it. A draft addControl record carries no control of its own and is
+    // left as it is (the page's fold rules are Task 5's).
+    function renamePendingRecords(from, to) {
+        const migrated = new Map();
+        for (const [key, record] of pending) {
+            const isOwn = record !== null && typeof record === 'object'
+                && record.kind !== 'addControl' && record.kind !== 'renameControl'
+                && record.control === from;
+            if (!isOwn) {
+                migrated.set(key, record);
+                continue;
+            }
+            const nextKey = `${to}:${record.prop}`;
+            migrated.set(nextKey, {
+                ...record,
+                control: to,
+                expect: renameAppTokens(record.expect, from, to),
+                text: renameAppTokens(record.text, from, to),
+            });
+            if (recordValues.has(key)) {
+                const value = recordValues.get(key);
+                recordValues.delete(key);
+                recordValues.set(nextKey, value);
+            }
+        }
+        pending.clear();
+        for (const [key, record] of migrated) pending.set(key, record);
+    }
+
 
     // The step of the history a call of edits makes: one step, with the changes the edits made.
     // A new step empties the redo stack - the steps that were taken back are gone for good.
@@ -564,17 +686,19 @@ export function createSession({ measure = null } = {}) {
         return { ok: true };
     }
 
-    // The value a property has now, before an edit: the pending record's, or the opened model's
-    // when there was no record.
-function valueBefore(key, edit, prop) {
-    if (recordValues.has(key)) return recordValues.get(key);
-    if (edit.kind === 'addCallback') {
-        const control = opened.model.controls.find((entry) => entry.name === edit.control);
-        if (control === undefined) return '';
-        return callbackMethodOf(control, prop);
+    // The value a property has now, before an edit: the pending record's, or the planning
+    // model's when there was no record - the model the operation is planned on (the renamed
+    // one, when a pending rename holds the control's new name).
+    function valueBefore(key, edit, prop) {
+        if (recordValues.has(key)) return recordValues.get(key);
+        const model = modelForPlanning(edit.control);
+        if (edit.kind === 'addCallback') {
+            const control = model.controls.find((entry) => entry.name === edit.control);
+            if (control === undefined) return '';
+            return callbackMethodOf(control, prop);
+        }
+        return openedValue(model, edit, prop);
     }
-    return openedValue(opened.model, edit, prop);
-}
 
     const session = {
         get opened() {
@@ -596,9 +720,10 @@ function valueBefore(key, edit, prop) {
         // the records' order - an edit applyEdit takes as it is, the value being the record's
         // (the Position's four numbers, the text of a property, the method name of a new
         // binding). An addControl record comes back as the operation itself, the parent, the
-        // position and the components, so the journal's JSON carries the op and a replay makes
-        // the same record again. The journal stores this list (design 9.10), and a replay
-        // applies it through applyEdits, the same path an edit of the page takes.
+        // position and the components, and a renameControl record as the entry with its from
+        // and to, so the journal's JSON carries the ops and a replay makes the same records
+        // again. The journal stores this list (design 9.10), and a replay applies it through
+        // applyEdits, the same path an edit of the page takes.
         pendingEdits() {
             const edits = [];
             for (const [key, op] of pending) {
@@ -611,6 +736,17 @@ function valueBefore(key, edit, prop) {
                         parent: op.parent,
                         position: op.position,
                         components: op.components,
+                    });
+                    continue;
+                }
+                if (op !== null && typeof op === 'object' && op.kind === 'renameControl') {
+                    edits.push({
+                        kind: 'renameControl',
+                        control: '',
+                        prop: '',
+                        value: null,
+                        from: op.from,
+                        to: op.to,
                     });
                     continue;
                 }
@@ -705,6 +841,22 @@ function valueBefore(key, edit, prop) {
                 version += 1;
                 notify();
             }
+            return { ok: true };
+        },
+
+        // The rename, planned at the press (the refusal why surfaces, nothing pending), the op
+        // applied to the pending set and the records migrated by applyRenameControl. A
+        // structural op is not undoable and makes no step of the history (design 3, D6): the
+        // version grows and the page is announced, the history does not.
+        renameControl(from, to) {
+            const answer = applyRenameControl({
+                kind: 'renameControl',
+                from,
+                to,
+            });
+            if (answer.ok !== true) return { ok: false, why: answer.why };
+            version += 1;
+            notify();
             return { ok: true };
         },
 
@@ -1252,6 +1404,19 @@ function sameValue(a, b) {
 }
 
 // ===========================================================================
+// TEXT with every whole-word app.<from> token replaced by app.<to> - the same rule the
+// renameControl op applies to the lines it owns, so a migrated record's anchored expect and
+// text match the lines the rename writes.
+function renameAppTokens(text, from, to) {
+    if (typeof text !== 'string') return text;
+    const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // the look-around shape the noTrace guard's own rules use: the backslash-b word-boundary
+    // spelling of the token would read as a UNC path to the guard's scanner
+    return text.replace(
+        new RegExp(`(?<![A-Za-z0-9_])app\\.${escaped}(?![A-Za-z0-9_])`, 'g'), `app.${to}`);
+}
+
+// ===========================================================================
 // The value text of the last literal assignment of a property, or null.
 function valueTextOf(control, name) {
     let text = null;
@@ -1280,7 +1445,8 @@ function clockOf(time) {
 
 // ===========================================================================
 // One sentence for a record the reload dropped because its line no longer matched. An
-// addControl record has no line and no control of its own - it names its first component.
+// addControl record has no line and no control of its own - it names its first component. A
+// renameControl record names the pair it would have renamed.
 function skippedReloadMessage(op, reason) {
     const detail = reloadSkipReason(reason);
     if (op !== null && typeof op === 'object' && op.kind === 'addControl') {
@@ -1290,6 +1456,9 @@ function skippedReloadMessage(op, reason) {
             ? op.components[0].name
             : '';
         return `操作 ${name} 已跳过：${detail}`;
+    }
+    if (op !== null && typeof op === 'object' && op.kind === 'renameControl') {
+        return `操作 ${op.from} 重命名为 ${op.to} 已跳过：${detail}`;
     }
     const prop = typeof op.prop === 'string' ? op.prop : 'Position';
     const line = Number.isInteger(op.line) ? `第 ${op.line} 行` : '';

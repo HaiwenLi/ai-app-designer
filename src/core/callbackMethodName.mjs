@@ -1,6 +1,8 @@
 // The App Designer style name of a callback method: no node: import, no DOM, nothing evaluated.
 
-const MATLAB_KEYWORDS = new Set([
+// The words MATLAB reserves: a candidate name that is one of these is not a name a file can
+// hold. The rename's name rules read the same set (makeOp.makeRenameControl), so it is exported.
+export const MATLAB_KEYWORDS = new Set([
     'break', 'case', 'catch', 'classdef', 'continue', 'else', 'elseif', 'end',
     'for', 'function', 'global', 'if', 'otherwise', 'parfor', 'persistent',
     'return', 'spmd', 'switch', 'try', 'while', 'enumeration', 'events',

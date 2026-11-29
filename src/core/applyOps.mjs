@@ -5,6 +5,13 @@ import {
 } from './place.mjs';
 import { spansInLines, solelyBoundMethods } from './opsSpans.mjs';
 
+// ===========================================================================
+// TEXT with every character a regular expression reads specially escaped - the copy of
+// makeOp's own helper, kept here so this module stays self-contained.
+function escapeRegExpText(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /**
  * [MODEL2, REPORT] = applyOps(MODEL, OPS) replays the operations in the order they are given and
  * returns the changed model. OPS is one operation or an array of operations. Nothing is written to
@@ -55,6 +62,16 @@ import { spansInLines, solelyBoundMethods } from './opsSpans.mjs';
  * opened, and the deleted controls' records stay in them - so the caller re-parses the text
  * before it uses them; the session drops the pending records the deleted set cannot replay.
  *
+ * An operation of kind 'renameControl' is anchored by content like 'deleteControl': the owned
+ * regions are computed from THE LINES THE REPLAY HOLDS at every apply (opsSpans.spansInLines).
+ * It re-checks the name rules at every apply - a name now taken skips the whole operation - and
+ * re-runs the whole-word scan: an app.<from> reference outside the declarations and the creation
+ * block skips the whole operation, never a partial rewrite. The rewrite is in place, so the line
+ * count and every terminator stand; the declarations take the bare name and the block's lines
+ * take the app.<to> token, which leaves the callback method names and their binding comments the
+ * old name (decision D3). The control records of MODEL2 are STALE, as for every case - the
+ * caller re-parses the text before it uses them.
+ *
  * MODEL2 is a new model, and the model given is never changed.
  *
  * Deviations from v1 (uid.applyOps):
@@ -96,10 +113,13 @@ export function applyOps(model, ops) {
     for (let i = 0; i < live.length; i += 1) {
         const op = live[i];
         if (!hasOpFields(op)) {
-            noteSkip(skipped, applied, i + 1,
-                op !== null && op.kind === 'addControl'
-                    ? 'the operation does not carry the fields makeAddControl makes'
-                    : 'the operation does not carry the fields makeOp makes');
+            const shapeOf = op !== null && typeof op === 'object' ? op.kind : '';
+            const why = shapeOf === 'addControl'
+                ? 'the operation does not carry the fields makeAddControl makes'
+                : shapeOf === 'renameControl'
+                    ? 'the operation does not carry the fields makeRenameControl makes'
+                    : 'the operation does not carry the fields makeOp makes';
+            noteSkip(skipped, applied, i + 1, why);
             continue;
         }
 
@@ -297,6 +317,62 @@ export function applyOps(model, ops) {
                 applied[i] = true;
                 break;
             }
+            case 'renameControl': {
+                // anchored by content like deleteControl: the owned regions are computed from
+                // THE LINES THE REPLAY HOLDS at every apply, never line numbers stored in the
+                // operation, and the whole-word re-check refuses the whole rename when an
+                // app.<from> reference sits outside them (Review Focus 3 - no partial rewrite)
+                if (typeof op.from !== 'string' || op.from === ''
+                        || typeof op.to !== 'string' || op.to === '') {
+                    noteSkip(skipped, applied, i + 1,
+                        'the operation does not carry the fields makeRenameControl makes');
+                    break;
+                }
+                const found = spansInLines(lines, op.from);
+                if (found.createLineCount !== 1 || found.blockStart === 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.from} does not exist in the file as it stands now, so the whole operation is skipped`);
+                    break;
+                }
+                if (addControlNameTaken(lines, methods, op.to)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the name ${op.to} is taken in the file as it stands now, so the whole operation is skipped`);
+                    break;
+                }
+                const owned = new Set(found.declarationLines);
+                for (let n = found.blockStart; n <= found.blockEnd; n += 1) owned.add(n);
+                // The whole-word probe and the global rewrite pattern of an app.<from> token,
+                // written in the look-around shape the noTrace guard's own rules use - the
+                // backslash-b word-boundary spelling of the token would read as a UNC path to
+                // the guard's scanner. The probe carries no 'g': a global pattern's lastIndex
+                // would walk across the scan's lines.
+                const probe = new RegExp(
+                    `(?<![A-Za-z0-9_])app\\.${escapeRegExpText(op.from)}(?![A-Za-z0-9_])`);
+                const appPattern = new RegExp(
+                    `(?<![A-Za-z0-9_])app\\.${escapeRegExpText(op.from)}(?![A-Za-z0-9_])`, 'g');
+                const barePattern = new RegExp(`\\b${escapeRegExpText(op.from)}\\b`, 'g');
+                let outside = 0;
+                for (let n = 1; n <= lines.length && outside === 0; n += 1) {
+                    if (owned.has(n)) continue;
+                    if (probe.test(lines[n - 1])) outside = n;
+                }
+                if (outside !== 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `an app.${op.from} reference sits at line ${outside}, outside the `
+                        + 'regions the rename owns, so the whole operation is skipped');
+                    break;
+                }
+                // the rewrite is in place: no line moves, no terminator changes, no method
+                // shifts - the declarations take the bare name, the block's lines the app.<to>
+                // token, so the method names and the binding comments keep the old name (D3)
+                for (const n of owned) {
+                    lines[n - 1] = found.declarationLines.includes(n)
+                        ? lines[n - 1].replace(barePattern, op.to)
+                        : lines[n - 1].replace(appPattern, `app.${op.to}`);
+                }
+                applied[i] = true;
+                break;
+            }
             case 'addControl': {
                 // anchored by content: the two anchors are found on the lines the replay
                 // holds, at every apply, never line numbers stored in the operation
@@ -342,7 +418,8 @@ export function applyOps(model, ops) {
             }
             default:
                 noteSkip(skipped, applied, i + 1,
-                    `the operation kind ${op.kind} is not one of setProperty, setPosition, addCallback, addControl, deleteControl`);
+                    `the operation kind ${op.kind} is not one of setProperty, setPosition, `
+                    + 'addCallback, addControl, deleteControl, renameControl');
         }
     }
 
@@ -415,6 +492,10 @@ function hasOpFields(op) {
     if (op.kind === 'deleteControl') {
         return Array.isArray(op.names) && op.names.length > 0
             && op.names.every((name) => typeof name === 'string' && name !== '');
+    }
+    if (op.kind === 'renameControl') {
+        return typeof op.from === 'string' && op.from !== ''
+            && typeof op.to === 'string' && op.to !== '';
     }
     if (op.kind === 'addControl') {
         return ['kind', 'parent', 'position', 'components']
