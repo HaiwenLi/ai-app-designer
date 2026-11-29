@@ -543,3 +543,209 @@ test('a tab group drop creates the group and its tab', async (t) => {
     assert.equal(tabAgain.parent, 'TabGroup_2');
     assert.equal(literalOf(tabAgain, 'Title'), 'Tab');
 });
+
+// The three kinds of the owner's amendment (Task 41): one click-place round trip each, on
+// canvas_app's free canvas - arm, click, the draft selected, an edit through the inspector
+// folded into the one operation, saved, and the file read back byte-exact.
+test('a click on 单选钮 places a radio button and its text edit saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uiradiobutton"]');
+    assert.equal((await stateOf(tool)).status, ARMED('单选钮'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    // the draft, selected, at the checkbox sibling's default size, the inspector serving it
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uiradiobutton', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'RadioButton');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['RadioButton']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'RadioButton'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), [84, 22], 'the checkbox sibling is the default size');
+    assert.equal(await tool.page.evaluate(
+        "document.querySelector('#inspector [data-insp-prop=\"Text\"]') !== null"), true);
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    // the text edit folds into the one pending operation
+    await tool.page.evaluate(`(() => {
+        const input = document.querySelector('#inspector [data-insp-editor="Text"]');
+        input.focus();
+        input.value = 'Mode';
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    const records = await journalRecords(tool);
+    assert.equal(records.length, 1, JSON.stringify(records));
+    assert.equal(records[0].kind, 'addControl');
+    assert.deepEqual(records[0].components[0].props, [{ name: 'Text', value: "'Mode'" }]);
+
+    // saved: the declaration and the block byte-exact, the file otherwise untouched
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const saved = {
+        ...op,
+        components: [{ ...op.components[0], props: [{ name: 'Text', value: "'Mode'" }] }],
+    };
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, saved));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(saved, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.RadioButton = uiradiobutton(app.UIFigure);'),
+        'the creation names the figure');
+    assert.ok(afterText.includes("app.RadioButton.Text = 'Mode';"), 'the folded text line');
+
+    // the file read again holds the radio button
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'RadioButton');
+    assert.equal(control.type, 'uiradiobutton');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.equal(literalOf(control, 'Text'), 'Mode');
+});
+
+test('a click on 按钮组 places a button group and its title edit saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uibuttongroup"]');
+    assert.equal((await stateOf(tool)).status, ARMED('按钮组'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    // the draft, selected, at the panel sibling's default size
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uibuttongroup', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'ButtonGroup');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['ButtonGroup']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'ButtonGroup'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), [320, 240], 'the panel sibling is the default size');
+    assert.equal(await tool.page.evaluate(
+        "document.querySelector('#inspector [data-insp-prop=\"Title\"]') !== null"), true);
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    // the title edit folds into the one pending operation
+    await tool.page.evaluate(`(() => {
+        const input = document.querySelector('#inspector [data-insp-editor="Title"]');
+        input.focus();
+        input.value = 'Group';
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    const records = await journalRecords(tool);
+    assert.equal(records.length, 1, JSON.stringify(records));
+    assert.equal(records[0].kind, 'addControl');
+    assert.deepEqual(records[0].components[0].props, [{ name: 'Title', value: "'Group'" }]);
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const saved = {
+        ...op,
+        components: [{ ...op.components[0], props: [{ name: 'Title', value: "'Group'" }] }],
+    };
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, saved));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(saved, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.ButtonGroup = uibuttongroup(app.UIFigure);'),
+        'the creation names the figure');
+    assert.ok(afterText.includes("app.ButtonGroup.Title = 'Group';"), 'the folded title line');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'ButtonGroup');
+    assert.equal(control.type, 'uibuttongroup');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.equal(literalOf(control, 'Title'), 'Group');
+});
+
+test('a click on 滑块 places a slider and its typed position saves byte-exact', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const before = await readFile(tool.filePath);
+    const beforeText = before.toString('utf8');
+    const root = await tool.page.box('#appRoot');
+    const state = await stateOf(tool);
+
+    await clickElement(tool, '[data-kind="uislider"]');
+    assert.equal((await stateOf(tool)).status, ARMED('滑块'));
+    await clickPoint(tool, root, [500, 50], { zoom: state.zoom });
+
+    // the draft, selected, at the value controls' default size; the inspector shows
+    // 位置和大小, 值 and 回调, and the typed position fields work like any movable control
+    const model = parseComponents(readAppSource(before, 'canvas_app.m'));
+    const [op] = makeAddControl(model,
+        { type: 'uislider', variant: '', parent: '$root', point: [500, 50] });
+    assert.equal(op.components[0].name, 'Slider');
+    const placed = await stateOf(tool);
+    assert.deepEqual(placed.selection, ['Slider']);
+    const rootRow = controlRects(rectsOf(model)).find((row) => row.name === '$root');
+    assert.deepEqual(rectOf(placed, 'Slider'), [
+        rootRow.drawX + op.position[0], rootRow.drawY + op.position[1],
+        op.position[2], op.position[3],
+    ]);
+    assert.deepEqual(op.position.slice(2), [100, 22], 'the spinner sibling is the default size');
+    assert.deepEqual(await tool.page.evaluate(
+        "[...document.querySelectorAll('#inspector .psec')].map((el) => el.textContent)"),
+        ['位置和大小', '值', '交互', '回调']);
+    assert.equal(await tool.page.evaluate(
+        "[...document.querySelectorAll('#inspector [data-insp-field]')]"
+        + ".every((el) => !el.readOnly)"), true);
+    assert.deepEqual(await readFile(tool.filePath), before, 'the file on disk is unchanged');
+
+    // the typed X in the inspector folds into the one pending operation
+    const moved = rootRow.drawX + op.position[0] + 20;
+    await tool.page.evaluate(`(() => {
+        const input = document.querySelector('#inspector [data-insp-field="X"]');
+        input.focus();
+        input.value = '${moved}';
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    const records = await journalRecords(tool);
+    assert.equal(records.length, 1, JSON.stringify(records));
+    assert.equal(records[0].kind, 'addControl');
+    assert.deepEqual(records[0].position,
+        [op.position[0] + 20, op.position[1], op.position[2], op.position[3]]);
+
+    await clickElement(tool, '#btnSave');
+    await waitForSaveDialog(tool);
+    await clickElement(tool, '#dlgSaveOk');
+    await tool.page.waitFor('window.designer.state().dirty === false');
+
+    const saved = {
+        ...op,
+        position: [op.position[0] + 20, op.position[1], op.position[2], op.position[3]],
+    };
+    const afterText = (await readFile(tool.filePath)).toString('utf8');
+    assert.deepEqual(linesOf(afterText), expectedLinesOf(beforeText, saved));
+    assertInsertedTerminators(afterText, beforeText,
+        addControlLines(saved, findAddControlAnchors(linesOf(beforeText), []).style));
+    assert.ok(afterText.includes('app.Slider = uislider(app.UIFigure);'),
+        'the creation names the figure, and carries no property line: the slider has none');
+
+    const again = parseComponents(readAppSource(await readFile(tool.filePath), 'canvas_app.m'));
+    const control = again.controls.find((entry) => entry.name === 'Slider');
+    assert.equal(control.type, 'uislider');
+    assert.equal(control.parent, 'UIFigure', 'the drop on free canvas made the figure the parent');
+    assert.deepEqual(positionOf(control), saved.position);
+});

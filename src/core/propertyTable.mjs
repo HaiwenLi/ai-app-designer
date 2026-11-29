@@ -314,6 +314,29 @@ function propertyData() {
         ['uiknob', '', 'Limits', 'number', [], false, vectorReason()],
         ['uiknob', '', 'Position', 'number', [], true, ''],
         ['uiknob', '', 'Visible', 'bool', onOff, true, ''],
+        // The three kinds of the owner's amendment (2026-11-29, Task 41), superseding v1's
+        // empty tables as go-forward behaviour. Every row copies its family sibling verbatim
+        // - the same mechanics, format, enum list and read-only mark.
+        // uiradiobutton mirrors uicheckbox's rows exactly:
+        ['uiradiobutton', '', 'Text', 'text', [], true, ''],
+        ['uiradiobutton', '', 'Value', 'bool', onOff, true, ''],
+        ['uiradiobutton', '', 'FontSize', 'number', [], true, ''],
+        ['uiradiobutton', '', 'Position', 'number', [], true, ''],
+        ['uiradiobutton', '', 'Visible', 'bool', onOff, true, ''],
+        // uibuttongroup mirrors uipanel's rows exactly:
+        ['uibuttongroup', '', 'Title', 'text', [], true, ''],
+        ['uibuttongroup', '', 'FontWeight', 'enum', ['normal', 'bold', 'light', 'demi'], true, ''],
+        ['uibuttongroup', '', 'BackgroundColor', 'color', [], true, ''],
+        ['uibuttongroup', '', 'Scrollable', 'bool', onOff, true, ''],
+        ['uibuttongroup', '', 'Position', 'number', [], true, ''],
+        ['uibuttongroup', '', 'Visible', 'bool', onOff, true, ''],
+        // uislider mirrors the value controls' rows exactly - the gauge and the knob carry
+        // this same Value/Limits/Position/Visible shape, with the spinner's mechanics for
+        // the number Value and the read-only two-number vector Limits:
+        ['uislider', '', 'Value', 'number', [], true, ''],
+        ['uislider', '', 'Limits', 'number', [], false, vectorReason()],
+        ['uislider', '', 'Position', 'number', [], true, ''],
+        ['uislider', '', 'Visible', 'bool', onOff, true, ''],
     ];
 }
 
@@ -346,6 +369,16 @@ function callbackData() {
         ['uilamp', '', []],
         ['uigauge', '', ['ValueChangedFcn', 'ValueChangingFcn']],
         ['uiknob', '', ['ValueChangedFcn', 'ValueChangingFcn']],
+        // The three kinds of the owner's amendment (2026-11-29, Task 41). The radiobutton
+        // takes the checkbox's ValueChangedFcn; the slider the ValueChangedFcn +
+        // ValueChangingFcn pair, the two R2021b's documentation names for it (verified
+        // 2026-11-29, the same pair the gauge and the knob carry). The group takes the
+        // SelectionChangedFcn the amendment names, and ButtonDownFcn because the panel
+        // sibling carries it - the amendment names only these two, so the panel's
+        // SizeChangedFcn is not carried.
+        ['uiradiobutton', '', ['ValueChangedFcn']],
+        ['uibuttongroup', '', ['SelectionChangedFcn', 'ButtonDownFcn']],
+        ['uislider', '', ['ValueChangedFcn', 'ValueChangingFcn']],
         ['uifigure', '', [
             'ButtonDownFcn', 'SizeChangedFcn',
             'WindowButtonDownFcn', 'WindowButtonUpFcn',

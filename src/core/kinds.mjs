@@ -38,10 +38,13 @@
  * alike; uidropdown 100x22; uicheckbox 84x22; uitextarea 150x60; uiaxes 400x300. The builder's
  * choice where the doc names no default: uipanel 320x240 - chosen to fit the 640x480 blank
  * app with room around it; uitabgroup 200x200, after the tab group doc's own example. The
- * remaining kinds carry no size because a drop never creates them: the uifigure is the root
- * itself, a uitab is placed by its tab group, a uigridlayout is never a parent, and
- * uibuttongroup, uiradiobutton, uislider and uilistbox are not placeable (no committed fixture
- * pins their declaration class, or their inspector table is empty).
+ * three of the owner's amendment (Task 41, 2026-11-29) are the builder's choice too, each
+ * after its family sibling: uiradiobutton 84x22, the checkbox sibling's; uibuttongroup
+ * 320x240, the panel sibling's; uislider 100x22, the spinner sibling's (a slider's 3 px
+ * track height, spec 9.6, would sit under the 10x10 minimum the page enforces on a position
+ * edit). The remaining kinds carry no size because a drop never creates them: the uifigure
+ * is the root itself, a uitab is placed by its tab group, a uigridlayout is never a parent,
+ * and uilistbox is not placeable (no committed fixture pins its declaration class).
  *
  * Variants of the ten (R2021b): a uiknob is continuous (default) or discrete, a uigauge
  * circular (default), linear, ninetydegree or semicircular; propertyTable resolves those
@@ -56,7 +59,8 @@
 export const KINDS = Object.freeze({
     uifigure: Object.freeze({ container: 'figure', draw: 'figure' }),
     uipanel: Object.freeze({ container: 'panel', draw: 'panel', size: [320, 240] }),
-    uibuttongroup: Object.freeze({ container: 'panel', draw: 'buttongroup' }),
+    // the panel sibling's 320x240, the builder's choice - the R2021b doc names no default
+    uibuttongroup: Object.freeze({ container: 'panel', draw: 'buttongroup', size: [320, 240] }),
     uitabgroup: Object.freeze({ container: 'tabgroup', draw: 'tabgroup', size: [200, 200] }),
     uitab: Object.freeze({ container: 'tab', draw: 'tab' }),
     uigridlayout: Object.freeze({ container: 'grid', draw: 'grid' }),
@@ -65,8 +69,11 @@ export const KINDS = Object.freeze({
     uidropdown: Object.freeze({ container: null, draw: 'dropdown', size: [100, 22] }),
     uibutton: Object.freeze({ container: null, draw: 'button', size: [100, 22] }),
     uicheckbox: Object.freeze({ container: null, draw: 'checkbox', size: [84, 22] }),
-    uiradiobutton: Object.freeze({ container: null, draw: 'radiobutton' }),
-    uislider: Object.freeze({ container: null, draw: 'slider' }),
+    // the checkbox sibling's 84x22, the builder's choice - the R2021b doc names no default
+    uiradiobutton: Object.freeze({ container: null, draw: 'radiobutton', size: [84, 22] }),
+    // the spinner sibling's 100x22, the builder's choice: a slider's 3 px track height
+    // (spec 9.6) would sit under the 10x10 minimum the page enforces on a position edit
+    uislider: Object.freeze({ container: null, draw: 'slider', size: [100, 22] }),
     uitextarea: Object.freeze({ container: null, draw: 'textarea', size: [150, 60] }),
     uilistbox: Object.freeze({ container: null, draw: 'listbox' }),
     uiaxes: Object.freeze({ container: null, draw: 'axes', size: [400, 300] }),

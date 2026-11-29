@@ -19,18 +19,21 @@ const MIN_DRAWABLE = 20;
  * app runs) and its inspector table is not empty. Every row's class is pinned by the fixture
  * and line its pinnedAt names - never another value:
  *
- *   type        variant  class                              base         pinned at
- *   uibutton    push     matlab.ui.control.Button           Button       tests/fixtures/AApp.m:15
- *   uibutton    state    matlab.ui.control.StateButton      StateButton  tests/fixtures/AApp.m:69
- *   uilabel     -        matlab.ui.control.Label            Label        tests/fixtures/AApp.m:13
- *   uieditfield text     matlab.ui.control.TextEditField    EditField    tests/fixtures/AApp.m:14
- *   uieditfield numeric  matlab.ui.control.NumericEditField EditField    tests/fixtures/AApp.m:27
- *   uidropdown  -        matlab.ui.control.DropDown         DropDown     tests/fixtures/AApp.m:67
- *   uicheckbox  -        matlab.ui.control.CheckBox         CheckBox     tests/fixtures/AApp.m:65
- *   uitextarea  -        matlab.ui.control.TextArea         TextArea     tests/fixtures/AApp.m:96
- *   uipanel     -        matlab.ui.container.Panel          Panel        tests/fixtures/AApp.m:23
- *   uitabgroup  -        matlab.ui.container.TabGroup       TabGroup     tests/fixtures/AApp.m:11
- *   uiaxes      -        matlab.ui.control.UIAxes           UIAxes       tests/fixtures/AApp.m:94
+ *   type           variant  class                              base         pinned at
+ *   uibutton       push     matlab.ui.control.Button           Button       tests/fixtures/AApp.m:15
+ *   uibutton       state    matlab.ui.control.StateButton      StateButton  tests/fixtures/AApp.m:69
+ *   uilabel        -        matlab.ui.control.Label            Label        tests/fixtures/AApp.m:13
+ *   uieditfield    text     matlab.ui.control.TextEditField    EditField    tests/fixtures/AApp.m:14
+ *   uieditfield    numeric  matlab.ui.control.NumericEditField EditField    tests/fixtures/AApp.m:27
+ *   uidropdown     -        matlab.ui.control.DropDown         DropDown     tests/fixtures/AApp.m:67
+ *   uicheckbox     -        matlab.ui.control.CheckBox         CheckBox     tests/fixtures/AApp.m:65
+ *   uitextarea     -        matlab.ui.control.TextArea         TextArea     tests/fixtures/AApp.m:96
+ *   uipanel        -        matlab.ui.container.Panel          Panel        tests/fixtures/AApp.m:23
+ *   uitabgroup     -        matlab.ui.container.TabGroup       TabGroup     tests/fixtures/AApp.m:11
+ *   uiaxes         -        matlab.ui.control.UIAxes           UIAxes       tests/fixtures/AApp.m:94
+ *   uiradiobutton  -        matlab.ui.control.RadioButton      RadioButton  tests/fixtures/AApp.m:20
+ *   uibuttongroup  -        matlab.ui.container.ButtonGroup    ButtonGroup  tests/fixtures/AApp.m:19
+ *   uislider       -        matlab.ui.control.Slider           Slider       tests/fixtures/AApp.m:91
  *
  * arg is the extra positional argument the creation line carries ('State' and 'numeric', the
  * words the release takes; the other kinds create from the parent alone). textProp and
@@ -40,10 +43,11 @@ const MIN_DRAWABLE = 20;
  * is its own row: a tab group is one operation with two components, the group and its tab.
  *
  * Not placeable, and answered with null: uilistbox and the ten kinds Task 33 added (no
- * committed fixture pins their class), uiradiobutton, uibuttongroup and uislider (their
- * inspector tables are empty), uigridlayout (a grid is never a parent, and a grid the tool
- * placed would leave its children unsolved and undraggable), and the uifigure (it is the root
- * itself). The refusal wording is the page's concern.
+ * committed fixture pins their class), uigridlayout (a grid is never a parent, and a grid the
+ * tool placed would leave its children unsolved and undraggable), and the uifigure (it is the
+ * root itself). The refusal wording is the page's concern. The three of the owner's amendment
+ * (2026-11-29, Task 41) - uiradiobutton, uibuttongroup and uislider - left this list when
+ * their inspector tables stopped being empty; their classes were already pinned above.
  */
 const PLACEABLE = [
     Object.freeze({
@@ -105,6 +109,23 @@ const PLACEABLE = [
         type: 'uiaxes', variant: '', class: 'matlab.ui.control.UIAxes',
         base: 'UIAxes', arg: '', textProp: '', textValue: '',
         pinnedAt: 'AApp.m:94',
+    }),
+    // The three of the owner's amendment (2026-11-29, Task 41): their inspector tables are
+    // no longer empty, and their classes were already pinned by the fixture lines above.
+    Object.freeze({
+        type: 'uiradiobutton', variant: '', class: 'matlab.ui.control.RadioButton',
+        base: 'RadioButton', arg: '', textProp: 'Text', textValue: "'Radio Button'",
+        pinnedAt: 'AApp.m:20',
+    }),
+    Object.freeze({
+        type: 'uibuttongroup', variant: '', class: 'matlab.ui.container.ButtonGroup',
+        base: 'ButtonGroup', arg: '', textProp: 'Title', textValue: "'Button Group'",
+        pinnedAt: 'AApp.m:19',
+    }),
+    Object.freeze({
+        type: 'uislider', variant: '', class: 'matlab.ui.control.Slider',
+        base: 'Slider', arg: '', textProp: '', textValue: '',
+        pinnedAt: 'AApp.m:91',
     }),
 ].map((row) => Object.freeze(row));
 

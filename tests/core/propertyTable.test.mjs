@@ -42,6 +42,10 @@ test('callback rows match the measured matrix', () => {
         ['uitabgroup', '', ['ButtonDownFcn', 'SelectionChangedFcn', 'SizeChangedFcn']],
         ['uigridlayout', '', []],
         ['uilistbox', '', ['ValueChangedFcn']],
+        // the three of the owner's amendment (2026-11-29, Task 41), served since
+        ['uiradiobutton', '', ['ValueChangedFcn']],
+        ['uibuttongroup', '', ['SelectionChangedFcn', 'ButtonDownFcn']],
+        ['uislider', '', ['ValueChangedFcn', 'ValueChangingFcn']],
         ['uifigure', '', [
             'ButtonDownFcn', 'SizeChangedFcn',
             'WindowButtonDownFcn', 'WindowButtonUpFcn',
@@ -209,8 +213,58 @@ test('button value row only for the state style', () => {
 });
 
 test('unknown kind has no rows', () => {
-    assert.equal(propertyTable('uislider', false).length, 0);
+    // 'figure' is not the model's spelling; uislider stopped being unserved at Task 41's
+    // amendment and its table is pinned in the three tests below
     assert.equal(propertyTable('figure', false).length, 0);
+});
+
+test('the radio button carries the checkbox table whole', () => {
+    const rows = propertyTable('uiradiobutton', false);
+    assert.deepEqual(rows, propertyTable('uicheckbox', false),
+        'the radio button mirrors the checkbox table, row for row');
+    assert.deepEqual(rows.map((row) => row.name),
+        ['Text', 'Value', 'FontSize', 'Position', 'Visible', 'ValueChangedFcn']);
+    const value = rows.find((row) => row.name === 'Value');
+    assert.equal(value.kind, 'bool');
+    assert.deepEqual(value.values, ['true', 'false']);
+    assert.equal(value.editable, true);
+    assert.equal(isEditable(rows, 'Text'), true);
+    assert.deepEqual(callbackNames(rows), ['ValueChangedFcn']);
+});
+
+test('the button group carries the panel table and the two amendment callbacks', () => {
+    const rows = propertyTable('uibuttongroup', false);
+    const panel = propertyTable('uipanel', false);
+    const panelProps = panel.filter((row) => row.kind !== 'callback');
+    assert.deepEqual(rows.map((row) => row.name),
+        [...panelProps.map((row) => row.name), 'SelectionChangedFcn', 'ButtonDownFcn'],
+        'the button group mirrors the panel rows, the two amendment callbacks added');
+    for (const sibling of panelProps) {
+        assert.deepEqual(rows.find((row) => row.name === sibling.name), sibling,
+            `the row ${sibling.name} is the panel's, mechanics and format alike`);
+    }
+    assert.deepEqual(callbackNames(rows), ['SelectionChangedFcn', 'ButtonDownFcn']);
+    // the panel sibling carries ButtonDownFcn, and so does the group; the amendment names
+    // only these two, so the panel's SizeChangedFcn is not carried
+    assert.equal(callbackNames(rows).includes('SizeChangedFcn'), false);
+});
+
+test('the slider carries the value controls table and the two value callbacks', () => {
+    const rows = propertyTable('uislider', false);
+    // the gauge and the knob are the value-control siblings, the spinner's mechanics for
+    // the number Value and the read-only two-number vector Limits; R2021b's documentation
+    // names the ValueChangedFcn + ValueChangingFcn pair for the slider (verified 2026-11-29)
+    assert.deepEqual(rows, propertyTable('uigauge', false));
+    assert.deepEqual(rows, propertyTable('uiknob', false));
+    assert.deepEqual(rows.map((row) => row.name),
+        ['Value', 'Limits', 'Position', 'Visible', 'ValueChangedFcn', 'ValueChangingFcn']);
+    const value = rows.find((row) => row.name === 'Value');
+    assert.equal(value.kind, 'number');
+    assert.equal(value.editable, true);
+    const limits = rows.find((row) => row.name === 'Limits');
+    assert.equal(limits.editable, false, 'the Limits row is the read-only vector');
+    assert.ok(limits.readOnlyReason.includes('two-number vector'));
+    assert.deepEqual(callbackNames(rows), ['ValueChangedFcn', 'ValueChangingFcn']);
 });
 
 test('make op refuses a callback the kind does not have', async () => {

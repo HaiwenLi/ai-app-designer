@@ -40,19 +40,22 @@ test('the two layer buttons are disabled, and the palette only says why', async 
     const marked = () => tool.page.evaluate(
         "[...document.querySelectorAll('#palette .pi.leaf')].map((leaf) => leaf.classList.contains('on'))");
 
-    // The leaves that cannot place yet say so with their own word (Task 37b): leaf 2 is
-    // 按钮组, leaf 3 the 网格布局 beside it - the placeable leaves arm the tool instead.
+    // The leaves that cannot place say so with their own word (Task 37b): since Task 41's
+    // amendment (2026-11-29) places 按钮组, leaf 2 arms the tool now, and the per-kind word
+    // moved to leaf 3, the 网格布局 beside it - the placeable leaves arm the tool instead.
     const first = await leafBox(2);
     await tool.page.click(first.x + 10, first.y + first.h / 2);
-    assert.equal(await tool.page.evaluate('window.designer.state().status'), '此版本还不能放置按钮组');
+    assert.equal(await tool.page.evaluate('window.designer.state().status'), '在画布上单击放置按钮组，Esc 取消');
     const one = await marked();
     assert.equal(one.filter((on) => on).length, 1);
     assert.equal(one[2], true);                     // the leaf clicked holds the class
     assert.equal(await tool.page.text('#palette .p-hint'), '选择控件，在画布上放置');
 
-    // the class leaves the first leaf at the next click on a leaf
+    // the class leaves the first leaf at the next click on a leaf - a leaf of the twelve
+    // that still refuse says its own word (the recount of Task 41)
     const second = await leafBox(3);
     await tool.page.click(second.x + 10, second.y + second.h / 2);
+    assert.equal(await tool.page.evaluate('window.designer.state().status'), '此版本还不能放置网格布局');
     assert.deepEqual((await marked()).indexOf(true), 3);
 
     // and leaves every leaf when a control of the canvas is selected

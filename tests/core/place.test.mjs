@@ -53,18 +53,21 @@ function clampedPosition(size, draw, point) {
     return [x, y, w, h];
 }
 
-test('the eleven leaves are placeable and the fifteen are not', async () => {
+test('the fourteen leaves are placeable and the twelve are not', async () => {
     const lines = (await fixtureText('AApp.m')).split(/\r?\n/);
-    const eleven = [
+    const leaves = [
         ['uibutton', 'push'], ['uibutton', 'state'], ['uilabel', ''],
         ['uieditfield', 'text'], ['uieditfield', 'numeric'], ['uidropdown', ''],
         ['uicheckbox', ''], ['uitextarea', ''], ['uipanel', ''],
         ['uitabgroup', ''], ['uiaxes', ''],
+        // the three of the owner's amendment (2026-11-29, Task 41)
+        ['uiradiobutton', ''], ['uibuttongroup', ''], ['uislider', ''],
     ];
     const bases = ['Button', 'StateButton', 'Label', 'EditField', 'EditField', 'DropDown',
-        'CheckBox', 'TextArea', 'Panel', 'TabGroup', 'UIAxes'];
-    for (let k = 0; k < eleven.length; k += 1) {
-        const [type, variant] = eleven[k];
+        'CheckBox', 'TextArea', 'Panel', 'TabGroup', 'UIAxes',
+        'RadioButton', 'ButtonGroup', 'Slider'];
+    for (let k = 0; k < leaves.length; k += 1) {
+        const [type, variant] = leaves[k];
         const row = placeableOf(type, variant);
         assert.ok(row !== null, `${type} of style ${variant} is placeable`);
         assert.equal(row.base, bases[k], `the base name of ${type} is ${bases[k]}`);
@@ -84,11 +87,12 @@ test('the eleven leaves are placeable and the fifteen are not', async () => {
     assert.equal(placeableOf('uibutton').base, 'Button');
     assert.equal(placeableOf('uieditfield').class, 'matlab.ui.control.TextEditField');
 
-    // the fifteen that refuse, and the figure, which is the root itself
-    const refused = ['uilistbox', 'uiradiobutton', 'uibuttongroup', 'uislider', 'uigridlayout',
+    // the twelve that refuse since the owner's amendment (the three of it joined the
+    // placeable leaves), and the figure, which is the root itself
+    const refused = ['uilistbox', 'uigridlayout',
         'uiimage', 'uihyperlink', 'uispinner', 'uiswitch', 'uidatepicker', 'uitable',
         'uitree', 'uilamp', 'uigauge', 'uiknob', 'uifigure'];
-    assert.equal(refused.length, 16, 'the fifteen refusals plus the figure');
+    assert.equal(refused.length, 13, 'the twelve refusals plus the figure');
     for (const type of refused) {
         assert.equal(placeableOf(type, ''), null, `${type} is not placeable`);
     }
