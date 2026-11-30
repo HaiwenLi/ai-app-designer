@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -524,4 +525,90 @@ test('a save-mode ticket cannot import', async (t) => {
     const response = await post(server, '/api/import', { ticket });
     assert.equal(response.status, 400);
     assert.deepEqual(await response.json(), { code: 'BadTicket' });
+});
+
+test('a new file writes the ticket path, not a free path in the body', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t, { dialogScript: DIALOG_STUB });
+    const chosen = path.join(folder, 'FromTicket.m');
+    const decoy = path.join(folder, 'FromBody.m');
+    const ticket = await dialogTicket(t, server, 'save', chosen);
+
+    const response = await post(server, '/api/new', {
+        ticket,
+        path: decoy,
+        bytes: Buffer.from(blankAppBytes('FromTicket')).toString('base64'),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual([...(await fs.readFile(chosen))], [...blankAppBytes('FromTicket')]);
+    await assert.rejects(fs.stat(decoy), 'the free path in the body was not written');
+});
+
+// A GET whose Host header is set by the caller, not by fetch (fetch forbids Host).
+function getWithHost(server, route, hostHeader) {
+    return new Promise((resolve, reject) => {
+        const req = http.request({
+            host: '127.0.0.1',
+            port: server.port,
+            path: route,
+            method: 'GET',
+            setHost: false,
+            headers: { Host: hostHeader },
+        }, async (res) => {
+            const chunks = [];
+            for await (const chunk of res) chunks.push(chunk);
+            let body = null;
+            try {
+                body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            } catch {
+                body = null;
+            }
+            resolve({ status: res.statusCode, body });
+        });
+        req.on('error', reject);
+        req.end();
+    });
+}
+
+test('a request whose Host is not the loopback is refused', async (t) => {
+    const server = await serverOn(t);
+    const response = await getWithHost(server, '/api/health', 'evil.example');
+    assert.equal(response.status, 403);
+    assert.deepEqual(response.body, { code: 'BadHost' });
+});
+
+test('an internal error does not send the OS message to the client', async (t) => {
+    const folder = await tempFolder(t);
+    const script = path.join(folder, 'fail-dialog.ps1');
+    await fs.writeFile(script, 'exit 1\n');
+    const server = await serverOn(t, { dialogScript: script });
+
+    const response = await post(server, '/api/dialog', { mode: 'save' });
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { code: 'InternalError' });
+});
+
+test('restrictStateFile checks icacls status on SID removal', async () => {
+    const src = await fs.readFile(path.join(repo, 'src', 'server', 'server.mjs'), 'utf8');
+    const start = src.indexOf('async function restrictStateFile');
+    const end = src.indexOf('function runIcacls');
+    assert.ok(start !== -1 && end > start);
+    const body = src.slice(start, end);
+    assert.match(body, /runIcacls\(icacls, \[filePath, '\/remove'/);
+    assert.equal(/spawnSync\(icacls, \[filePath, '\/remove'/.test(body), false);
+});
+
+test('InternalError JSON has no message field', async () => {
+    const src = await fs.readFile(path.join(repo, 'src', 'server', 'server.mjs'), 'utf8');
+    assert.match(src, /sendJson\(res, 500, \{ code: 'InternalError' \}\)/);
+    assert.equal(
+        /sendJson\(res, 500, \{ code: 'InternalError', message:/.test(src),
+        false,
+        'InternalError still forwards messageOf to the client',
+    );
+    assert.equal(
+        /return refuse\(messageOf\(err\)\)/.test(src),
+        false,
+        'import still forwards OS errors on ImportFailed',
+    );
 });

@@ -83,6 +83,7 @@ const flags = (folder, width, height) => [
     `--user-data-dir=${folder}`,
     `--window-size=${width},${height}`,
     '--remote-debugging-port=0',
+    '--remote-debugging-address=127.0.0.1',
     'about:blank',
 ];
 

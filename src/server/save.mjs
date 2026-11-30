@@ -170,6 +170,9 @@ export async function saveAppFile(src, newBytes, options = {}) {
         result.backupPath = backupPath;
 
         // --- 5: the verified file replaces the original, never deleted first ----
+        // The hash of the bytes that will be in the file is taken before the rename, so a
+        // throw here cannot leave a finished save and a rejected call.
+        const sha256 = await fingerprint(newBytes);
         try {
             await io.rename(tempPath, src.path);
         } catch (err) {
@@ -191,7 +194,7 @@ export async function saveAppFile(src, newBytes, options = {}) {
         result.code = '';
         result.message = '';
         result.step = '';
-        result.sha256 = await fingerprint(newBytes);
+        result.sha256 = sha256;
         return result;
     } finally {
         const leftover = await deleteIfThere(io, tempPath);

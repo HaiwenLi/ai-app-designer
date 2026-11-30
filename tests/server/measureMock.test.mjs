@@ -160,6 +160,11 @@ test('measureMock answers one rect table per declared state, in true document co
         { type: 'uitab', name: 'CalTab', title: 'Cal', rect: [0, 0, 798, 598] });
 });
 
+test('the measurer pins Chromium CDP to loopback', async () => {
+    const src = await fs.readFile(new URL('../../src/server/measureMock.mjs', import.meta.url), 'utf8');
+    assert.match(src, /--remote-debugging-address=127\.0\.0\.1/);
+});
+
 test('measureMock refuses a mock that declares no root, and a state list that is empty', async (t) => {
     const { folder, cleanup } = await makeTempFolder('measure-mock-noroot-');
     t.after(cleanup);

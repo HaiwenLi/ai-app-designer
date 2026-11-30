@@ -139,6 +139,8 @@ const CONTENT_TYPES = {
  * Errors:
  *   StartFailed   the port cannot be bound, or the state file cannot be written; the server is
  *                 closed again before the error is thrown.
+ *   BadHost       the Host header is not 127.0.0.1 (with or without this port) or [::1]; 403
+ *                 before the token is read. InternalError is 500 { code } with no message.
  *
  * See also readAppSource, fingerprint, saveAppFile.
  */
@@ -234,6 +236,7 @@ export async function startServer({
 
     // --- one request ------------------------------------------------------------
     async function handle(req, res) {
+        if (!hostIsLoopback(req)) return sendJson(res, 403, { code: 'BadHost' });
         const url = new URL(req.url, 'http://127.0.0.1');
         let pathname;
         try {
@@ -455,13 +458,15 @@ export async function startServer({
             try {
                 tables = await measureMock(mockPath, states);
             } catch (err) {
-                return refuse(messageOf(err));
+                console.error(`import measure failed: ${messageOf(err)}`);
+                return refuse('the mock could not be measured');
             }
             let plan;
             try {
                 plan = planFromRects(tables, path.basename(mockPath, path.extname(mockPath)));
             } catch (err) {
-                return refuse(messageOf(err));
+                console.error(`import plan failed: ${messageOf(err)}`);
+                return refuse('the mock could not be planned');
             }
             const target = path.join(path.dirname(mockPath), `${plan.className}.m`);
             const content = Buffer.from(generateApp(plan), 'utf8');
@@ -469,7 +474,8 @@ export async function startServer({
             try {
                 src = readAppSource(new Uint8Array(content), target);
             } catch (err) {
-                return refuse(messageOf(err));
+                console.error(`import generate failed: ${messageOf(err)}`);
+                return refuse('the generated app could not be read');
             }
             // The one save path: the generated file is gated exactly as a save of it would be -
             // the model of its own text against its own bytes, no pending operations.
@@ -517,7 +523,8 @@ export async function startServer({
                 sendJson(res, 400, { code: 'BadRequest' });
                 return;
             }
-            sendJson(res, 500, { code: 'InternalError', message: messageOf(err) });
+            console.error(`InternalError: ${messageOf(err)}`);
+            sendJson(res, 500, { code: 'InternalError' });
         });
     });
 
@@ -596,7 +603,7 @@ async function restrictStateFile(filePath) {
     runIcacls(icacls, [filePath, '/grant:r', `${user}:(R,W)`]);
     runIcacls(icacls, [filePath, '/inheritance:r']);
     for (const sid of ['*S-1-1-0', '*S-1-5-32-545', '*S-1-5-11']) {
-        spawnSync(icacls, [filePath, '/remove', sid], { windowsHide: true, encoding: 'utf8' });
+        runIcacls(icacls, [filePath, '/remove', sid]);
     }
 }
 
@@ -619,6 +626,17 @@ function staticFileFor(seg) {
     }
     if (seg.length !== 1) return null;
     return safeJoin(webFolder, seg[0]);
+}
+
+// True when REQ arrived with Host naming this loopback listener. DNS rebinding sends a
+// foreign Host to 127.0.0.1; the token still gates writes, and this pin keeps health and
+// static files off that path too.
+function hostIsLoopback(req) {
+    const host = req.headers.host;
+    if (typeof host !== 'string' || host === '') return false;
+    const port = req.socket.localPort;
+    return host === '127.0.0.1' || host === `127.0.0.1:${port}`
+        || host === '[::1]' || host === `[::1]:${port}`;
 }
 
 // The file FOLDER/NAME when NAME is one plain file name inside FOLDER, null otherwise.

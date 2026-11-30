@@ -321,6 +321,15 @@ test('a target held open by another program is not lost', async () => {
 });
 
 // ===========================================================================
+test('the fingerprint is taken before the original is replaced', async () => {
+    const src = await readFile(new URL('../../src/server/save.mjs', import.meta.url), 'utf8');
+    const hash = src.indexOf('await fingerprint(newBytes)');
+    const rename = src.indexOf('io.rename(tempPath, src.path)');
+    assert.notEqual(hash, -1);
+    assert.notEqual(rename, -1);
+    assert.ok(hash < rename, 'hash after rename: a throw would leave a save done and the call rejected');
+});
+
 test('a path with Chinese characters saves and backs up like any other', async () => {
     const f = await makeFile('中文 目录', '我的 app.m');
     const result = await saveAppFile({ path: f.path, bytes: f.original }, withEdit(f.original));
