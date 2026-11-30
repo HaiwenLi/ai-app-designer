@@ -44,18 +44,29 @@ function reopenUrl(tool) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// A reopen of the page. With pending edits the browser's own prompt holds the navigation until
-// it is answered (design 9.10) - the owner accepts leaving. Without pending the navigation goes
-// through at once and the answer loop ends on its own.
+// A reopen of the page. The navigation is driven through the page: the navigate helper waits
+// for location.href to equal its argument, which the page's one-time handshake makes false for
+// a fragment URL. With pending edits the browser's own prompt holds THAT navigation until it
+// is answered (design 9.10) - the owner accepts leaving. Without pending the navigation goes
+// through at once and the answer loop ends on its own. The boot mark tells the new document
+// from the old one, which has window.designer already; it is asked for only while no prompt
+// stands, since the page does not answer while its own prompt does.
 async function reopen(tool) {
     const url = reopenUrl(tool);
-    let navDone = false;
-    const nav = tool.page.navigate(url).finally(() => { navDone = true; });
-    for (let attempt = 0; attempt < 20 && !navDone; attempt += 1) {
-        if (await tool.page.dialog(true)) break;      // accepted the prompt: the navigation goes on
-        await sleep(100);
+    await tool.page.evaluate('window.__bootMark = 1');
+    tool.page.evaluate(`location.href = ${JSON.stringify(url)}`).catch(() => {});
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (!(await tool.page.dialog(true))) {
+            try {
+                await tool.page.waitFor("typeof window.designer !== 'undefined' && window.__bootMark === undefined", 100);
+                return;
+            } catch {
+                // the new document is not up yet; a prompt may stand in the next round
+            }
+        }
+        await sleep(100);                              // accepted the prompt: the navigation goes on
     }
-    await nav;
+    await tool.page.waitFor("typeof window.designer !== 'undefined' && window.__bootMark === undefined");
 }
 
 test('the journal is offered on open', async (t) => {

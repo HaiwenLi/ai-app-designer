@@ -253,250 +253,263 @@ export async function startServer({
             return sendJson(res, 403, { code: 'NoToken' });
         }
 
-        if (isHealth) {
-            if (req.method !== 'GET') return notFound(res);
-            return sendJson(res, 200, { ok: true, pid: process.pid });
-        }
+        if (isHealth) return routeHealth(req, res);
+        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'open') return routeOpen(req, res, seg);
+        if (isApi && req.method === 'GET' && seg.length === 3 && seg[1] === 'file') return routeFileGet(req, res, seg);
+        if (isApi && req.method === 'GET' && seg.length === 4 && seg[1] === 'file' && seg[3] === 'stat') return routeFileStat(req, res, seg);
+        if (isApi && req.method === 'POST' && seg.length === 4 && seg[1] === 'file' && seg[3] === 'save') return routeFileSave(req, res, seg);
+        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'dialog') return routeDialog(req, res, seg);
+        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'new') return routeNew(req, res, seg);
+        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'import') return routeImport(req, res, seg);
+        return routeStatic(req, res, seg);
+    }
 
-        // --- POST /api/open ------------------------------------------------------
-        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'open') {
-            // The launcher's call alone: a page's call carries an Origin header, and the body is
-            // not read for it. Nothing is registered.
-            if (req.headers.origin !== undefined) {
-                return sendJson(res, 403, { code: 'NotTheLauncher' });
-            }
-            const body = await readJson(req);
-            const opened = await readOpened(body !== null && typeof body === 'object' ? body.path : undefined);
-            if (opened.error) return sendJson(res, opened.error.status, opened.error.body);
-            const { id, entry } = await register(opened);
-            return sendJson(res, 200, openAnswer(id, entry));
-        }
+    // --- GET /api/health --------------------------------------------------------
+    async function routeHealth(req, res) {
+        if (req.method !== 'GET') return notFound(res);
+        return sendJson(res, 200, { ok: true, pid: process.pid });
+    }
 
-        // --- GET /api/file/:id -----------------------------------------------------
-        if (isApi && req.method === 'GET' && seg.length === 3 && seg[1] === 'file') {
-            const entry = files.get(seg[2]);
-            if (!entry) return notFound(res);
-            const opened = await readOpened(entry.path);
-            if (opened.error) {
-                if (opened.error.body.code === 'NotAFile') return notFound(res);
-                return sendJson(res, opened.error.status, opened.error.body);
-            }
-            entry.bytes = opened.bytes;
-            entry.sha256 = await fingerprint(opened.bytes);
-            return sendJson(res, 200, openAnswer(seg[2], entry));
+    // --- POST /api/open ------------------------------------------------------
+    async function routeOpen(req, res, seg) {
+        // The launcher's call alone: a page's call carries an Origin header, and the body is
+        // not read for it. Nothing is registered.
+        if (req.headers.origin !== undefined) {
+            return sendJson(res, 403, { code: 'NotTheLauncher' });
         }
+        const body = await readJson(req);
+        const opened = await readOpened(body !== null && typeof body === 'object' ? body.path : undefined);
+        if (opened.error) return sendJson(res, opened.error.status, opened.error.body);
+        const { id, entry } = await register(opened);
+        return sendJson(res, 200, openAnswer(id, entry));
+    }
 
-        // --- GET /api/file/:id/stat ------------------------------------------------
-        if (isApi && req.method === 'GET' && seg.length === 4 && seg[1] === 'file' && seg[3] === 'stat') {
-            const entry = files.get(seg[2]);
-            if (!entry) return notFound(res);
-            let bytes;
-            let info;
-            try {
-                info = await fs.stat(entry.path);
-                bytes = await fs.readFile(entry.path);
-            } catch {
-                return notFound(res);
-            }
-            if (!info.isFile()) return notFound(res);
-            return sendJson(res, 200, {
-                sha256: await fingerprint(bytes),
-                size: bytes.length,
-                mtimeMs: info.mtimeMs,
+    // --- GET /api/file/:id -----------------------------------------------------
+    async function routeFileGet(req, res, seg) {
+        const entry = files.get(seg[2]);
+        if (!entry) return notFound(res);
+        const opened = await readOpened(entry.path);
+        if (opened.error) {
+            if (opened.error.body.code === 'NotAFile') return notFound(res);
+            return sendJson(res, opened.error.status, opened.error.body);
+        }
+        entry.bytes = opened.bytes;
+        entry.sha256 = await fingerprint(opened.bytes);
+        return sendJson(res, 200, openAnswer(seg[2], entry));
+    }
+
+    // --- GET /api/file/:id/stat ------------------------------------------------
+    async function routeFileStat(req, res, seg) {
+        const entry = files.get(seg[2]);
+        if (!entry) return notFound(res);
+        let bytes;
+        let info;
+        try {
+            info = await fs.stat(entry.path);
+            bytes = await fs.readFile(entry.path);
+        } catch {
+            return notFound(res);
+        }
+        if (!info.isFile()) return notFound(res);
+        return sendJson(res, 200, {
+            sha256: await fingerprint(bytes),
+            size: bytes.length,
+            mtimeMs: info.mtimeMs,
+        });
+    }
+
+    // --- POST /api/file/:id/save -----------------------------------------------
+    async function routeFileSave(req, res, seg) {
+        const entry = files.get(seg[2]);
+        if (!entry) return notFound(res);
+        const body = await readJson(req);
+        if (body === null || typeof body.bytes !== 'string' || typeof body.expectedSha256 !== 'string') {
+            throw badRequest();
+        }
+        if (!isBase64Text(body.bytes)) return sendJson(res, 400, { code: 'BadBytes' });
+        if (body.expectedSha256 !== entry.sha256) {
+            return sendJson(res, 409, { code: 'FileChanged' });
+        }
+        const newBytes = Buffer.from(body.bytes, 'base64');
+        const result = await saveAppFile({ path: entry.path, bytes: entry.bytes }, newBytes);
+        if (!result.ok) {
+            if (result.code === 'FileChanged') return sendJson(res, 409, { code: 'FileChanged' });
+            return sendJson(res, 500, {
+                code: 'SaveFailed',
+                step: result.step,
+                message: result.message,
             });
         }
+        entry.bytes = newBytes;
+        entry.sha256 = result.sha256;
+        return sendJson(res, 200, {
+            ok: true,
+            sha256: result.sha256,
+            backupPath: result.backupPath,
+            savedAt: new Date().toISOString(),
+        });
+    }
 
-        // --- POST /api/file/:id/save -----------------------------------------------
-        if (isApi && req.method === 'POST' && seg.length === 4 && seg[1] === 'file' && seg[3] === 'save') {
-            const entry = files.get(seg[2]);
-            if (!entry) return notFound(res);
-            const body = await readJson(req);
-            if (body === null || typeof body.bytes !== 'string' || typeof body.expectedSha256 !== 'string') {
-                throw badRequest();
-            }
-            if (!isBase64Text(body.bytes)) return sendJson(res, 400, { code: 'BadBytes' });
-            if (body.expectedSha256 !== entry.sha256) {
-                return sendJson(res, 409, { code: 'FileChanged' });
-            }
-            const newBytes = Buffer.from(body.bytes, 'base64');
-            const result = await saveAppFile({ path: entry.path, bytes: entry.bytes }, newBytes);
-            if (!result.ok) {
-                if (result.code === 'FileChanged') return sendJson(res, 409, { code: 'FileChanged' });
-                return sendJson(res, 500, {
-                    code: 'SaveFailed',
-                    step: result.step,
-                    message: result.message,
-                });
-            }
-            entry.bytes = newBytes;
-            entry.sha256 = result.sha256;
-            return sendJson(res, 200, {
-                ok: true,
-                sha256: result.sha256,
-                backupPath: result.backupPath,
-                savedAt: new Date().toISOString(),
+    // --- POST /api/dialog --------------------------------------------------------
+    async function routeDialog(req, res, seg) {
+        // An empty body is the open ask the page has always made; { mode: 'save' } asks for
+        // the SaveFileDialog the New flow of Task 38 takes, { mode: 'import' } for the mock
+        // ask the import of Task 10 takes.
+        const body = await readJson(req);
+        const mode = body !== null && typeof body === 'object'
+                && (body.mode === 'save' || body.mode === 'import')
+            ? body.mode : 'open';
+        const chosen = await showDialog(mode, script);
+        if (chosen === null) return sendJson(res, 200, { path: null });
+        if (mode !== 'open') {
+            // The save/import answer is the path plus a one-shot ticket: there is nothing
+            // to read and nothing to register yet - the write and the registration are
+            // POST /api/new's and POST /api/import's. A fresh path is answered as it is
+            // and a refused one at the writer. The ticket is the only way those writers
+            // will accept this path.
+            return sendJson(res, 200, { path: chosen, ticket: issueTicket(chosen, mode) });
+        }
+        const opened = await readOpened(chosen);
+        if (opened.error) return sendJson(res, 200, { path: chosen, error: opened.error.body });
+        const { id, entry } = await register(opened);
+        return sendJson(res, 200, { path: chosen, file: openAnswer(id, entry) });
+    }
+
+    // --- POST /api/new -----------------------------------------------------------
+    // The write a New file takes (Task 38, design 7.7): the page sends the ticket the
+    // save-mode dialog answered and the skeleton template's bytes. New only ever creates a
+    // file: an existing file is refused with nothing written (wx), and a path whose base
+    // name is not the bytes' class name is refused too. Otherwise the file is written and
+    // registered the way an open registers it, and the open answer goes back. A free path
+    // in the body is ignored: the path comes from the ticket.
+    async function routeNew(req, res, seg) {
+        const body = await readJson(req);
+        if (body === null || typeof body !== 'object' || typeof body.bytes !== 'string') {
+            throw badRequest();
+        }
+        const taken = takeTicket(body.ticket, 'save');
+        if (taken.error) return sendJson(res, 400, { code: taken.error });
+        if (!isBase64Text(body.bytes)) return sendJson(res, 400, { code: 'BadBytes' });
+        // A relative path would resolve against the server's working directory; the dialog
+        // only ever answers an absolute path, and a ticket that somehow does not is refused
+        // the same way a free relative path used to be.
+        if (!path.isAbsolute(taken.path)) return sendJson(res, 400, { code: 'NotAbsolute' });
+        const resolved = path.resolve(taken.path);
+        const content = Buffer.from(body.bytes, 'base64');
+        let src;
+        try {
+            src = readAppSource(new Uint8Array(content), resolved);
+        } catch (err) {
+            if (err.code === 'SourceNotUtf8') return sendJson(res, 415, { code: 'NotUtf8' });
+            return sendJson(res, 400, {
+                code: 'SourceHasSyntaxError',
+                line: Number.isInteger(err.line) ? err.line : undefined,
             });
         }
-
-        // --- POST /api/dialog --------------------------------------------------------
-        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'dialog') {
-            // An empty body is the open ask the page has always made; { mode: 'save' } asks for
-            // the SaveFileDialog the New flow of Task 38 takes, { mode: 'import' } for the mock
-            // ask the import of Task 10 takes.
-            const body = await readJson(req);
-            const mode = body !== null && typeof body === 'object'
-                    && (body.mode === 'save' || body.mode === 'import')
-                ? body.mode : 'open';
-            const chosen = await showDialog(mode, script);
-            if (chosen === null) return sendJson(res, 200, { path: null });
-            if (mode !== 'open') {
-                // The save/import answer is the path plus a one-shot ticket: there is nothing
-                // to read and nothing to register yet - the write and the registration are
-                // POST /api/new's and POST /api/import's. A fresh path is answered as it is
-                // and a refused one at the writer. The ticket is the only way those writers
-                // will accept this path.
-                return sendJson(res, 200, { path: chosen, ticket: issueTicket(chosen, mode) });
-            }
-            const opened = await readOpened(chosen);
-            if (opened.error) return sendJson(res, 200, { path: chosen, error: opened.error.body });
-            const { id, entry } = await register(opened);
-            return sendJson(res, 200, { path: chosen, file: openAnswer(id, entry) });
+        // The base name must be the bytes' class name; the extension is checked without its
+        // case, the way readOpened spells it, so a dialog answer of .M is not refused.
+        const base = path.basename(resolved);
+        const ext = path.extname(base);
+        if (ext.toLowerCase() !== '.m'
+                || base.slice(0, base.length - ext.length) !== src.className) {
+            return sendJson(res, 400, { code: 'ClassMismatch' });
         }
-
-        // --- POST /api/new -----------------------------------------------------------
-        // The write a New file takes (Task 38, design 7.7): the page sends the ticket the
-        // save-mode dialog answered and the skeleton template's bytes. New only ever creates a
-        // file: an existing file is refused with nothing written (wx), and a path whose base
-        // name is not the bytes' class name is refused too. Otherwise the file is written and
-        // registered the way an open registers it, and the open answer goes back. A free path
-        // in the body is ignored: the path comes from the ticket.
-        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'new') {
-            const body = await readJson(req);
-            if (body === null || typeof body !== 'object' || typeof body.bytes !== 'string') {
-                throw badRequest();
+        try {
+            await fs.writeFile(resolved, content, { flag: 'wx' });
+        } catch (err) {
+            if (err !== null && typeof err === 'object' && err.code === 'EEXIST') {
+                return sendJson(res, 409, { code: 'Exists' });
             }
-            const taken = takeTicket(body.ticket, 'save');
-            if (taken.error) return sendJson(res, 400, { code: taken.error });
-            if (!isBase64Text(body.bytes)) return sendJson(res, 400, { code: 'BadBytes' });
-            // A relative path would resolve against the server's working directory; the dialog
-            // only ever answers an absolute path, and a ticket that somehow does not is refused
-            // the same way a free relative path used to be.
-            if (!path.isAbsolute(taken.path)) return sendJson(res, 400, { code: 'NotAbsolute' });
-            const resolved = path.resolve(taken.path);
-            const content = Buffer.from(body.bytes, 'base64');
-            let src;
-            try {
-                src = readAppSource(new Uint8Array(content), resolved);
-            } catch (err) {
-                if (err.code === 'SourceNotUtf8') return sendJson(res, 415, { code: 'NotUtf8' });
-                return sendJson(res, 400, {
-                    code: 'SourceHasSyntaxError',
-                    line: Number.isInteger(err.line) ? err.line : undefined,
-                });
-            }
-            // The base name must be the bytes' class name; the extension is checked without its
-            // case, the way readOpened spells it, so a dialog answer of .M is not refused.
-            const base = path.basename(resolved);
-            const ext = path.extname(base);
-            if (ext.toLowerCase() !== '.m'
-                    || base.slice(0, base.length - ext.length) !== src.className) {
-                return sendJson(res, 400, { code: 'ClassMismatch' });
-            }
-            try {
-                await fs.writeFile(resolved, content, { flag: 'wx' });
-            } catch (err) {
-                if (err !== null && typeof err === 'object' && err.code === 'EEXIST') {
-                    return sendJson(res, 409, { code: 'Exists' });
-                }
-                return sendJson(res, 500, { code: 'WriteFailed' });
-            }
-            const { id, entry } = await register({ path: resolved, bytes: new Uint8Array(content) });
-            return sendJson(res, 200, openAnswer(id, entry));
+            return sendJson(res, 500, { code: 'WriteFailed' });
         }
+        const { id, entry } = await register({ path: resolved, bytes: new Uint8Array(content) });
+        return sendJson(res, 200, openAnswer(id, entry));
+    }
 
-        // --- POST /api/import ----------------------------------------------------------
-        // The import a mock takes (Task 10, design 7.1a): the dialog's import mode answered a
-        // ticket, and this route does the rest of the pipeline in one order - read the mock
-        // read-only, measure it, plan and generate, gate the generated text, and only then
-        // write - so a refusal anywhere leaves nothing on disk. The target is the generated
-        // app's own name beside the mock; an existing file is refused outright, the way New
-        // refuses one: the import never overwrites (wx). The states to measure are the call's
-        // or, absent, read-only from the mock's own uitab names; the refusals travel the open
-        // mode's error channel - { path: null, error } at 200 - so the page says why. A free
-        // mockPath in the body is ignored: the path comes from the ticket.
-        if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'import') {
-            const body = await readJson(req);
-            if (body === null || typeof body !== 'object') {
-                throw badRequest();
-            }
-            if (body.states !== undefined
-                    && (!Array.isArray(body.states) || body.states.length === 0
-                        || !body.states.every((state) => typeof state === 'string' && state !== ''))) {
-                throw badRequest();
-            }
-            const taken = takeTicket(body.ticket, 'import');
-            if (taken.error) return sendJson(res, 400, { code: taken.error });
-            // A relative path would resolve against the server's working directory; the dialog
-            // only ever answers an absolute path.
-            if (!path.isAbsolute(taken.path)) return sendJson(res, 400, { code: 'NotAbsolute' });
-            const refuse = (message) => sendJson(res, 200, {
-                path: null,
-                error: { code: 'ImportFailed', message },
-            });
-            const mockPath = path.resolve(taken.path);
-            if (path.extname(mockPath).toLowerCase() !== '.html') {
-                return refuse('the mock must be an .html file');
-            }
-            let mockBytes;
-            try {
-                mockBytes = await fs.readFile(mockPath);
-            } catch {
-                return refuse('the mock file does not exist or cannot be read');
-            }
-            const states = body.states ?? statesOfMock(mockBytes);
-            let tables;
-            try {
-                tables = await measureMock(mockPath, states);
-            } catch (err) {
-                console.error(`import measure failed: ${messageOf(err)}`);
-                return refuse('the mock could not be measured');
-            }
-            let plan;
-            try {
-                plan = planFromRects(tables, path.basename(mockPath, path.extname(mockPath)));
-            } catch (err) {
-                console.error(`import plan failed: ${messageOf(err)}`);
-                return refuse('the mock could not be planned');
-            }
-            const target = path.join(path.dirname(mockPath), `${plan.className}.m`);
-            const content = Buffer.from(generateApp(plan), 'utf8');
-            let src;
-            try {
-                src = readAppSource(new Uint8Array(content), target);
-            } catch (err) {
-                console.error(`import generate failed: ${messageOf(err)}`);
-                return refuse('the generated app could not be read');
-            }
-            // The one save path: the generated file is gated exactly as a save of it would be -
-            // the model of its own text against its own bytes, no pending operations.
-            const gate = validateSave(parseComponents(src), [], new Uint8Array(content));
-            if (!gate.ok) {
-                return refuse(`the save gate refused the generated app: `
-                    + `${gate.problems[0]?.message ?? 'no reason given'}`);
-            }
-            try {
-                await fs.writeFile(target, content, { flag: 'wx' });
-            } catch (err) {
-                if (err !== null && typeof err === 'object' && err.code === 'EEXIST') {
-                    return sendJson(res, 200, { path: null, error: { code: 'Exists' } });
-                }
-                return refuse('the generated app could not be written');
-            }
-            const { id, entry } = await register({ path: target, bytes: new Uint8Array(content) });
-            return sendJson(res, 200, { path: target, file: openAnswer(id, entry), report: plan.report });
+    // --- POST /api/import ----------------------------------------------------------
+    // The import a mock takes (Task 10, design 7.1a): the dialog's import mode answered a
+    // ticket, and this route does the rest of the pipeline in one order - read the mock
+    // read-only, measure it, plan and generate, gate the generated text, and only then
+    // write - so a refusal anywhere leaves nothing on disk. The target is the generated
+    // app's own name beside the mock; an existing file is refused outright, the way New
+    // refuses one: the import never overwrites (wx). The states to measure are the call's
+    // or, absent, read-only from the mock's own uitab names; the refusals travel the open
+    // mode's error channel - { path: null, error } at 200 - so the page says why. A free
+    // mockPath in the body is ignored: the path comes from the ticket.
+    async function routeImport(req, res, seg) {
+        const body = await readJson(req);
+        if (body === null || typeof body !== 'object') {
+            throw badRequest();
         }
+        if (body.states !== undefined
+                && (!Array.isArray(body.states) || body.states.length === 0
+                    || !body.states.every((state) => typeof state === 'string' && state !== ''))) {
+            throw badRequest();
+        }
+        const taken = takeTicket(body.ticket, 'import');
+        if (taken.error) return sendJson(res, 400, { code: taken.error });
+        // A relative path would resolve against the server's working directory; the dialog
+        // only ever answers an absolute path.
+        if (!path.isAbsolute(taken.path)) return sendJson(res, 400, { code: 'NotAbsolute' });
+        const refuse = (message) => sendJson(res, 200, {
+            path: null,
+            error: { code: 'ImportFailed', message },
+        });
+        const mockPath = path.resolve(taken.path);
+        if (path.extname(mockPath).toLowerCase() !== '.html') {
+            return refuse('the mock must be an .html file');
+        }
+        let mockBytes;
+        try {
+            mockBytes = await fs.readFile(mockPath);
+        } catch {
+            return refuse('the mock file does not exist or cannot be read');
+        }
+        const states = body.states ?? statesOfMock(mockBytes);
+        let tables;
+        try {
+            tables = await measureMock(mockPath, states);
+        } catch (err) {
+            console.error(`import measure failed: ${messageOf(err)}`);
+            return refuse('the mock could not be measured');
+        }
+        let plan;
+        try {
+            plan = planFromRects(tables, path.basename(mockPath, path.extname(mockPath)));
+        } catch (err) {
+            console.error(`import plan failed: ${messageOf(err)}`);
+            return refuse('the mock could not be planned');
+        }
+        const target = path.join(path.dirname(mockPath), `${plan.className}.m`);
+        const content = Buffer.from(generateApp(plan), 'utf8');
+        let src;
+        try {
+            src = readAppSource(new Uint8Array(content), target);
+        } catch (err) {
+            console.error(`import generate failed: ${messageOf(err)}`);
+            return refuse('the generated app could not be read');
+        }
+        // The one save path: the generated file is gated exactly as a save of it would be -
+        // the model of its own text against its own bytes, no pending operations.
+        const gate = validateSave(parseComponents(src), [], new Uint8Array(content));
+        if (!gate.ok) {
+            return refuse(`the save gate refused the generated app: `
+                + `${gate.problems[0]?.message ?? 'no reason given'}`);
+        }
+        try {
+            await fs.writeFile(target, content, { flag: 'wx' });
+        } catch (err) {
+            if (err !== null && typeof err === 'object' && err.code === 'EEXIST') {
+                return sendJson(res, 200, { path: null, error: { code: 'Exists' } });
+            }
+            return refuse('the generated app could not be written');
+        }
+        const { id, entry } = await register({ path: target, bytes: new Uint8Array(content) });
+        return sendJson(res, 200, { path: target, file: openAnswer(id, entry), report: plan.report });
+    }
 
-        // --- the static files ------------------------------------------------------
+    // --- the static files ------------------------------------------------------
+    async function routeStatic(req, res, seg) {
         if (req.method !== 'GET') return notFound(res);
         const file = staticFileFor(seg);
         if (file === null) return notFound(res);

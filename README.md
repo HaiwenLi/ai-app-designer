@@ -14,6 +14,15 @@ app already loaded. Without a file, `designer.cmd` opens the page with no file; 
 stand in the same box, one click each. An app larger than the canvas opens at the largest zoom step
 that fits it.
 
+## Assumed versions
+
+Node 24 or newer (the suite is `test.cmd` on the built-in node test runner; the repository takes
+no dependencies and keeps no lockfile). Microsoft Edge for the browser-driven tests and for the
+mock import's measurer, found by path lookup at run time on whatever machine runs it - the
+measurer compensates the spawn chrome and throws loudly, with the asked and kept numbers, when
+the layout viewport is not the one it compensated for; a foreign browser or a differently
+chromed Edge refuses the import BY DESIGN (the loud failure is the specification).
+
 ## What this version does and does not do
 
 Delivered: opening a file from the page (the empty state's 打开 and the recent files of the

@@ -27,8 +27,14 @@ let emptyCount = 0;
 async function openEmptyPage(tool) {
     await tool.page.evaluate('sessionStorage.clear()');
     emptyCount += 1;
-    await tool.page.navigate(`${tool.origin}/?empty=${emptyCount}#token=${tool.token}`);
-    await tool.page.waitFor("typeof window.designer !== 'undefined'");
+    const url = `${tool.origin}/?empty=${emptyCount}#token=${tool.token}`;
+    // The reopen drives the navigation through the page: the navigate helper waits for
+    // location.href to equal its argument, which the page's one-time handshake makes false
+    // for a fragment URL. The boot mark tells the new document from the old one, which has
+    // window.designer already.
+    await tool.page.evaluate('window.__bootMark = 1');
+    await tool.page.evaluate(`location.href = ${JSON.stringify(url)}`);
+    await tool.page.waitFor("typeof window.designer !== 'undefined' && window.__bootMark === undefined");
     await tool.page.evaluate('window.designer.ready');
 }
 

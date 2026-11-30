@@ -42,11 +42,13 @@ export async function writeTempFile(name, text) {
  *      /api/dialog answers the path the stand-in was given without ever showing anything;
  *   3. the copy is opened through POST /api/open from Node, with the token in x-designer-token and
  *      no Origin header, as the launcher does;
- *   4. launchEdge({ width, height }) starts one headless Edge, which navigates to
- *      `${origin}/#token=e2e-token&file=<id>` and waits for window.designer.ready.
+ *   4. launchEdge({ width, height }) starts one headless Edge, which is driven to the launch
+ *      record - `${origin}/#token=e2e-token&file=<id>`, the URL the launcher prints - and the
+ *      harness waits for window.designer.ready.
  *
  * TOOL is `{ page, origin, token, id, filePath, folder, server, close() }`: the Page of the
- * harness, the server's origin, its token, the id the server registered, the copy's path (the
+ * harness, the server's origin, the token and the file id parsed from the launch record, the
+ * copy's path (the
  * file the server reads and saves), the temp folder, the server itself - so that a test can
  * close it and see what the page says when the server is gone - and close(), which kills Edge,
  * closes the server and removes the folder - including the folder writeTempFile made for
@@ -116,16 +118,26 @@ export async function startTool({ fixture = 'mini_app.m', filePath = null,
                 + (opened === null ? '' : ` ${opened.code ?? ''}`.trimEnd()));
         }
 
+        // The launch record - the URL the launcher prints, the one-time hand-off in its
+        // fragment - is built and parsed once, here: the harness is the out-of-band driver,
+        // and the token and the file id it answers come from this record, never from the
+        // page's location.hash, which the page's one-time handshake empties after the first
+        // load. The boot drives the navigation through the page, because the navigate helper
+        // waits for location.href to equal its argument - an equality the handshake makes
+        // false for a fragment URL; the load and the waits after it are otherwise the
+        // helper's.
+        const launchUrl = `${server.origin}/#token=${TOKEN}&file=${opened.id}`;
+        const handoff = new URLSearchParams(new URL(launchUrl).hash.replace(/^#/, ''));
         page = await launchEdge({ width, height });
-        await page.navigate(`${server.origin}/#token=${TOKEN}&file=${opened.id}`);
+        await page.evaluate(`location.href = ${JSON.stringify(launchUrl)}`);
         await page.waitFor("typeof window.designer !== 'undefined'");
         await page.evaluate('window.designer.ready');
 
         return {
             page,
             origin: server.origin,
-            token: TOKEN,
-            id: opened.id,
+            token: handoff.get('token'),
+            id: handoff.get('file'),
             filePath: target,
             folder,
             server,

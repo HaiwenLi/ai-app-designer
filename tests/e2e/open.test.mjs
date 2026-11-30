@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTool } from '../helpers/tool.mjs';
+import { launchEdge } from '../helpers/edge.mjs';
 import { stateOf, rectOf, clickElement } from '../helpers/page.mjs';
 
 const A_RECT = [350, 300, 80, 22];      // control A of canvas_app.m, in file pixels
@@ -19,10 +20,23 @@ const A_RECT = [350, 300, 80, 22];      // control A of canvas_app.m, in file pi
 let emptyCount = 0;
 
 async function openEmptyPage(tool, { keepRecents = false } = {}) {
-    if (!keepRecents) await tool.page.evaluate('sessionStorage.clear()');
+    // The recents of the session stand under their own key; the launcher hand-off does not -
+    // a page with no file must boot empty, so keeping the recents still drops the hand-off's
+    // file id, which is a one-time thing.
+    if (keepRecents) {
+        await tool.page.evaluate("sessionStorage.removeItem('designer-file')");
+    } else {
+        await tool.page.evaluate('sessionStorage.clear()');
+    }
     emptyCount += 1;
-    await tool.page.navigate(`${tool.origin}/?empty=${emptyCount}#token=${tool.token}`);
-    await tool.page.waitFor("typeof window.designer !== 'undefined'");
+    const url = `${tool.origin}/?empty=${emptyCount}#token=${tool.token}`;
+    // The reopen drives the navigation through the page: the navigate helper waits for
+    // location.href to equal its argument, which the page's one-time handshake makes false
+    // for a fragment URL. The boot mark tells the new document from the old one, which has
+    // window.designer already.
+    await tool.page.evaluate('window.__bootMark = 1');
+    await tool.page.evaluate(`location.href = ${JSON.stringify(url)}`);
+    await tool.page.waitFor("typeof window.designer !== 'undefined' && window.__bootMark === undefined");
     await tool.page.evaluate('window.designer.ready');
 }
 
@@ -177,4 +191,57 @@ test('a second dialog is not opened while one is live', async (t) => {
     assert.equal(state.name, 'canvas_app.m');
     assert.equal(state.dirty, false);
     assert.equal(await tool.page.evaluate('window.__dialogCalls'), 1);
+});
+
+// The one-time launcher handshake (the two reviews' P1 residual): the launcher prints
+// /#token=…&file=…, and the page carries the fragment only through the first load - the pair
+// moves into the tab's session storage and the fragment leaves the address bar and the
+// history row. A fresh navigation in the same tab boots without any fragment and opens the
+// file again out of the session storage; a context that never saw the fragment stands empty.
+test('the launcher fragment is stripped after the first load', async (t) => {
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+
+    // startTool booted through the launcher URL. After the load the fragment is gone from the
+    // address bar, the session storage holds both values, and the file stands open as a
+    // fragment boot leaves it.
+    assert.equal(await tool.page.evaluate('location.hash'), '');
+    assert.equal(await tool.page.evaluate("sessionStorage.getItem('designer-token')"), tool.token);
+    assert.equal(await tool.page.evaluate("sessionStorage.getItem('designer-file')"), tool.id);
+    const state = await stateOf(tool);
+    assert.equal(state.name, 'canvas_app.m');
+    assert.equal(state.empty, false);
+    assert.deepEqual(rectOf(state, 'A'), A_RECT);
+
+    // The harness's real reload path - a navigate, with the fresh-query marker the reopen
+    // technique takes (an identical URL does not navigate at all). The URL navigated to is
+    // the one the page reduced to: no fragment anywhere, so the boot's token can only come
+    // from the session storage, and the file opens again - the API-backed action working
+    // under that token.
+    const stripped = await tool.page.evaluate('location.href');
+    const sep = stripped.includes('?') ? '&' : '?';
+    await tool.page.evaluate('window.__bootMark = 1');
+    await tool.page.navigate(`${stripped}${sep}reload=1`);
+    // The __bootMark sentinel keys the wait onto the new document: a stale sample of the old
+    // page still has window.designer, and would prove nothing about this boot.
+    await tool.page.waitFor("typeof window.designer !== 'undefined' && window.__bootMark === undefined");
+    await tool.page.evaluate('window.designer.ready');
+    assert.equal(await tool.page.evaluate('window.__bootMark'), undefined);
+    assert.equal(await tool.page.evaluate('location.hash'), '');
+    const reloaded = await stateOf(tool);
+    assert.equal(reloaded.name, 'canvas_app.m');
+    assert.equal(reloaded.empty, false);
+    assert.deepEqual(rectOf(reloaded, 'A'), A_RECT);
+
+    // A context that never saw the fragment - a fresh Edge, an empty session storage - on the
+    // same stripped URL: the standing no-token behaviour, the empty state.
+    const fresh = await launchEdge();
+    t.after(() => fresh.close());
+    await fresh.navigate(stripped);
+    await fresh.waitFor("typeof window.designer !== 'undefined'");
+    await fresh.evaluate('window.designer.ready');
+    assert.equal(await fresh.evaluate("sessionStorage.getItem('designer-token')"), null);
+    const emptyState = await fresh.evaluate('window.designer.state()');
+    assert.equal(emptyState.empty, true);
+    assert.equal(await fresh.evaluate('location.hash'), '');
 });
