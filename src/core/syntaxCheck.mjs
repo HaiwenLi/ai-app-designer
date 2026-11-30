@@ -1,5 +1,6 @@
 // The tool's own syntax gate: no node: import, no DOM, and nothing of a file's text is ever
 // evaluated - the text is only read, token by token.
+import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
 
 /**
  * [OK, MESSAGES] = syntaxCheck(TEXT) gates a text before anything is done with the file that
@@ -175,15 +176,6 @@ function opensBlockHere(tok, prev, openKw) {
 }
 
 /**
- * ISBLOCKOPENER  True when the token opens a block that an 'end' closes.
- */
-function isBlockOpener(tok) {
-    const openers = ['classdef', 'properties', 'methods', 'events', 'enumeration',
-        'function', 'if', 'for', 'parfor', 'while', 'switch', 'try', 'spmd', 'arguments'];
-    return openers.includes(tok);
-}
-
-/**
  * STRIPLINE  One line without its comments, its string contents blanked out, answered as
  * [CODE, UNTERMINATED].
  *
@@ -241,40 +233,6 @@ function stripLine(line) {
         k += 1;
     }
     return [code, false];
-}
-
-/**
- * TOKENSOF  Split CODE into words and single characters.
- */
-function tokensOf(code) {
-    const tokens = [];
-    let k = 0;
-    const n = code.length;
-    while (k < n) {
-        const c = code[k];
-        if (c === ' ' || c === '\t') {
-            k += 1;
-            continue;
-        }
-        if (isIdentChar(c)) {
-            let j = k;
-            while (j < n && isIdentChar(code[j])) j += 1;
-            tokens.push(code.slice(k, j));
-            k = j;
-        } else {
-            tokens.push(c);
-            k += 1;
-        }
-    }
-    return tokens;
-}
-
-/**
- * ISIDENTCHAR  True when C may be part of a MATLAB identifier.
- */
-function isIdentChar(c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c === '_';
 }
 
 /**

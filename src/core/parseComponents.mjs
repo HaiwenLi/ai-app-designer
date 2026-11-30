@@ -1,6 +1,7 @@
 // The reader of an app class: no node: import, no DOM, and nothing of a file's text is ever
 // evaluated - no eval, no Function. The text of a value is read by literalInfo.
 import { literalInfo } from './literalInfo.mjs';
+import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
 
 /**
  * MODEL = parseComponents(SRC) parses the app class that SRC describes - SRC is the Source
@@ -496,9 +497,10 @@ function joinParts(parts) {
 // ===========================================================================
 // Count the blocks of every statement and give the depth.
 //
-// The openers are function, if, for, parfor, while, switch and try, and at the level of the
-// class classdef, properties, methods, events and enumeration. They are counted against their
-// end, so that a statement over two lines cannot move the boundary of a block.
+// The openers are isBlockOpener's list (function, if, for, parfor, while, switch, try, spmd
+// and arguments, and at the level of the class classdef, properties, methods, events and
+// enumeration). They are counted against their end, so that a statement over two lines cannot
+// move the boundary of a block.
 //
 // methodDepths holds the depths of the methods blocks of the class. A method of the class is a
 // function that stands directly in one of them.
@@ -557,46 +559,6 @@ function countBlockKeywords(code) {
         prev = tok;
     }
     return [nOpen, nEnd];
-}
-
-// ===========================================================================
-// True when the token opens a block.
-function isBlockOpener(tok) {
-    const openers = ['classdef', 'properties', 'methods', 'events', 'enumeration',
-        'function', 'if', 'for', 'parfor', 'while', 'switch', 'try'];
-    return openers.includes(tok);
-}
-
-// ===========================================================================
-// Split CODE into words and single characters.
-function tokensOf(code) {
-    const tokens = [];
-    let k = 0;
-    const n = code.length;
-    while (k < n) {
-        const c = code[k];
-        if (isSpaceChar(c)) {
-            k += 1;
-            continue;
-        }
-        if (isIdentChar(c)) {
-            let j = k;
-            while (j < n && isIdentChar(code[j])) j += 1;
-            tokens.push(code.slice(k, j));
-            k = j;
-        } else {
-            tokens.push(c);
-            k += 1;
-        }
-    }
-    return tokens;
-}
-
-// ===========================================================================
-// True when C may be part of a MATLAB identifier.
-function isIdentChar(c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c === '_';
 }
 
 // ===========================================================================
