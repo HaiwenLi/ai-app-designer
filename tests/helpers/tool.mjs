@@ -43,7 +43,7 @@ export async function writeTempFile(name, text) {
  *   3. the copy is opened through POST /api/open from Node, with the token in x-designer-token and
  *      no Origin header, as the launcher does;
  *   4. launchEdge({ width, height }) starts one headless Edge, which navigates to
- *      `${origin}/?token=e2e-token#file=<id>` and waits for window.designer.ready.
+ *      `${origin}/#token=e2e-token&file=<id>` and waits for window.designer.ready.
  *
  * TOOL is `{ page, origin, token, id, filePath, folder, server, close() }`: the Page of the
  * harness, the server's origin, its token, the id the server registered, the copy's path (the
@@ -117,7 +117,7 @@ export async function startTool({ fixture = 'mini_app.m', filePath = null,
         }
 
         page = await launchEdge({ width, height });
-        await page.navigate(`${server.origin}/?token=${TOKEN}#file=${opened.id}`);
+        await page.navigate(`${server.origin}/#token=${TOKEN}&file=${opened.id}`);
         await page.waitFor("typeof window.designer !== 'undefined'");
         await page.evaluate('window.designer.ready');
 

@@ -98,8 +98,12 @@ test('starts a server, opens the file and gives the browser a URL with the token
     assert.equal(result.reused, false);
     assert.match(result.id, /^f\d+$/);
     const state = await stateOf(stateFile);
-    assert.equal(result.url, `http://127.0.0.1:${state.port}/?token=${state.token}#file=${result.id}`);
+    assert.equal(result.url, `http://127.0.0.1:${state.port}/#token=${state.token}&file=${result.id}`);
     assert.deepEqual(browser.urls, [result.url]);
+
+    const parsed = new URL(result.url);
+    assert.equal(parsed.searchParams.get('token'), null, 'the token must not travel in the query');
+    assert.equal(new URLSearchParams(parsed.hash.replace(/^#/, '')).get('token'), state.token);
 
     const answer = await fetch(`http://127.0.0.1:${state.port}/api/file/${result.id}`, {
         headers: { 'x-designer-token': state.token },
@@ -164,7 +168,7 @@ test('the state file of a dead server is replaced', async (t) => {
 });
 
 // ===========================================================================
-test('without a file the URL has no fragment', async (t) => {
+test('without a file the URL carries the token only in the fragment', async (t) => {
     const folder = await tempFolder(t);
     const stateFile = path.join(folder, 'server.json');
     const browser = recorder();
@@ -177,8 +181,8 @@ test('without a file the URL has no fragment', async (t) => {
 
     assert.equal(result.id, null);
     const state = await stateOf(stateFile);
-    assert.equal(result.url, `http://127.0.0.1:${state.port}/?token=${state.token}`);
-    assert.equal(result.url.includes('#'), false);
+    assert.equal(result.url, `http://127.0.0.1:${state.port}/#token=${state.token}`);
+    assert.equal(new URL(result.url).search, '');
     assert.deepEqual(browser.urls, [result.url]);
 });
 

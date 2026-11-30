@@ -1,6 +1,7 @@
 /**
  * The page (Task 12, extended by Tasks 13 and 14): the shell of the approved mock, opened on the
- * file the URL names. It reads the token from location.search and the file id from location.hash,
+ * file the URL names. It reads the token and the file id from location.hash (the token stays
+ * out of the query so the page request does not carry it),
  * asks /api/file/<id>, hands the answer to the session with the canvas's client size less the
  * sizer's margin - so a file larger than the canvas opens at the largest zoom step that fits,
  * for the eye alone, and the status bar shows the zoom (Task 19) - and installs the page's one
@@ -81,8 +82,9 @@ import { blankAppBytes, classNameIsLegal } from '../core/blankTemplate.mjs';
 
 const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App Designer 导出风格的 app';
 
-const token = new URLSearchParams(location.search).get('token') ?? '';
-const fileId = new URLSearchParams(location.hash.replace(/^#/, '')).get('file');
+const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+const token = hashParams.get('token') ?? '';
+const fileId = hashParams.get('file');
 
 // The page's fetch is read at call time, not kept from the load of the module: 打开's call of
 // /api/dialog then goes through whatever window.fetch stands there when the click comes, which

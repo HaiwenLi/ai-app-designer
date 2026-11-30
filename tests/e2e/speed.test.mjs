@@ -27,7 +27,7 @@ let emptyCount = 0;
 async function openEmptyPage(tool) {
     await tool.page.evaluate('sessionStorage.clear()');
     emptyCount += 1;
-    await tool.page.navigate(`${tool.origin}/?token=${tool.token}&empty=${emptyCount}`);
+    await tool.page.navigate(`${tool.origin}/?empty=${emptyCount}#token=${tool.token}`);
     await tool.page.waitFor("typeof window.designer !== 'undefined'");
     await tool.page.evaluate('window.designer.ready');
 }

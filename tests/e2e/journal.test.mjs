@@ -33,13 +33,13 @@ function readStorage(tool, key) {
 
 // The URL a reopen navigates to. Every call puts a fresh marker in the QUERY, not the hash: a
 // hash-only change is a same-document navigation that never reopens the page, and an identical
-// URL answers at once without navigating at all. A different query forces a real navigation,
-// and the page reads only token and file from it.
+// URL answers at once without navigating at all. A different query forces a real navigation.
+// The page reads token and file from the hash.
 let reopenCount = 0;
 
 function reopenUrl(tool) {
     reopenCount += 1;
-    return `${tool.origin}/?token=${tool.token}&journal=${reopenCount}#file=${tool.id}`;
+    return `${tool.origin}/?journal=${reopenCount}#token=${tool.token}&file=${tool.id}`;
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -30,8 +30,9 @@ const POLL_INTERVAL_MS = 50;
  * With a file, launch resolves it to an absolute path and opens it through `POST /api/open`, with
  * the token in the header x-designer-token, as every call of the API sends it. The answer's id goes
  * in the URL's fragment. launch answers `{ url, reused, id }` where url is
- * `http://127.0.0.1:<port>/?token=<token>#file=<id>`; without a file id is null and url has no
- * fragment. It calls openBrowser(url) only after the server answered, and awaits it.
+ * `http://127.0.0.1:<port>/#token=<token>&file=<id>`; without a file the fragment is
+ * `#token=<token>` only. The token stays in the fragment so the HTTP request of the page
+ * does not carry it. It calls openBrowser(url) only after the server answered, and awaits it.
  *
  * Errors:
  *   StartFailed   no server answered health within 10 s of starting one
@@ -74,9 +75,9 @@ export async function launch({
         id = await openFile(server, resolved, fetchImpl);
     }
 
-    const url = id === null
-        ? `${server.origin}/?token=${encodeURIComponent(server.token)}`
-        : `${server.origin}/?token=${encodeURIComponent(server.token)}#file=${encodeURIComponent(id)}`;
+    const hash = new URLSearchParams({ token: server.token });
+    if (id !== null) hash.set('file', id);
+    const url = `${server.origin}/#${hash.toString()}`;
     await openBrowser(url);
     return { url, reused, id };
 }

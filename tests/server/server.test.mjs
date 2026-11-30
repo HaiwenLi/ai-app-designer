@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +15,18 @@ import { makeTempFolder } from '../helpers/tmp.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+function aclOf(filePath) {
+    const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+    if (!systemRoot) throw new Error('SystemRoot is not set; icacls.exe cannot be located');
+    const icacls = path.join(systemRoot, 'System32', 'icacls.exe');
+    const out = spawnSync(icacls, [filePath], { windowsHide: true, encoding: 'utf8' });
+    if (out.error) throw out.error;
+    if (out.status !== 0) {
+        throw new Error(`icacls failed with exit code ${out.status}: ${String(out.stderr).trim()}`);
+    }
+    return out.stdout;
+}
 
 // ===========================================================================
 // A fresh folder of the test's own, removed after the test.
@@ -340,6 +353,18 @@ test('writes its state file at start and removes it at close', async (t) => {
 
     await server.close();
     await assert.rejects(fs.stat(stateFile), { code: 'ENOENT' });
+});
+
+test('the state file ACL does not grant Users or Everyone', async (t) => {
+    const folder = await tempFolder(t);
+    const stateFile = path.join(folder, 'server.json');
+    const server = await serverOn(t, { stateFile });
+
+    const listing = aclOf(stateFile);
+    assert.doesNotMatch(listing, /BUILTIN\\Users/i);
+    assert.doesNotMatch(listing, /\bEveryone\b/i);
+    const state = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+    assert.equal(state.token, server.token);
 });
 
 // ===========================================================================

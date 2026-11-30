@@ -5,7 +5,8 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import os from 'node:os';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readAppSource } from '../core/readAppSource.mjs';
 import { fingerprint } from '../core/fingerprint.mjs';
@@ -42,8 +43,9 @@ const CONTENT_TYPES = {
  * 127.0.0.1. SERVER is `{ port, token, origin, close() }`: the port it got (0 asks the system
  * for a free one), the token every API call must send, 'http://127.0.0.1:<port>' for the page,
  * and close(), which stops the server and removes the state file. With a stateFile the server
- * writes `{ port, token, pid, startedAt }` there at start and removes it in close(); the
- * launcher (Task 11) reads it. Nothing is written to the file system otherwise. A dialogScript
+ * writes `{ port, token, pid, startedAt }` there at start, restricts the ACL so Users and
+ * Everyone cannot read it, and removes it in close(); the launcher (Task 11) reads it. Nothing
+ * is written to the file system otherwise. A dialogScript
  * names a stand-in for the native dialog script, for tests: it is started the same way, and a
  * test's stub answers a fixed path without showing anything.
  *
@@ -544,6 +546,7 @@ export async function startServer({
                 pid: process.pid,
                 startedAt: new Date().toISOString(),
             }));
+            await restrictStateFile(stateFile);
         } catch (err) {
             await new Promise((resolve) => {
                 server.close(() => resolve());
@@ -573,6 +576,36 @@ export async function startServer({
     }
 
     return { port: actualPort, token, origin, close };
+}
+
+// ===========================================================================
+// Restrict STATEFILE so only the owner can read and write it. On Windows, grant the current
+// user, drop inherited ACEs, and remove the well-known Everyone / Users / Authenticated Users
+// SIDs. Elsewhere chmod 0600.
+async function restrictStateFile(filePath) {
+    if (process.platform !== 'win32') {
+        await fs.chmod(filePath, 0o600);
+        return;
+    }
+    const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+    if (!systemRoot) {
+        throw new Error('SystemRoot is not set; icacls.exe cannot be located');
+    }
+    const icacls = path.join(systemRoot, 'System32', 'icacls.exe');
+    const user = os.userInfo().username;
+    runIcacls(icacls, [filePath, '/grant:r', `${user}:(R,W)`]);
+    runIcacls(icacls, [filePath, '/inheritance:r']);
+    for (const sid of ['*S-1-1-0', '*S-1-5-32-545', '*S-1-5-11']) {
+        spawnSync(icacls, [filePath, '/remove', sid], { windowsHide: true, encoding: 'utf8' });
+    }
+}
+
+function runIcacls(icacls, args) {
+    const out = spawnSync(icacls, args, { windowsHide: true, encoding: 'utf8' });
+    if (out.error) throw out.error;
+    if (out.status !== 0) {
+        throw new Error(`icacls failed with exit code ${out.status}: ${String(out.stderr).trim()}`);
+    }
 }
 
 // ===========================================================================
