@@ -15,6 +15,11 @@ test('the inspector shows the groups of the selected control', async (t) => {
     })()`);
     assert.ok(text.includes('位置和大小'), text);
     assert.ok(text.includes('回调'), text);
+    const crumb = await tool.page.evaluate(`(() => {
+        const b = document.querySelector('#inspector .ibc b');
+        return b ? b.textContent : '';
+    })()`);
+    assert.equal(crumb, 'A');
     const xywh = await tool.page.evaluate(`(() => {
         const pick = (f) => document.querySelector('#inspector input[data-insp-field="'+f+'"]');
         return { x: pick('X')?.value, y: pick('Y')?.value, w: pick('W')?.value, h: pick('H')?.value };

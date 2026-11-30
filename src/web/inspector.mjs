@@ -179,7 +179,10 @@ export function bindInspector(root, session) {
         bc.className = 'ibc';
         const parent = control.parent === '' || control.parent === control.type
             ? '应用根' : control.parent;
-        bc.innerHTML = `${parent}&nbsp; › &nbsp;<b>${name}</b>`;
+        bc.append(`${parent}\u00a0 › \u00a0`);
+        const strong = document.createElement('b');
+        strong.textContent = name;
+        bc.append(strong);
         body.append(bc);
 
         const variant = variantOf(control);
