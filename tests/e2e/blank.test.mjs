@@ -15,6 +15,11 @@ import { readAppSource } from '../../src/core/readAppSource.mjs';
 import { parseComponents } from '../../src/core/parseComponents.mjs';
 import { positionOf } from '../../src/core/rectsOf.mjs';
 
+// The stand-in dialog script (tests/helpers/dialog-stub.ps1): the REAL /api/dialog route runs
+// and answers the path the environment variable names. It never shows anything.
+const DIALOG_STUB = path.join(path.dirname(fileURLToPath(import.meta.url)),
+    '..', 'helpers', 'dialog-stub.ps1');
+
 // A page with no file: a fresh marker goes into the QUERY, not the hash - a hash-only change is
 // a same-document navigation that never reopens the page (the technique of the open test).
 let emptyCount = 0;
@@ -27,26 +32,19 @@ async function openEmptyPage(tool) {
     await tool.page.evaluate('window.designer.ready');
 }
 
-// The page's fetch, wrapped so that the ask of /api/dialog is counted and answered here: a save
-// mode ask is answered with ANSWERPATH, anything else answers { path: null }. Every other route
-// goes through to the server, with /api/new counted so a test can see the writer was reached -
-// or was never reached.
-async function stubDialog(tool, answerPath) {
+// The page's fetch, wrapped so that the asks of /api/dialog and /api/new are counted. Every
+// route goes through to the server: the stand-in dialog script answers ANSWERPATH (so the
+// ticket /api/new will accept is minted there), and a test can see whether the writer was
+// reached. The native dialog is never opened.
+async function stubDialog(tool, answerPath, t) {
+    process.env.DESIGNER_DIALOG_STUB_PATH = answerPath;
+    t.after(() => { delete process.env.DESIGNER_DIALOG_STUB_PATH; });
     await tool.page.evaluate(`(() => {
-        const answer = ${JSON.stringify(answerPath)};
         const realFetch = window.fetch.bind(window);
         window.__dialogCalls = 0;
         window.__newCalls = 0;
         window.fetch = (route, options) => {
-            if (route === '/api/dialog') {
-                window.__dialogCalls += 1;
-                let mode = '';
-                try { mode = JSON.parse((options ?? {}).body ?? '{}').mode ?? ''; } catch { mode = ''; }
-                return Promise.resolve({
-                    ok: true,
-                    json: async () => (mode === 'save' ? { path: answer } : { path: null }),
-                });
-            }
+            if (route === '/api/dialog') window.__dialogCalls += 1;
             if (route === '/api/new') window.__newCalls += 1;
             return realFetch(route, options);
         };
@@ -145,12 +143,12 @@ test('the empty state holds 新建空白应用 beside 打开', async (t) => {
 });
 
 test('New writes the template and opens it', async (t) => {
-    const tool = await startTool({ fixture: 'canvas_app.m' });
+    const tool = await startTool({ fixture: 'canvas_app.m', dialogScript: DIALOG_STUB });
     t.after(() => tool.close());
 
     await openEmptyPage(tool);
     const fresh = path.join(tool.folder, 'Blank1.m');
-    await stubDialog(tool, fresh);
+    await stubDialog(tool, fresh, t);
 
     await clickNew(tool);
     await tool.page.waitFor('window.designer.state().empty === false');
@@ -176,11 +174,11 @@ test('New writes the template and opens it', async (t) => {
 });
 
 test('New refuses a name that exists', async (t) => {
-    const tool = await startTool({ fixture: 'canvas_app.m' });
+    const tool = await startTool({ fixture: 'canvas_app.m', dialogScript: DIALOG_STUB });
     t.after(() => tool.close());
 
     await openEmptyPage(tool);
-    await stubDialog(tool, tool.filePath);        // the open fixture's copy: already on disk
+    await stubDialog(tool, tool.filePath, t);        // the open fixture's copy: already on disk
     const before = await readFile(tool.filePath);
 
     await clickNew(tool);
@@ -197,12 +195,12 @@ test('New refuses a name that exists', async (t) => {
 });
 
 test('New refuses a base name that is not a legal MATLAB identifier', async (t) => {
-    const tool = await startTool({ fixture: 'canvas_app.m' });
+    const tool = await startTool({ fixture: 'canvas_app.m', dialogScript: DIALOG_STUB });
     t.after(() => tool.close());
 
     await openEmptyPage(tool);
     const spaced = path.join(tool.folder, 'my app.m');
-    await stubDialog(tool, spaced);
+    await stubDialog(tool, spaced, t);
 
     await clickNew(tool);
     const message = await emptyError(tool);
@@ -371,13 +369,6 @@ test('a class with no methods block refuses Add callback at the press', async (t
     assert.equal((await stateOf(tool)).dirty, false, 'nothing is queued');
     assert.equal(await readFile(tool.filePath, 'utf8'), before, 'the file is unchanged');
 });
-
-// The stand-in dialog script (tests/helpers/dialog-stub.ps1): the REAL /api/dialog route runs -
-// the server starts the stand-in and answers the path it emits - and no window.fetch is
-// stubbed. The stand-in never shows anything; the path it answers is the one the environment
-// variable names, which the test points at a fresh file or at an existing one.
-const DIALOG_STUB = path.join(path.dirname(fileURLToPath(import.meta.url)),
-    '..', 'helpers', 'dialog-stub.ps1');
 
 test('the real save-mode route writes the template, registers it and opens it', async (t) => {
     const tool = await startTool({ fixture: 'canvas_app.m', dialogScript: DIALOG_STUB });

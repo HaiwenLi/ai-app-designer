@@ -4,7 +4,6 @@
 // a fetch of its own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
 import { createClient } from '../../src/web/client.mjs';
 
 test('stat gives up after the timeout', async () => {
@@ -41,7 +40,7 @@ test('an answer that is not 2xx throws the code and the status of the answer', a
     await assert.rejects(client.stat('f1'), { code: 'FileChanged', status: 409 });
 });
 
-test('dialog asks the seam, newFile posts the path and the bytes', async () => {
+test('dialog asks the seam, newFile posts the ticket and the bytes', async () => {
     const calls = [];
     const client = createClient({
         token: 'test-token',
@@ -53,7 +52,7 @@ test('dialog asks the seam, newFile posts the path and the bytes', async () => {
 
     await client.dialog();
     await client.dialog({ mode: 'save' });
-    await client.newFile(path.join('somewhere', 'Blank1.m'), new Uint8Array([1, 2, 3]));
+    await client.newFile('ticket-from-dialog', new Uint8Array([1, 2, 3]));
 
     // The open ask is the bodyless POST the page has always made.
     assert.deepEqual(calls[0], {
@@ -69,10 +68,10 @@ test('dialog asks the seam, newFile posts the path and the bytes', async () => {
             body: JSON.stringify({ mode: 'save' }),
         },
     });
-    // The writer carries the path and the base64 bytes, the way save does. It goes through
+    // The writer carries the ticket and the base64 bytes, the way save does. It goes through
     // the guarded call, whose fetch options also carry the abort signal.
     assert.equal(calls[2].route, '/api/new');
     assert.equal(calls[2].options.method, 'POST');
     assert.deepEqual(JSON.parse(calls[2].options.body),
-        { path: path.join('somewhere', 'Blank1.m'), bytes: 'AQID' });
+        { ticket: 'ticket-from-dialog', bytes: 'AQID' });
 });

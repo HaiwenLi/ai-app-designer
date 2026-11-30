@@ -65,26 +65,31 @@ const CONTENT_TYPES = {
  *                                    200 { ok: true, sha256, backupPath, savedAt }
  *                                    409 { code: 'FileChanged' }
  *                                    500 { code: 'SaveFailed', step, message }
- *   POST /api/dialog                 200 { path }                        the save mode (Task 38)
- *                                        and the import mode (Task 10): the path alone - the
- *                                        write and the registration are POST /api/new's and
- *                                        POST /api/import's
+ *   POST /api/dialog                 200 { path, ticket }                 the save mode (Task 38)
+ *                                        and the import mode (Task 10): the path the owner
+ *                                        chose, plus a one-shot ticket /api/new and
+ *                                        /api/import will accept. The write and the
+ *                                        registration stay on those routes.
  *                                    200 { path, file }                  the open mode, the file
  *                                        read and registered
  *                                    200 { path: null }                  the dialog was cancelled
  *                                    200 { path, error }                 the open mode's answer the
  *                                        tool cannot open
- *   POST /api/new    { path, bytes } 200 the open answer of the file it wrote (Task 38)
- *                                    400 { code: 'NotAbsolute' }            path is not absolute
+ *   POST /api/new    { ticket, bytes } 200 the open answer of the file it wrote (Task 38)
+ *                                    400 { code: 'NoTicket' }               no ticket in the body
+ *                                    400 { code: 'BadTicket' }              unknown, spent, expired,
+ *                                        or a ticket the save-mode dialog did not issue
+ *                                    400 { code: 'NotAbsolute' }            the ticket's path is not
+ *                                        absolute
  *                                    400 { code: 'BadBytes' }               bytes is not base64 text
  *                                    400 { code: 'SourceHasSyntaxError', line }
  *                                    400 { code: 'ClassMismatch' }          the base name is not the
  *                                        bytes' class name (the .m extension either case)
  *                                    409 { code: 'Exists' }                 the file exists; nothing
- *                                        is written
+ *                                        is written (wx, so a race cannot overwrite)
  *                                    415 { code: 'NotUtf8' }
  *                                    500 { code: 'WriteFailed' }
- *   POST /api/import { mockPath, states? }
+ *   POST /api/import { ticket, states? }
  *                                    200 { path, file, report }   the generated app (Task 10,
  *                                        design 7.1a): the mock is read read-only, measured
  *                                        (measureMock), planned and generated
@@ -102,9 +107,12 @@ const CONTENT_TYPES = {
  *                                    200 { path: null, error: { code: 'ImportFailed',
  *                                        message } }   the read, the measure, the plan, the
  *                                        gate or the write failed
- *                                    400 { code: 'NotAbsolute' }   mockPath is not absolute
+ *                                    400 { code: 'NoTicket' }    no ticket in the body
+ *                                    400 { code: 'BadTicket' }   unknown, spent, expired, or
+ *                                        not an import-mode ticket
+ *                                    400 { code: 'NotAbsolute' }   the ticket's path is not absolute
  *                                    400 { code: 'BadRequest' }   the body is not
- *                                        { mockPath, states? } with a non-empty string state
+ *                                        { ticket, states? } with a non-empty string state
  *                                        each
  *   GET  /, /<file>, /core/<file>    the static files: src/web/index.html for /, a file directly
  *                                    under src/web/ for /<file>, a file directly under src/core/
@@ -140,8 +148,28 @@ export async function startServer({
 } = {}) {
     const files = new Map();
     let nextId = 1;
+    // One-shot tickets the save/import dialog issues. A token holder cannot name a create
+    // path: /api/new and /api/import take only a ticket this map still holds, matching mode,
+    // not yet expired. Consumed on first use, even when the write later refuses.
+    const tickets = new Map();
+    const TICKET_TTL_MS = 5 * 60 * 1000;
     // The dialog script a /api/dialog ask starts: the real one, or the stand-in a test named.
     const script = dialogScriptOption ?? dialogScript;
+
+    function issueTicket(chosen, mode) {
+        const ticket = crypto.randomBytes(24).toString('hex');
+        tickets.set(ticket, { path: chosen, mode, expiresAt: Date.now() + TICKET_TTL_MS });
+        return ticket;
+    }
+
+    function takeTicket(ticket, mode) {
+        if (typeof ticket !== 'string' || ticket === '') return { error: 'NoTicket' };
+        const row = tickets.get(ticket);
+        if (!row) return { error: 'BadTicket' };
+        tickets.delete(ticket);
+        if (row.mode !== mode || Date.now() > row.expiresAt) return { error: 'BadTicket' };
+        return { path: row.path };
+    }
 
     // --- reading a path the server may open ------------------------------------
     async function readOpened(filePath) {
@@ -317,11 +345,12 @@ export async function startServer({
             const chosen = await showDialog(mode, script);
             if (chosen === null) return sendJson(res, 200, { path: null });
             if (mode !== 'open') {
-                // The save answer is the path alone: there is nothing to read and nothing to
-                // register yet - the write and the registration are POST /api/new's, and the
-                // import's read, measure and write are POST /api/import's - so a fresh path is
-                // answered as it is and a refused one at the writer.
-                return sendJson(res, 200, { path: chosen });
+                // The save/import answer is the path plus a one-shot ticket: there is nothing
+                // to read and nothing to register yet - the write and the registration are
+                // POST /api/new's and POST /api/import's. A fresh path is answered as it is
+                // and a refused one at the writer. The ticket is the only way those writers
+                // will accept this path.
+                return sendJson(res, 200, { path: chosen, ticket: issueTicket(chosen, mode) });
             }
             const opened = await readOpened(chosen);
             if (opened.error) return sendJson(res, 200, { path: chosen, error: opened.error.body });
@@ -330,22 +359,25 @@ export async function startServer({
         }
 
         // --- POST /api/new -----------------------------------------------------------
-        // The write a New file takes (Task 38, design 7.7): the page sends the path the
+        // The write a New file takes (Task 38, design 7.7): the page sends the ticket the
         // save-mode dialog answered and the skeleton template's bytes. New only ever creates a
-        // file: an existing file is refused with nothing written, and a path whose base name is
-        // not the bytes' class name is refused too. Otherwise the file is written and
-        // registered the way an open registers it, and the open answer goes back.
+        // file: an existing file is refused with nothing written (wx), and a path whose base
+        // name is not the bytes' class name is refused too. Otherwise the file is written and
+        // registered the way an open registers it, and the open answer goes back. A free path
+        // in the body is ignored: the path comes from the ticket.
         if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'new') {
             const body = await readJson(req);
-            if (body === null || typeof body !== 'object' || typeof body.path !== 'string'
-                    || body.path === '' || typeof body.bytes !== 'string') {
+            if (body === null || typeof body !== 'object' || typeof body.bytes !== 'string') {
                 throw badRequest();
             }
+            const taken = takeTicket(body.ticket, 'save');
+            if (taken.error) return sendJson(res, 400, { code: taken.error });
             if (!isBase64Text(body.bytes)) return sendJson(res, 400, { code: 'BadBytes' });
-            // A relative path would resolve against the server's working directory; the page
-            // only ever sends an absolute path the dialog answered, the way open gates.
-            if (!path.isAbsolute(body.path)) return sendJson(res, 400, { code: 'NotAbsolute' });
-            const resolved = path.resolve(body.path);
+            // A relative path would resolve against the server's working directory; the dialog
+            // only ever answers an absolute path, and a ticket that somehow does not is refused
+            // the same way a free relative path used to be.
+            if (!path.isAbsolute(taken.path)) return sendJson(res, 400, { code: 'NotAbsolute' });
+            const resolved = path.resolve(taken.path);
             const content = Buffer.from(body.bytes, 'base64');
             let src;
             try {
@@ -365,16 +397,12 @@ export async function startServer({
                     || base.slice(0, base.length - ext.length) !== src.className) {
                 return sendJson(res, 400, { code: 'ClassMismatch' });
             }
-            let there = null;
             try {
-                there = await fs.stat(resolved);
-            } catch {
-                // nothing there yet: New may create the file
-            }
-            if (there !== null) return sendJson(res, 409, { code: 'Exists' });
-            try {
-                await fs.writeFile(resolved, content);
-            } catch {
+                await fs.writeFile(resolved, content, { flag: 'wx' });
+            } catch (err) {
+                if (err !== null && typeof err === 'object' && err.code === 'EEXIST') {
+                    return sendJson(res, 409, { code: 'Exists' });
+                }
                 return sendJson(res, 500, { code: 'WriteFailed' });
             }
             const { id, entry } = await register({ path: resolved, bytes: new Uint8Array(content) });
@@ -382,18 +410,18 @@ export async function startServer({
         }
 
         // --- POST /api/import ----------------------------------------------------------
-        // The import a mock takes (Task 10, design 7.1a): the dialog's import mode answered the
-        // mock's path, and this route does the rest of the pipeline in one order - read the mock
+        // The import a mock takes (Task 10, design 7.1a): the dialog's import mode answered a
+        // ticket, and this route does the rest of the pipeline in one order - read the mock
         // read-only, measure it, plan and generate, gate the generated text, and only then
         // write - so a refusal anywhere leaves nothing on disk. The target is the generated
         // app's own name beside the mock; an existing file is refused outright, the way New
-        // refuses one: the import never overwrites. The states to measure are the call's or,
-        // absent, read-only from the mock's own uitab names; the refusals travel the open
-        // mode's error channel - { path: null, error } at 200 - so the page says why.
+        // refuses one: the import never overwrites (wx). The states to measure are the call's
+        // or, absent, read-only from the mock's own uitab names; the refusals travel the open
+        // mode's error channel - { path: null, error } at 200 - so the page says why. A free
+        // mockPath in the body is ignored: the path comes from the ticket.
         if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'import') {
             const body = await readJson(req);
-            if (body === null || typeof body !== 'object' || typeof body.mockPath !== 'string'
-                    || body.mockPath === '') {
+            if (body === null || typeof body !== 'object') {
                 throw badRequest();
             }
             if (body.states !== undefined
@@ -401,14 +429,16 @@ export async function startServer({
                         || !body.states.every((state) => typeof state === 'string' && state !== ''))) {
                 throw badRequest();
             }
-            // A relative path would resolve against the server's working directory; the page
-            // only ever sends an absolute path the dialog answered, the way new gates.
-            if (!path.isAbsolute(body.mockPath)) return sendJson(res, 400, { code: 'NotAbsolute' });
+            const taken = takeTicket(body.ticket, 'import');
+            if (taken.error) return sendJson(res, 400, { code: taken.error });
+            // A relative path would resolve against the server's working directory; the dialog
+            // only ever answers an absolute path.
+            if (!path.isAbsolute(taken.path)) return sendJson(res, 400, { code: 'NotAbsolute' });
             const refuse = (message) => sendJson(res, 200, {
                 path: null,
                 error: { code: 'ImportFailed', message },
             });
-            const mockPath = path.resolve(body.mockPath);
+            const mockPath = path.resolve(taken.path);
             if (path.extname(mockPath).toLowerCase() !== '.html') {
                 return refuse('the mock must be an .html file');
             }
@@ -432,13 +462,6 @@ export async function startServer({
                 return refuse(messageOf(err));
             }
             const target = path.join(path.dirname(mockPath), `${plan.className}.m`);
-            let there = null;
-            try {
-                there = await fs.stat(target);
-            } catch {
-                // nothing there yet: the import may create the file
-            }
-            if (there !== null) return sendJson(res, 200, { path: null, error: { code: 'Exists' } });
             const content = Buffer.from(generateApp(plan), 'utf8');
             let src;
             try {
@@ -454,8 +477,11 @@ export async function startServer({
                     + `${gate.problems[0]?.message ?? 'no reason given'}`);
             }
             try {
-                await fs.writeFile(target, content);
-            } catch {
+                await fs.writeFile(target, content, { flag: 'wx' });
+            } catch (err) {
+                if (err !== null && typeof err === 'object' && err.code === 'EEXIST') {
+                    return sendJson(res, 200, { path: null, error: { code: 'Exists' } });
+                }
                 return refuse('the generated app could not be written');
             }
             const { id, entry } = await register({ path: target, bytes: new Uint8Array(content) });

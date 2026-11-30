@@ -356,6 +356,20 @@ test('the dialog is refused without the token', async (t) => {
 // environment variable names. It never shows anything.
 const DIALOG_STUB = path.join(repo, 'tests', 'helpers', 'dialog-stub.ps1');
 
+// One save- or import-mode dialog round trip through the stand-in, answering the ticket
+// /api/new and /api/import will accept. The env var is restored after the test.
+async function dialogTicket(t, server, mode, filePath) {
+    const key = mode === 'import' ? 'DESIGNER_DIALOG_STUB_IMPORT_PATH' : 'DESIGNER_DIALOG_STUB_PATH';
+    process.env[key] = filePath;
+    t.after(() => { delete process.env[key]; });
+    const response = await post(server, '/api/dialog', { mode });
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.path, filePath);
+    assert.match(body.ticket, /^[0-9a-f]{48}$/);
+    return body.ticket;
+}
+
 test('the dialog answers the save path without reading or registering', async (t) => {
     const folder = await tempFolder(t);
     const server = await serverOn(t, { dialogScript: DIALOG_STUB });
@@ -364,11 +378,14 @@ test('the dialog answers the save path without reading or registering', async (t
     process.env.DESIGNER_DIALOG_STUB_PATH = fresh;
     t.after(() => { delete process.env.DESIGNER_DIALOG_STUB_PATH; });
 
-    // The save mode answers the path alone: nothing is read, nothing is registered - the
-    // write and the registration are /api/new's, so a fresh path is not an error here.
+    // The save mode answers the path plus a one-shot ticket: nothing is read, nothing is
+    // registered - the write and the registration are /api/new's, so a fresh path is not
+    // an error here.
     const save = await post(server, '/api/dialog', { mode: 'save' });
     assert.equal(save.status, 200);
-    assert.deepEqual(await save.json(), { path: fresh });
+    const saveBody = await save.json();
+    assert.equal(saveBody.path, fresh);
+    assert.match(saveBody.ticket, /^[0-9a-f]{48}$/);
 
     // The save answer registered nothing.
     const registered = await get(server, '/api/file/f1');
@@ -383,11 +400,12 @@ test('the dialog answers the save path without reading or registering', async (t
 
 test('a new file whose class does not match its path is refused', async (t) => {
     const folder = await tempFolder(t);
-    const server = await serverOn(t);
+    const server = await serverOn(t, { dialogScript: DIALOG_STUB });
     const target = path.join(folder, 'Other.m');
+    const ticket = await dialogTicket(t, server, 'save', target);
 
     const response = await post(server, '/api/new',
-        { path: target, bytes: Buffer.from(blankAppBytes('Blank1')).toString('base64') });
+        { ticket, bytes: Buffer.from(blankAppBytes('Blank1')).toString('base64') });
     assert.equal(response.status, 400);
     assert.deepEqual(await response.json(), { code: 'ClassMismatch' });
     await assert.rejects(fs.stat(target), 'nothing was written');
@@ -395,11 +413,12 @@ test('a new file whose class does not match its path is refused', async (t) => {
 
 test('a new file is written for an uppercase .M when the stem matches', async (t) => {
     const folder = await tempFolder(t);
-    const server = await serverOn(t);
+    const server = await serverOn(t, { dialogScript: DIALOG_STUB });
     const target = path.join(folder, 'Upper.M');
+    const ticket = await dialogTicket(t, server, 'save', target);
 
     const response = await post(server, '/api/new',
-        { path: target, bytes: Buffer.from(blankAppBytes('Upper')).toString('base64') });
+        { ticket, bytes: Buffer.from(blankAppBytes('Upper')).toString('base64') });
     assert.equal(response.status, 200);
     const answer = await response.json();
     assert.equal(answer.name, 'Upper.M');
@@ -412,5 +431,72 @@ test('a new file refuses a relative path', async (t) => {
     const response = await post(server, '/api/new',
         { path: 'relative.m', bytes: Buffer.from(blankAppBytes('relative')).toString('base64') });
     assert.equal(response.status, 400);
-    assert.deepEqual(await response.json(), { code: 'NotAbsolute' });
+    assert.deepEqual(await response.json(), { code: 'NoTicket' });
+});
+
+// P2: a token holder must not name a create path. The page's writer used to send the
+// dialog's path back; that shape is now refused, even when the class name would match.
+test('a new file without a dialog ticket is refused', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const target = path.join(folder, 'Ticket1.m');
+
+    const response = await post(server, '/api/new',
+        { path: target, bytes: Buffer.from(blankAppBytes('Ticket1')).toString('base64') });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { code: 'NoTicket' });
+    await assert.rejects(fs.stat(target), 'nothing was written');
+});
+
+test('a new file with the save-mode ticket is written', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t, { dialogScript: DIALOG_STUB });
+    const target = path.join(folder, 'Ticket2.m');
+    const ticket = await dialogTicket(t, server, 'save', target);
+
+    const response = await post(server, '/api/new',
+        { ticket, bytes: Buffer.from(blankAppBytes('Ticket2')).toString('base64') });
+    assert.equal(response.status, 200);
+    const answer = await response.json();
+    assert.equal(answer.name, 'Ticket2.m');
+    assert.deepEqual([...(await fs.readFile(target))], [...blankAppBytes('Ticket2')]);
+});
+
+test('a spent save-mode ticket cannot create a second file', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t, { dialogScript: DIALOG_STUB });
+    const target = path.join(folder, 'Once.m');
+    const ticket = await dialogTicket(t, server, 'save', target);
+
+    const first = await post(server, '/api/new',
+        { ticket, bytes: Buffer.from(blankAppBytes('Once')).toString('base64') });
+    assert.equal(first.status, 200);
+    await fs.unlink(target);
+
+    const replay = await post(server, '/api/new',
+        { ticket, bytes: Buffer.from(blankAppBytes('Once')).toString('base64') });
+    assert.equal(replay.status, 400);
+    assert.deepEqual(await replay.json(), { code: 'BadTicket' });
+    await assert.rejects(fs.stat(target), 'the spent ticket wrote nothing');
+});
+
+test('an import without a dialog ticket is refused', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const mockPath = path.join(folder, 'TicketMock.html');
+
+    const response = await post(server, '/api/import', { mockPath });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { code: 'NoTicket' });
+});
+
+test('a save-mode ticket cannot import', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t, { dialogScript: DIALOG_STUB });
+    const mockPath = path.join(folder, 'WrongMode.html');
+    const ticket = await dialogTicket(t, server, 'save', mockPath);
+
+    const response = await post(server, '/api/import', { ticket });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { code: 'BadTicket' });
 });

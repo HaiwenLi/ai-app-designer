@@ -132,7 +132,9 @@ const CORPUS_CONTROLS = [
     'CalCheckBox', 'CalButton',
 ];
 
-// A direct call of the route from Node, the launcher's way: the token in the header, no Origin.
+// A direct call of the route from Node: the token in the header, no Origin. The path the
+// import writes beside comes from a one-shot ticket the import-mode dialog issued, not from
+// a free mockPath in the body.
 async function importRoute(tool, body) {
     const answer = await fetch(`${tool.origin}/api/import`, {
         method: 'POST',
@@ -140,6 +142,21 @@ async function importRoute(tool, body) {
         body: JSON.stringify(body),
     });
     return { status: answer.status, body: await answer.json() };
+}
+
+async function importTicket(t, tool, mockPath) {
+    process.env.DESIGNER_DIALOG_STUB_IMPORT_PATH = mockPath;
+    t.after(() => { delete process.env.DESIGNER_DIALOG_STUB_IMPORT_PATH; });
+    const answer = await fetch(`${tool.origin}/api/dialog`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-designer-token': tool.token },
+        body: JSON.stringify({ mode: 'import' }),
+    });
+    assert.equal(answer.status, 200);
+    const body = await answer.json();
+    assert.equal(body.path, mockPath);
+    assert.equal(typeof body.ticket, 'string');
+    return body.ticket;
 }
 
 test('the toolbar 导入 mock writes the app beside the mock, opens it and shows the report', async (t) => {
@@ -240,7 +257,7 @@ test('an existing target name is refused outright, the original byte-identical',
 });
 
 test('the import route refuses a bad call shape before it touches anything', async (t) => {
-    const tool = await startTool({ fixture: 'canvas_app.m' });
+    const tool = await startTool({ fixture: 'canvas_app.m', dialogScript: DIALOG_STUB });
     t.after(() => tool.close());
 
     const call = async (raw) => {
@@ -255,13 +272,14 @@ test('the import route refuses a bad call shape before it touches anything', asy
     let r = await call('not json');
     assert.deepEqual([r.status, r.body.code], [400, 'BadRequest']);
     r = await call(JSON.stringify({}));
-    assert.deepEqual([r.status, r.body.code], [400, 'BadRequest']);
+    assert.deepEqual([r.status, r.body.code], [400, 'NoTicket']);
     r = await call(JSON.stringify({ mockPath: 'InvMock.html' }));
-    assert.deepEqual([r.status, r.body.code], [400, 'NotAbsolute']);
-    r = await importRoute(tool, { mockPath: path.join(tool.folder, 'gone.html') });
+    assert.deepEqual([r.status, r.body.code], [400, 'NoTicket']);
+    const gone = path.join(tool.folder, 'gone.html');
+    r = await importRoute(tool, { ticket: await importTicket(t, tool, gone) });
     assert.deepEqual([r.status, r.body.path, r.body.error.code], [200, null, 'ImportFailed']);
     assert.ok(r.body.error.message.length > 0);
-    r = await importRoute(tool, { mockPath: tool.filePath });      // an .m is not a mock
+    r = await importRoute(tool, { ticket: await importTicket(t, tool, tool.filePath) });
     assert.deepEqual([r.status, r.body.path, r.body.error.code], [200, null, 'ImportFailed']);
     r = await importRoute(tool, { mockPath: tool.filePath, states: 'MainTab' });
     assert.deepEqual([r.status, r.body.code], [400, 'BadRequest']);
@@ -271,12 +289,15 @@ test('the import route refuses a bad call shape before it touches anything', asy
 });
 
 test('the route honors explicit states and answers the generation report', async (t) => {
-    const tool = await startTool({ fixture: 'canvas_app.m' });
+    const tool = await startTool({ fixture: 'canvas_app.m', dialogScript: DIALOG_STUB });
     t.after(() => tool.close());
     const mockPath = path.join(tool.folder, 'TabMock.html');
     await fs.writeFile(mockPath, TAB_MOCK, 'utf8');
 
-    const r = await importRoute(tool, { mockPath, states: ['MainTab', 'CalTab'] });
+    const r = await importRoute(tool, {
+        ticket: await importTicket(t, tool, mockPath),
+        states: ['MainTab', 'CalTab'],
+    });
     assert.equal(r.status, 200);
     assert.equal(r.body.path, path.join(tool.folder, 'TabMock.m'));
     assert.equal(r.body.file.name, 'TabMock.m');
@@ -294,14 +315,14 @@ test('the route honors explicit states and answers the generation report', async
 });
 
 test('without states the route derives them from the mock\'s own uitab names', async (t) => {
-    const tool = await startTool({ fixture: 'canvas_app.m' });
+    const tool = await startTool({ fixture: 'canvas_app.m', dialogScript: DIALOG_STUB });
     t.after(() => tool.close());
     const { folder, cleanup } = await makeTempFolder('import-mock-');
     t.after(cleanup);
     const mockPath = path.join(folder, 'TabMock.html');
     await fs.writeFile(mockPath, TAB_MOCK, 'utf8');
 
-    const r = await importRoute(tool, { mockPath });
+    const r = await importRoute(tool, { ticket: await importTicket(t, tool, mockPath) });
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.report.states, ['MainTab', 'CalTab']);
 
@@ -312,7 +333,7 @@ test('without states the route derives them from the mock\'s own uitab names', a
 });
 
 test('the corpus mock imports byte-identical to its committed golden', async (t) => {
-    const tool = await startTool({ fixture: 'canvas_app.m' });
+    const tool = await startTool({ fixture: 'canvas_app.m', dialogScript: DIALOG_STUB });
     t.after(() => tool.close());
     const { folder, cleanup } = await makeTempFolder('corpus-import-');
     t.after(cleanup);
@@ -320,7 +341,7 @@ test('the corpus mock imports byte-identical to its committed golden', async (t)
     const mockBytes = await fs.readFile(CORPUS_MOCK);
     await fs.writeFile(mockPath, mockBytes);
 
-    const r = await importRoute(tool, { mockPath });
+    const r = await importRoute(tool, { ticket: await importTicket(t, tool, mockPath) });
     assert.equal(r.status, 200);
     assert.equal(r.body.path, path.join(folder, 'annotated.m'));
 
@@ -348,7 +369,7 @@ test('the corpus mock imports byte-identical to its committed golden', async (t)
 });
 
 test('the corpus mock imports twice to byte-identical files', async (t) => {
-    const tool = await startTool({ fixture: 'canvas_app.m' });
+    const tool = await startTool({ fixture: 'canvas_app.m', dialogScript: DIALOG_STUB });
     t.after(() => tool.close());
     const golden = [...(await fs.readFile(CORPUS_GOLDEN))];
     const runs = [];
@@ -357,7 +378,7 @@ test('the corpus mock imports twice to byte-identical files', async (t) => {
         t.after(cleanup);
         const mockPath = path.join(folder, 'annotated.html');
         await fs.writeFile(mockPath, await fs.readFile(CORPUS_MOCK));
-        const r = await importRoute(tool, { mockPath });
+        const r = await importRoute(tool, { ticket: await importTicket(t, tool, mockPath) });
         assert.equal(r.status, 200);
         runs.push([...(await fs.readFile(r.body.path))]);
     }

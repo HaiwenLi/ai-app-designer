@@ -260,6 +260,7 @@ function describe(err, saving = false) {
         if (err.code === 'NotFound') return '服务器上已经没有这个文件';
         if (err.code === 'FileChanged') return '文件在磁盘上已更改，请先重新加载';
         if (err.code === 'Exists') return '文件已存在，没有写入';
+        if (err.code === 'NoTicket' || err.code === 'BadTicket') return '没有对话框许可，没有写入';
         if (err.code === 'ClassMismatch') return '文件名和模板的类名不一致';
         if (err.code === 'SaveFailed') {
             return typeof err.message === 'string' && err.message !== ''
@@ -535,7 +536,7 @@ async function newFromDialog() {
             failOpen('文件名须是合法的 MATLAB 类名');
             return;
         }
-        const file = await client.newFile(answer.path, blankAppBytes(base));
+        const file = await client.newFile(answer.ticket, blankAppBytes(base));
         closeEmpty();
         await openFileAnswer(file);
         render();
@@ -569,7 +570,7 @@ async function importFromDialog() {
             clearOpenError();      // { path: null } - the owner cancelled the dialog
             return;
         }
-        const done = await client.importMock(answer.path);
+        const done = await client.importMock(answer.ticket);
         if (done === null || typeof done !== 'object' || typeof done.path !== 'string') {
             failOpen(describe(errorOfBody(done !== null && typeof done === 'object'
                 && done.error !== null && typeof done.error === 'object'

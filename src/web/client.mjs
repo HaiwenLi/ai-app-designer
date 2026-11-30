@@ -126,23 +126,23 @@ export function createClient({ token, fetchImpl = fetch, timeoutMs = TIMEOUT_MS 
                 body: JSON.stringify({ mode: options.mode }),
             }),
 
-        // The write a New file takes (Task 38): the path the save-mode dialog answered and the
-        // template's bytes. The server refuses an existing file and a base name that is not the
-        // bytes' class name, then registers the file the way an open registers it.
-        newFile: (newPath, bytes) => requestInTime('/api/new', {
+        // The write a New file takes (Task 38): the ticket the save-mode dialog answered and
+        // the template's bytes. The server refuses an existing file and a base name that is
+        // not the bytes' class name, then registers the file the way an open registers it.
+        newFile: (ticket, bytes) => requestInTime('/api/new', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ path: newPath, bytes: toBase64(bytes) }),
+            body: JSON.stringify({ ticket, bytes: toBase64(bytes) }),
         }),
 
-        // The import a mock takes (Task 10): the path the import-mode dialog answered, and the
-        // state list when the page names one. The server measures the mock - a headless Edge
-        // run that may take what it takes - so this call carries no timeout, the way dialog
-        // does not.
-        importMock: (mockPath, states) => request('/api/import', {
+        // The import a mock takes (Task 10): the ticket the import-mode dialog answered, and
+        // the state list when the page names one. The server measures the mock - a headless
+        // Edge run that may take what it takes - so this call carries no timeout, the way
+        // dialog does not.
+        importMock: (ticket, states) => request('/api/import', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(states === undefined ? { mockPath } : { mockPath, states }),
+            body: JSON.stringify(states === undefined ? { ticket } : { ticket, states }),
         }),
     };
 }
