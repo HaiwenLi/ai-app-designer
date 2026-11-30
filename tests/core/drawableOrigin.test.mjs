@@ -36,7 +36,7 @@ test('callers do not re-derive a row drawable area of their own', async () => {
         ['src/core/rectsOf.mjs', /function drawableOf\s*\(/],
         ['src/core/resizeRect.mjs', /function drawableOf\s*\(/],
         ['src/web/commands.mjs', /function drawableArea\s*\(/],
-        ['src/web/session.mjs', /function drawOriginOfParent\s*\(/],
+        ['src/web/sessionOps.mjs', /function drawOriginOfParent\s*\(/],
         ['src/web/gestures.mjs', /export function drawableAreaOf\s*\(/],
     ];
     for (const [rel, local] of callers) {

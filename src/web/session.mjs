@@ -1,31 +1,21 @@
 // The page's session (Task 12, extended by Tasks 13 and 14): one opened app, its bytes read by
 // the pure reader, its model parsed by the pure parser, the edits made since it was opened, and
 // the placement of every control on the canvas computed once per version by the pure core.
-import { readAppSource } from '../core/readAppSource.mjs';
+// The placement cluster lives in sessionLayout.mjs, the edit and structural operations in
+// sessionOps.mjs (they take the ctx object this factory builds below), and the pure value
+// helpers in sessionValues.mjs; this file keeps the state, createSession and the session
+// object. Imports stay one direction: this file -> the three modules -> the core.
+import { readAppSource, sourceBytes } from '../core/readAppSource.mjs';
 import { parseComponents } from '../core/parseComponents.mjs';
-import { rectsOf, positionOf, literalOf, numbersOf, numberPropOf, sizeList, assignedValueText } from '../core/rectsOf.mjs';
 import { solveGrid } from '../core/grid.mjs';
-import { controlRects } from '../core/controlRects.mjs';
-import { makeOp, makeRenameControl, makeDeleteControl, makeReparentControl, makeReorderControl, positionText } from '../core/makeOp.mjs';
-import { rebasedPosition } from '../core/place.mjs';
 import { applyOps } from '../core/applyOps.mjs';
 import { validateSave } from '../core/validateSave.mjs';
 import { serializeModel } from '../core/serializeModel.mjs';
-import { sourceBytes } from '../core/readAppSource.mjs';
 import { diffLines } from '../core/diffLines.mjs';
-import { METRICS } from '../core/metrics.mjs';
-import { drawableOriginOf } from '../core/drawable.mjs';
 import { fittingStep } from './zoom.mjs';
-
-// The page's words for an edit a pending structural op invalidates (design 7.6): a property
-// edit on a control a pending delete holds refuses at the press, and a structural op pressed
-// on a control another pending structural op holds refuses with the held op's word - one
-// structural op per control, except a rename chain (the op is planned on the renamed model)
-// and a reparent that replaces a reparent (the newest parent wins).
-const PENDING_DELETE_WHY = '该控件在待定的删除中';
-const PENDING_RENAME_WHY = '该控件在待定的重命名中';
-const PENDING_REPARENT_WHY = '该控件在待定的移动中';
-const PENDING_REORDER_WHY = '该控件在待定的排序中';
+import { emptyLayout, gridParamsOf, layoutOf } from './sessionLayout.mjs';
+import { applyDeleteControl, applyOne, applyRenameControl, applyReparentControl, applyReorderControl, pendingKeyOf } from './sessionOps.mjs';
+import { clockOf, skippedReloadMessage } from './sessionValues.mjs';
 
 /**
  * SESSION = createSession() answers the page's session:
@@ -112,8 +102,8 @@ const PENDING_REORDER_WHY = '该控件在待定的排序中';
  *                   applyEdit takes. The step moves to the redo stack and no step is made.
  *                   Nothing to undo is answered { ok: false, why }.
  *   redo()          { ok: true } | { ok: false, why: string }.
- *                   A step that was taken back is made again: every edit of the step is set to
- *                   the value the edit wrote. The step moves to the undo stack and no step is
+ *                   A step that was taken back is made again: every edit of the step is set to the
+ *                   value the edit wrote. The step moves to the undo stack and no step is
  *                   made. Nothing to redo is answered { ok: false, why }.
  *   revert()        every record is thrown away, and the history with them: the file is shown as
  *                   it was opened, and there is nothing to undo or to redo.
@@ -349,830 +339,46 @@ export function createSession({ measure = null } = {}) {
         return layout;
     }
 
-    // One edit, applied as applyEdit applies it: the operation is planned on the file as opened,
-    // replayed over the pending records, and stored under the control's own key. The caller grows
-    // the version and announces the page - once for a call of applyEdits, whatever its number of
-    // edits. The answer carries the change the edit made - the value the property had and the
-    // value it has now - which is the step the history takes, and null when the edit changed
-    // nothing.
-    function applyOne(edit) {
-        if (opened === null) return { ok: false, why: 'no file is open', change: null };
-        if (edit === null || typeof edit !== 'object') {
-            return { ok: false, why: 'the edit must be an object', change: null };
-        }
-
-        let arg = null;
-        let valueText = '';
-        let prop = '';
-        if (edit.kind === 'setPosition') {
-            prop = 'Position';
-            arg = edit.value;
-        } else if (edit.kind === 'setProperty') {
-            if (typeof edit.prop !== 'string' || edit.prop === '') {
-                return { ok: false, why: 'a setProperty edit must name the property', change: null };
-            }
-            prop = edit.prop;
-            arg = edit.prop;
-            valueText = edit.value;
-        } else if (edit.kind === 'addCallback') {
-            if (typeof edit.prop !== 'string' || edit.prop === '') {
-                return { ok: false, why: 'an addCallback edit must name the callback property', change: null };
-            }
-            prop = edit.prop;
-            arg = edit.prop;
-            valueText = '';
-        } else if (edit.kind === 'addControl') {
-            return applyAddControl(edit);
-        } else if (edit.kind === 'renameControl') {
-            return applyRenameControl(edit);
-        } else if (edit.kind === 'structural' || edit.kind === 'deleteControl'
-                || edit.kind === 'reparentControl' || edit.kind === 'reorderControl') {
-            return applyStructural(edit);
-        } else {
-            return {
-                ok: false,
-                why: `the edit kind ${String(edit.kind)} is not setPosition, setProperty or addCallback`,
-                change: null,
-            };
-        }
-
-        // THE DRAFT FOLD. An edit whose control is a component of a pending addControl
-        // operation updates that operation instead of making a record of its own: the draft is
-        // the operation, so a drag, a resize, a typed position, an inspector edit, an alignment
-        // command, a distribute and an arrow nudge all land here, and no setPosition or
-        // setProperty ever joins the pending list for a control the file does not hold yet.
-        if (edit.kind === 'setPosition' || edit.kind === 'setProperty') {
-            const draft = draftOf(edit.control);
-            if (draft !== null) return foldIntoDraft(draft, edit, prop);
-        }
-
-        // THE STRUCTURAL FOLD RULES (design 7.6): an edit on a control a pending delete
-        // holds refuses at the press, the way the callback guard refuses a draft. A Position
-        // edit on a control a pending reparent holds folds into the op - the drag lands
-        // re-expressed in the new parent's frame. A pending rename folds through
-        // modelForPlanning (Task 2), a pending reorder through the replay's own anchor shift.
-        if (edit.kind === 'setPosition' || edit.kind === 'setProperty' || edit.kind === 'addCallback') {
-            if (pendingDeleteHolds(edit.control)) {
-                return { ok: false, why: PENDING_DELETE_WHY, change: null };
-            }
-        }
-        if (edit.kind === 'setPosition') {
-            const heldBy = pendingReparentOf(edit.control);
-            if (heldBy !== null) return foldIntoReparent(heldBy, edit, prop);
-        }
-
-        const key = `${edit.control}:${prop}`;
-
-        if (edit.kind === 'addCallback' && edit.clearPending === true) {
-            pending.delete(key);
-            recordValues.delete(key);
-            return { ok: true, why: '', change: null };
-        }
-
-        if (edit.kind === 'addCallback') {
-            const existing = pending.get(key);
-            if (existing !== undefined && existing.kind === 'addCallback') {
-                return {
-                    ok: false,
-                    why: `${edit.control}.${edit.prop} is already queued as a new binding`,
-                    change: null,
-                };
-            }
-        }
-
-        // The value the property has now, before this edit: the pending record's, or the opened
-        // model's when there was no record.
-        const before = valueBefore(key, edit, prop);
-        let after = valueWritten(edit, prop);
-
-        // Always planned on the file as opened - except for a control a pending rename has
-        // renamed: opened.model still holds the old name, so the operation is planned on
-        // current(), the model the pending operations replay to. The rename precedes this
-        // record in the pending order, and the replay re-lands the operation the same way.
-        const [op, reason] = makeOp(modelForPlanning(edit.control), edit.kind, edit.control, arg, valueText);
-        if (Array.isArray(op)) return { ok: false, why: reason, change: null };
-
-        if (edit.kind === 'addCallback') {
-            after = op.method;
-        }
-
-        const ops = [...pending.values(), op];
-        const [model, report] = applyOps(opened.model, ops);
-        if (report.applied[ops.length - 1] !== true) {
-            const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
-            return {
-                ok: false,
-                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
-                change: null,
-            };
-        }
-
-        if (edit.kind !== 'addCallback' && leavesPropertyAsOpened(opened.model, edit, prop)) {
-            // The property's value is the opened model's again: there is nothing to save.
-            pending.delete(key);
-            recordValues.delete(key);
-        } else {
-            pending.set(key, op);
-            recordValues.set(key, after);
-        }
-
-        const change = sameValue(before, after)
-            ? null
-            : { key, kind: edit.kind, control: edit.control, prop, before, after };
-        return { ok: true, why: '', change };
-    }
-
-    // The pending addControl record whose components name CONTROL, or null. An addControl
-    // record lives under its own key (see pendingKeyOf), so the scan by component name is the
-    // one way to find the record a draft folds into.
-    function draftOf(control) {
-        if (typeof control !== 'string' || control === '') return null;
-        for (const op of pending.values()) {
-            if (op === null || typeof op !== 'object' || op.kind !== 'addControl') continue;
-            if (Array.isArray(op.components) && op.components.some((comp) => comp !== null
-                    && typeof comp === 'object' && comp.name === control)) {
-                return op;
-            }
-        }
-        return null;
-    }
-
-    // One edit of a draft, folded into the operation that creates it. The change the edit made
-    // is the step the history takes, so undo restores the draft's previous value through the
-    // same path; the operation itself never leaves the pending list here.
-    function foldIntoDraft(op, edit, prop) {
-        const key = pendingKeyOf(op);
-        if (edit.kind === 'setPosition') {
-            if (!Array.isArray(edit.value) || edit.value.length !== 4
-                    || !edit.value.every((value) => typeof value === 'number' && Number.isFinite(value))) {
-                return {
-                    ok: false,
-                    why: 'a position must be four numbers in the parent\'s frame',
-                    change: null,
-                };
-            }
-            const before = op.position.slice();
-            const after = [edit.value[0], edit.value[1], edit.value[2], edit.value[3]];
-            if (sameValue(before, after)) return { ok: true, why: '', change: null };
-            pending.set(key, { ...op, position: after });
-            return { ok: true, why: '', change: { key, kind: edit.kind, control: edit.control, prop, before, after } };
-        }
-
-        // setProperty: the component's property list, in the inspector's row order - the value
-        // a property of the list has is replaced, a new one joins at the end.
-        if (typeof edit.value !== 'string') {
-            return { ok: false, why: 'a property value must be text', change: null };
-        }
-        const components = op.components.map((comp) => ({
-            ...comp,
-            props: comp.props.map((row) => ({ ...row })),
-        }));
-        const comp = components.find((entry) => entry.name === edit.control);
-        const existing = comp.props.find((row) => row.name === edit.prop);
-        if (existing !== undefined && sameValue(existing.value, edit.value)) {
-            return { ok: true, why: '', change: null };     // the value the draft already has
-        }
-        const before = existing === undefined ? '' : existing.value;
-        if (existing === undefined) comp.props.push({ name: edit.prop, value: edit.value });
-        else existing.value = edit.value;
-        pending.set(key, { ...op, components });
-        return { ok: true, why: '', change: { key, kind: edit.kind, control: edit.control, prop, before, after: edit.value } };
-    }
-
-    // A pending placement: the page plans the operation with makeAddControl and hands it over
-    // as an edit of its own kind, and the journal replay hands the same shape back. The record
-    // makes no step of the history - undo walks the edits of a draft, and Revert and the next
-    // save remove the draft itself - and it is replay-checked like any other record, so a name
-    // or a parent the file as it stands now refuses is refused here too.
-    function applyAddControl(edit) {
-        const problem = addControlShapeProblem(edit);
-        if (problem !== '') return { ok: false, why: problem, change: null };
-        const op = {
-            kind: 'addControl',
-            parent: edit.parent,
-            position: [edit.position[0], edit.position[1], edit.position[2], edit.position[3]],
-            components: edit.components.map((comp) => ({
-                name: comp.name,
-                type: comp.type,
-                variant: typeof comp.variant === 'string' ? comp.variant : '',
-                props: comp.props.map((row) => ({ name: row.name, value: row.value })),
-            })),
-        };
-        const key = pendingKeyOf(op);
-        if (pending.has(key)) {
-            return {
-                ok: false,
-                why: `${op.components[0].name} is already pending as a new control`,
-                change: null,
-            };
-        }
-        const ops = [...pending.values(), op];
-        const [, report] = applyOps(opened.model, ops);
-        if (report.applied[ops.length - 1] !== true) {
-            const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
-            return {
-                ok: false,
-                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
-                change: null,
-            };
-        }
-        pending.set(key, op);
-        return { ok: true, why: '', change: null };
-    }
-
-    // What an addControl edit misses, or '' when the shape is the one makeAddControl makes.
-    function addControlShapeProblem(edit) {
-        const missing = 'the operation does not carry the fields makeAddControl makes';
-        if (typeof edit.parent !== 'string') return missing;
-        if (!Array.isArray(edit.position) || edit.position.length !== 4
-                || !edit.position.every((value) => typeof value === 'number' && Number.isFinite(value))) {
-            return missing;
-        }
-        if (!Array.isArray(edit.components) || edit.components.length === 0) return missing;
-        for (const comp of edit.components) {
-            if (comp === null || typeof comp !== 'object'
-                    || typeof comp.name !== 'string' || comp.name === ''
-                    || typeof comp.type !== 'string' || comp.type === ''
-                    || !Array.isArray(comp.props)
-                    || !comp.props.every((row) => row !== null && typeof row === 'object'
-                        && typeof row.name === 'string' && typeof row.value === 'string')) {
-                return missing;
-            }
-        }
-        return '';
-    }
-
-    // The pending record's key: the other kinds live under control:prop; an addControl record
-    // lives under the first component's name, which no other record can take - makeAddControl
-    // refuses a name the file or another pending record already has. A renameControl record
-    // lives under rename:<from>.
-    function pendingKeyOf(op) {
-        if (op !== null && typeof op === 'object' && op.kind === 'addControl'
-                && Array.isArray(op.components) && op.components.length > 0
-                && op.components[0] !== null && typeof op.components[0] === 'object'
-                && typeof op.components[0].name === 'string') {
-            return `addControl:${op.components[0].name}`;
-        }
-        if (op !== null && typeof op === 'object' && op.kind === 'renameControl') {
-            return `rename:${op.from}`;
-        }
-        if (op !== null && typeof op === 'object' && op.kind === 'deleteControl'
-                && Array.isArray(op.names) && op.names.length > 0) {
-            return `delete:${op.names[0]}`;
-        }
-        if (op !== null && typeof op === 'object' && op.kind === 'reparentControl'
-                && typeof op.name === 'string') {
-            return `reparent:${op.name}`;
-        }
-        if (op !== null && typeof op === 'object' && op.kind === 'reorderControl'
-                && typeof op.name === 'string') {
-            return `reorder:${op.name}`;
-        }
-        return `${op.control}:${op.prop}`;
-    }
-
-    // The model an operation on CONTROL is planned on: opened.model - unless a pending rename
-    // holds the name CONTROL as its `to`, for opened.model does not know the new name yet. In
-    // that case the operation is planned on current(), the model the pending operations replay
-    // to: the rename op precedes the record in the pending order, so the replay re-lands the
-    // operation on the renamed control the same way the planning saw it.
-    function modelForPlanning(control) {
-        for (const op of pending.values()) {
-            if (op !== null && typeof op === 'object' && op.kind === 'renameControl'
-                    && op.to === control) {
-                return current();
-            }
-        }
-        return opened.model;
-    }
-
-    // A pending rename: the page (and the journal replay) plans the operation with
-    // makeRenameControl and hands it over as an edit of its own kind. On success the op joins
-    // the pending set FIRST - before the records the migration re-keys - and every pending
-    // record keyed onto the old name is migrated onto the new one, so the replay (in the
-    // pending order) re-lands each record on the renamed control. The record makes no step of
-    // the history: a structural op is not undoable (design 3, D6), and the steps the history
-    // already held cannot be replayed across the rename, so the history is cleared - Revert is
-    // the out. The record is replay-checked like any other: the apply case re-runs the
-    // whole-word scan on the lines the replay holds.
-    function applyRenameControl(edit) {
-        if (opened === null) return { ok: false, why: 'no file is open', change: null };
-        if (typeof edit.from !== 'string' || edit.from === ''
-                || typeof edit.to !== 'string' || edit.to === '') {
-            return {
-                ok: false,
-                why: 'the operation does not carry the fields makeRenameControl makes',
-                change: null,
-            };
-        }
-        // a control a pending delete holds is on its way out: the rename would skip at the
-        // replay, so it refuses at the press. A rename CHAIN folds - the op is planned on
-        // current(), the model the pending renames replay to.
-        if (pendingDeleteHolds(edit.from)) {
-            return { ok: false, why: PENDING_DELETE_WHY, change: null };
-        }
-        const [op, reason] = makeRenameControl(modelForPlanning(edit.from), edit.from, edit.to);
-        if (op === null) return { ok: false, why: reason, change: null };
-
-        const ops = [...pending.values(), op];
-        const [, report] = applyOps(opened.model, ops);
-        if (report.applied[ops.length - 1] !== true) {
-            const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
-            return {
-                ok: false,
-                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
-                change: null,
-            };
-        }
-
-        renamePendingRecords(edit.from, edit.to);
-        // the op joins after any pending rename - the replay re-lands the chain in order,
-        // the first rename's rewrite being what the second's spans are found on - and before
-        // the records the migration re-keyed
-        const migrated = new Map();
-        const nextKey = pendingKeyOf(op);
-        let inserted = false;
-        for (const [key, record] of pending) {
-            if (!inserted
-                    && !(record !== null && typeof record === 'object'
-                        && record.kind === 'renameControl')) {
-                migrated.set(nextKey, op);
-                inserted = true;
-            }
-            migrated.set(key, record);
-        }
-        if (!inserted) migrated.set(nextKey, op);
-        pending.clear();
-        for (const [key, record] of migrated) pending.set(key, record);
-
-        // the pending set changed without the version growing yet (the caller grows it), so
-        // the current model's version-keyed cache is stale within this batch: a record of the
-        // same replay planned on the renamed control reads current() next
-        currentVersion = -1;
-        undoStack.length = 0;
-        redoStack.length = 0;
-        return { ok: true, why: '', change: null };
-    }
-
-    // THE RENAME MIGRATION (design 7.3): every pending record whose control is FROM is re-keyed
-    // onto TO - the record's control field and its anchored expect/text re-written with the
-    // same whole-word app.<from> rule the op applies - so a replay (in the pending order, the
-    // rename first) re-lands the record on the renamed control, and pendingEdits() - what the
-    // journal stores - carries the record under the new name. The value the record holds keeps
-    // its key moved with it. A draft addControl record carries no control of its own and is
-    // left as it is (the page's fold rules are Task 5's).
-    function renamePendingRecords(from, to) {
-        const migrated = new Map();
-        for (const [key, record] of pending) {
-            const isOwn = record !== null && typeof record === 'object'
-                && record.kind !== 'addControl' && record.kind !== 'renameControl'
-                && record.control === from;
-            if (!isOwn) {
-                migrated.set(key, record);
-                continue;
-            }
-            const nextKey = `${to}:${record.prop}`;
-            migrated.set(nextKey, {
-                ...record,
-                control: to,
-                expect: renameAppTokens(record.expect, from, to),
-                text: renameAppTokens(record.text, from, to),
-            });
-            if (recordValues.has(key)) {
-                const value = recordValues.get(key);
-                recordValues.delete(key);
-                recordValues.set(nextKey, value);
-            }
-        }
-        pending.clear();
-        for (const [key, record] of migrated) pending.set(key, record);
-    }
-
-    // ===========================================================================
-    // The pending structural op that holds NAME, or null/'' when none does. The fold rules
-    // of design 7.6 and the one-op-per-control rule read these: the delete whose set names
-    // NAME (a descendant included), the rename whose from it is, the reparent or the reorder
-    // whose name it is.
-    function pendingDeleteHolds(name) {
-        if (typeof name !== 'string' || name === '') return false;
-        for (const op of pending.values()) {
-            if (op === null || typeof op !== 'object' || op.kind !== 'deleteControl') continue;
-            if (Array.isArray(op.names) && op.names.includes(name)) return true;
-        }
-        return false;
-    }
-
-    function pendingRenameOf(name) {
-        if (typeof name !== 'string' || name === '') return null;
-        for (const op of pending.values()) {
-            if (op !== null && typeof op === 'object' && op.kind === 'renameControl'
-                    && op.from === name) return op;
-        }
-        return null;
-    }
-
-    function pendingReparentOf(name) {
-        if (typeof name !== 'string' || name === '') return null;
-        for (const op of pending.values()) {
-            if (op !== null && typeof op === 'object' && op.kind === 'reparentControl'
-                    && op.name === name) return op;
-        }
-        return null;
-    }
-
-    function pendingReorderOf(name) {
-        if (typeof name !== 'string' || name === '') return null;
-        for (const op of pending.values()) {
-            if (op !== null && typeof op === 'object' && op.kind === 'reorderControl'
-                    && op.name === name) return op;
-        }
-        return null;
-    }
-
-    // The word for the pending structural op that holds NAME, or '' when none holds it. One
-    // structural op per control: a rename chain folds (the next op is planned on the renamed
-    // model) and a reparent replaces a reparent; every other combination refuses at the
-    // press, because the replay would skip the second op - the first rewrote or removed the
-    // lines and records it anchors on.
-    function structuralHoldWhy(name) {
-        if (pendingDeleteHolds(name)) return PENDING_DELETE_WHY;
-        if (pendingRenameOf(name) !== null) return PENDING_RENAME_WHY;
-        if (pendingReparentOf(name) !== null) return PENDING_REPARENT_WHY;
-        if (pendingReorderOf(name) !== null) return PENDING_REORDER_WHY;
-        return '';
-    }
-
-    // ===========================================================================
-    // A pending structural op handed over as an edit: the page's own methods, and the
-    // journal's replay through applyEdits - the entry shape { kind: 'structural', op }
-    // beside the records, or the op's own kind, the way addControl and renameControl edits
-    // are the ops themselves. The caller grows the version and announces the page.
-    function applyStructural(edit) {
-        if (opened === null) return { ok: false, why: 'no file is open', change: null };
-        const op = edit.kind === 'structural' ? edit.op : edit;
-        if (op === null || typeof op !== 'object') {
-            return {
-                ok: false,
-                why: 'the operation does not carry the fields the structural planners make',
-                change: null,
-            };
-        }
-        if (op.kind === 'deleteControl') return applyDeleteControl(op);
-        if (op.kind === 'reparentControl') return applyReparentControl(op);
-        if (op.kind === 'reorderControl') return applyReorderControl(op);
-        return {
-            ok: false,
-            why: 'the operation does not carry the fields the structural planners make',
-            change: null,
-        };
-    }
-
-    // ===========================================================================
-    // The delete at the press (design 7.2): planned with makeDeleteControl on the file as
-    // opened, replay-checked against the pending set, joined under `delete:<first name>`.
-    // The deleted set's pending records are dropped here (they cannot replay once the set's
-    // lines are gone), the history is cleared - a structural op is not undoable (design 3,
-    // D6) - and the set's names leave the selection. A draft of the named control cannot
-    // exist beside a delete: the placement op is cancelled instead.
-    function applyDeleteControl(edit) {
-        if (opened === null) return { ok: false, why: 'no file is open', change: null };
-        const names = Array.isArray(edit.names) ? edit.names : null;
-        if (names === null) {
-            return {
-                ok: false,
-                why: 'the delete must be given an array of the control names to delete',
-                change: null,
-            };
-        }
-
-        // a draft is cancelled alone: one name that a pending placement holds
-        const drafts = names.filter((name) => draftOf(name) !== null);
-        if (drafts.length === 1 && names.length === 1) return cancelDraftOf(drafts[0]);
-        if (drafts.length > 0) return { ok: false, why: '草稿只能单独取消', change: null };
-
-        for (const name of names) {
-            const why = structuralHoldWhy(name);
-            if (why !== '') return { ok: false, why, change: null };
-        }
-
-        const [op, reason] = makeDeleteControl(opened.model, names);
-        if (op === null) return { ok: false, why: reason, change: null };
-
-        const ops = [...pending.values(), op];
-        const [, report] = applyOps(opened.model, ops);
-        if (report.applied[ops.length - 1] !== true) {
-            const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
-            return {
-                ok: false,
-                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
-                change: null,
-            };
-        }
-
-        dropRecordsOfSet(op.names);
-        pending.set(pendingKeyOf(op), op);
-        selection = selection.filter((name) => !op.names.includes(name));
-        undoStack.length = 0;
-        redoStack.length = 0;
-        currentVersion = -1;
-        return { ok: true, why: '', change: null };
-    }
-
-    // Cancelling a draft's placement op (design 7.2): the op and its key go, the history with
-    // them (the draft's steps cannot replay without the draft), and the draft's names leave
-    // the selection. A draft stores no record values of its own.
-    function cancelDraftOf(name) {
-        const draft = draftOf(name);
-        if (draft === null) {
-            return {
-                ok: false,
-                why: `the file does not create a control called ${name}, so no operation can name it`,
-                change: null,
-            };
-        }
-        const names = draft.components.map((comp) => comp.name);
-        pending.delete(pendingKeyOf(draft));
-        undoStack.length = 0;
-        redoStack.length = 0;
-        selection = selection.filter((entry) => !names.includes(entry));
-        currentVersion = -1;
-        return { ok: true, why: '', change: null };
-    }
-
-    // The pending records the deleted set takes with it (design 7.2): a property record whose
-    // control is in the set, a rename/reparent/reorder op that names a set member, and a
-    // draft whose parent is in the set - none of them can replay once the set is gone.
-    function dropRecordsOfSet(set) {
-        const inSet = new Set(set);
-        for (const [key, record] of [...pending]) {
-            let drop = false;
-            if (record !== null && typeof record === 'object') {
-                if (record.kind === 'addControl') drop = inSet.has(record.parent);
-                else if (record.kind === 'renameControl') drop = inSet.has(record.from);
-                else if (record.kind === 'reparentControl' || record.kind === 'reorderControl') {
-                    drop = inSet.has(record.name);
-                } else if (record.kind !== 'deleteControl') drop = inSet.has(record.control);
-            }
-            if (drop) {
-                pending.delete(key);
-                recordValues.delete(key);
-            }
-        }
-    }
-
-    // ===========================================================================
-    // The reparent at the press (design 7.4): planned with makeReparentControl on the file
-    // as opened, replay-checked, joined under `reparent:<name>` - a further reparent of the
-    // same control replaces the pending one (the newest parent wins; the op keeps its place
-    // in the pending order). The parent is '' or '$root' for the figure; the op carries ''.
-    // A reparent of a DRAFT folds into its placement op. A Position record the control
-    // already carries migrates behind the op, its value kept in the OLD parent's frame.
-    function applyReparentControl(edit) {
-        if (opened === null) return { ok: false, why: 'no file is open', change: null };
-        if (typeof edit.name !== 'string' || edit.name === '' || typeof edit.parent !== 'string') {
-            return {
-                ok: false,
-                why: 'the operation does not carry the fields makeReparentControl makes',
-                change: null,
-            };
-        }
-        const name = edit.name;
-        const parent = edit.parent === '$root' ? '' : edit.parent;
-
-        // one structural op per control: delete/rename/reorder held refuse, a reparent held
-        // is replaced by this one below
-        const held = pendingDeleteHolds(name) || pendingRenameOf(name) !== null
-            || pendingReorderOf(name) !== null;
-        if (held) return { ok: false, why: structuralHoldWhy(name), change: null };
-
-        // THE DRAFT FOLD (design 7.4): the draft's parent and position change in place
-        const draft = draftOf(name);
-        if (draft !== null) return foldReparentIntoDraft(draft, parent);
-
-        const [op, reason] = makeReparentControl(opened.model, name, parent);
-        if (op === null) return { ok: false, why: reason, change: null };
-
-        // a Position record the control already carries migrates behind the op: the op
-        // rewrites the Position line, so the record re-anchors on the line the op writes
-        const key = `${name}:Position`;
-        const existing = pending.get(key);
-        let record = null;
-        let value = null;
-        if (existing !== undefined && existing.kind === 'setPosition') {
-            value = recordValues.has(key)
-                ? recordValues.get(key)
-                : openedValue(opened.model, { control: name }, 'Position');
-            const built = buildReparentFoldRecord(op, value);
-            if (built.ok !== true) return { ok: false, why: built.why, change: null };
-            record = built.record;
-            pending.delete(key);
-            recordValues.delete(key);
-        }
-
-        const ops = [...pending.values(), op];
-        if (record !== null) ops.push(record);
-        const [, report] = applyOps(opened.model, ops);
-        if (report.applied[ops.length - 1] !== true) {
-            const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
-            return {
-                ok: false,
-                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
-                change: null,
-            };
-        }
-
-        pending.set(pendingKeyOf(op), op);
-        if (record !== null) {
-            pending.set(key, record);
-            recordValues.set(key, value);
-        }
-        undoStack.length = 0;
-        redoStack.length = 0;
-        currentVersion = -1;
-        return { ok: true, why: '', change: null };
-    }
-
-    // A reparent of a DRAFT folds into its placement op (design 7.4): the op's parent and
-    // position change in place, the position re-expressed into the new parent's drawable
-    // frame - the same frames the rebase of a placed control reads. Not undoable, like the
-    // structural op it stands for.
-    function foldReparentIntoDraft(draft, parent) {
-        if (parent !== '' && !opened.model.controls.some((entry) => entry.name === parent)) {
-            return {
-                ok: false,
-                why: `the file has no control ${parent} to place the control in`,
-                change: null,
-            };
-        }
-        const ownParent = draft.parent === '$root' ? '' : draft.parent;
-        const [oldX, oldY] = originOfParent(opened.model, ownParent);
-        const [newX, newY] = originOfParent(opened.model, parent);
-        pending.set(pendingKeyOf(draft), {
-            ...draft,
-            parent,
-            position: [
-                (oldX + draft.position[0]) - newX,
-                (oldY + draft.position[1]) - newY,
-                draft.position[2],
-                draft.position[3],
-            ],
-        });
-        undoStack.length = 0;
-        redoStack.length = 0;
-        currentVersion = -1;
-        return { ok: true, why: '', change: null };
-    }
-
-    // ===========================================================================
-    // The reorder at the press (design 7.5): planned with makeReorderControl - the boundary
-    // refusals are its own, the words the layer buttons say (Task 6) - replay-checked, and
-    // joined under `reorder:<name>`. One per control: the op is content-anchored at every
-    // apply, and the second one's neighbour would be read from the records' order, which the
-    // first one has already left behind.
-    function applyReorderControl(edit) {
-        if (opened === null) return { ok: false, why: 'no file is open', change: null };
-        if (typeof edit.name !== 'string' || edit.name === ''
-                || (edit.direction !== 'forward' && edit.direction !== 'backward')) {
-            return {
-                ok: false,
-                why: 'the operation does not carry the fields makeReorderControl makes',
-                change: null,
-            };
-        }
-        const why = structuralHoldWhy(edit.name);
-        if (why !== '') return { ok: false, why, change: null };
-
-        const [op, reason] = makeReorderControl(opened.model, edit.name, edit.direction);
-        if (op === null) return { ok: false, why: reason, change: null };
-
-        const ops = [...pending.values(), op];
-        const [, report] = applyOps(opened.model, ops);
-        if (report.applied[ops.length - 1] !== true) {
-            const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
-            return {
-                ok: false,
-                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
-                change: null,
-            };
-        }
-
-        pending.set(pendingKeyOf(op), op);
-        undoStack.length = 0;
-        redoStack.length = 0;
-        currentVersion = -1;
-        return { ok: true, why: '', change: null };
-    }
-
-    // ===========================================================================
-    // The Position record a pending reparent folds a drag into: the record anchors on the
-    // line THE OP WRITES (the opened Position line carrying the rebase's numbers), and its
-    // text writes VALUE - the dragged position in the OLD parent's frame, the frame every
-    // drag produces and every undo writes back - re-expressed into the new parent's frame.
-    // The replay order [op, record] then lands the drag rebased, whichever of the two was
-    // pressed first.
-    function buildReparentFoldRecord(op, value) {
-        if (!Array.isArray(value) || value.length !== 4
-                || !value.every((number) => typeof number === 'number' && Number.isFinite(number))) {
-            return { ok: false, why: 'a position must be four numbers in the parent\'s frame' };
-        }
-        const [rebased, reason] = rebasedPosition(opened.model, op.name, op.parent);
-        if (rebased === null) return { ok: false, why: reason };
-
-        const control = opened.model.controls.find((entry) => entry.name === op.name);
-        const line = Math.max(...control.props
-            .filter((prop) => prop.name === 'Position')
-            .map((prop) => prop.line));
-        const openedText = opened.model.lines[line - 1];
-        const pattern = positionLinePattern(op.name);
-        const expect = openedText.replace(pattern, `$1${positionText(rebased)}$2`);
-        if (expect === openedText) {
-            return { ok: false, why: `the control ${op.name} has no Position line` };
-        }
-
-        // the drag's value, through the old parent's drawable origin, into the new frame
-        const ownParent = control.parent === '$root' ? '' : control.parent;
-        const [oldX, oldY] = originOfParent(opened.model, ownParent);
-        const [newX, newY] = originOfParent(opened.model, op.parent);
-        const moved = [
-            (oldX + value[0]) - newX,
-            (oldY + value[1]) - newY,
-            value[2],
-            value[3],
-        ];
-        return {
-            ok: true,
-            record: {
-                kind: 'setPosition',
-                control: op.name,
-                prop: 'Position',
-                line,
-                expect,
-                text: openedText.replace(pattern, `$1${positionText(moved)}$2`),
-            },
-        };
-    }
-
-    // One Position edit on a control a pending reparent holds (design 7.6's fold): the
-    // record folds into the op - re-anchored on the line the op writes, the dragged value
-    // kept in the old parent's frame - so the replay lands the drag rebased. A drag back
-    // onto the opened position removes the record: the reparent alone stands. The record
-    // joins at the end of the pending order, behind the op it folds into.
-    function foldIntoReparent(op, edit, prop) {
-        const key = `${op.name}:Position`;
-        const value = recordValues.has(key)
-            ? recordValues.get(key)
-            : openedValue(opened.model, { control: edit.control }, prop);
-        const built = buildReparentFoldRecord(op, edit.value);
-        if (built.ok !== true) return { ok: false, why: built.why, change: null };
-
-        const trial = [...pending.entries()]
-            .filter(([existingKey]) => existingKey !== key)
-            .map(([, record]) => record);
-        trial.push(built.record);
-        const [, report] = applyOps(opened.model, trial);
-        if (report.applied[trial.length - 1] !== true) {
-            const skipped = report.skipped.find((entry) => entry.opIndex === trial.length);
-            return {
-                ok: false,
-                why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
-                change: null,
-            };
-        }
-
-        const before = valueBefore(key, edit, prop);
-        const after = valueWritten(edit, prop);
-        pending.delete(key);
-        if (leavesPropertyAsOpened(opened.model, edit, prop)) {
-            recordValues.delete(key);
-            return { ok: true, why: '', change: null };
-        }
-        pending.set(key, built.record);
-        recordValues.set(key, after);
-        const change = sameValue(before, after)
-            ? null
-            : { key, kind: 'setPosition', control: edit.control, prop, before, after };
-        return { ok: true, why: '', change };
-    }
-
-    // The rewrite pattern of a control's Position line - the shape applyOps's reparentControl
-    // case matches - so the fold-record's expect is the line the op will have written.
-    function positionLinePattern(name) {
-        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        return new RegExp(
-            `^([ \\t]*app\\.${escaped}\\.Position[ \\t]*=[ \\t]*)\\[[^\\]]*\\]([ \\t]*;.*)$`);
-    }
-
-    // The drawable origin [x, y] of a parent in absolute pixels - drawableOriginOf of the
-    // '$root' row for the figure, [0, 0] when the table holds no row - the same table
-    // rebasedPosition re-expresses a Position through.
-    function originOfParent(model, parentName) {
-        const rows = controlRects(rectsOf(model));
-        const row = parentName === '' || parentName === '$root'
-            ? rows.find((entry) => entry.name === '$root')
-            : rows.find((entry) => entry.name === parentName);
-        return drawableOriginOf(row);
-    }
-
+    // THE OPS CONTEXT. The edit and structural operations of sessionOps.mjs are the closures
+    // this factory used to nest; each now takes this one object as its first parameter, and
+    // it carries exactly what those functions read and write of the session's state:
+    //   opened          a getter FUNCTION - the file as opened, null when none. open(),
+    //                   markSaved() and reapplyReload() replace the object, so the ops call
+    //                   ctx.opened() afresh at every use (they only ever read it).
+    //   pending         the Map of the pending records, by reference - the ops mutate it in
+    //                   place (set, delete, clear) and it is never replaced.
+    //   recordValues    the Map of the records' values, by reference - the same rule.
+    //   selection       getter and setter ACCESSORS - the ops re-assign the array (a delete
+    //                   takes the deleted names out of it, a cancelled draft its own), and a
+    //                   function could not carry the write.
+    //   undoStack,
+    //   redoStack       the history stacks, by reference - the structural ops truncate them
+    //                   in place; they are never replaced.
+    //   currentVersion  getter and setter ACCESSORS - an applied structural op invalidates
+    //                   the current-model cache by resetting the version the cache is keyed
+    //                   on (a write only, today).
+    //   current         the model as the edits have left it - a pending rename plans the op
+    //                   that follows it on this model (modelForPlanning), not on opened.model.
+    const ctx = {
+        opened: () => opened,
+        pending,
+        recordValues,
+        get selection() {
+            return selection;
+        },
+        set selection(value) {
+            selection = value;
+        },
+        undoStack,
+        redoStack,
+        get currentVersion() {
+            return currentVersion;
+        },
+        set currentVersion(value) {
+            currentVersion = value;
+        },
+        current,
+    };
 
     // The step of the history a call of edits makes: one step, with the changes the edits made.
     // A new step empties the redo stack - the steps that were taken back are gone for good.
@@ -1191,24 +397,10 @@ export function createSession({ measure = null } = {}) {
             if (entry.kind === 'addCallback' && field === 'before' && entry.before === '') {
                 edit.clearPending = true;
             }
-            const answer = applyOne(edit);
+            const answer = applyOne(ctx, edit);
             if (answer.ok !== true) return { ok: false, why: answer.why };
         }
         return { ok: true };
-    }
-
-    // The value a property has now, before an edit: the pending record's, or the planning
-    // model's when there was no record - the model the operation is planned on (the renamed
-    // one, when a pending rename holds the control's new name).
-    function valueBefore(key, edit, prop) {
-        if (recordValues.has(key)) return recordValues.get(key);
-        const model = modelForPlanning(edit.control);
-        if (edit.kind === 'addCallback') {
-            const control = model.controls.find((entry) => entry.name === edit.control);
-            if (control === undefined) return '';
-            return callbackMethodOf(control, prop);
-        }
-        return openedValue(model, edit, prop);
     }
 
     const session = {
@@ -1346,7 +538,7 @@ export function createSession({ measure = null } = {}) {
         // One edit is one step of the history: the change it made is the step, and the step
         // empties the redo stack. An edit that changed nothing makes no step.
         applyEdit(edit) {
-            const answer = applyOne(edit);
+            const answer = applyOne(ctx, edit);
             if (answer.ok === true) {
                 pushStep(answer.change === null ? [] : [answer.change]);
                 version += 1;
@@ -1365,7 +557,7 @@ export function createSession({ measure = null } = {}) {
             const changes = [];
             let applied = 0;
             for (const edit of list) {
-                const answer = applyOne(edit);
+                const answer = applyOne(ctx, edit);
                 if (answer.ok !== true) {
                     if (applied > 0) {
                         pushStep(changes);
@@ -1390,7 +582,7 @@ export function createSession({ measure = null } = {}) {
         // structural op is not undoable and makes no step of the history (design 3, D6): the
         // version grows and the page is announced, the history does not.
         renameControl(from, to) {
-            const answer = applyRenameControl({
+            const answer = applyRenameControl(ctx, {
                 kind: 'renameControl',
                 from,
                 to,
@@ -1406,7 +598,7 @@ export function createSession({ measure = null } = {}) {
         // with it, and the history is cleared - a structural op is not undoable (design 3,
         // D6). A draft's delete cancels its placement op instead (design 7.2).
         deleteControl(names) {
-            const answer = applyDeleteControl({ kind: 'deleteControl', names });
+            const answer = applyDeleteControl(ctx, { kind: 'deleteControl', names });
             if (answer.ok !== true) return { ok: false, why: answer.why };
             version += 1;
             notify();
@@ -1418,7 +610,7 @@ export function createSession({ measure = null } = {}) {
         // pixels. The Position is computed at the apply (the rebase of design 7.4); a drag
         // of the control folds into the op so the drag lands rebased.
         reparentControl(name, parent) {
-            const answer = applyReparentControl({ kind: 'reparentControl', name, parent });
+            const answer = applyReparentControl(ctx, { kind: 'reparentControl', name, parent });
             if (answer.ok !== true) return { ok: false, why: answer.why };
             version += 1;
             notify();
@@ -1429,7 +621,7 @@ export function createSession({ measure = null } = {}) {
         // block group moves past its neighbour's. The boundary refusals - first backward,
         // last forward - are the planner's, the words the layer buttons say (Task 6).
         reorderControl(name, direction) {
-            const answer = applyReorderControl({ kind: 'reorderControl', name, direction });
+            const answer = applyReorderControl(ctx, { kind: 'reorderControl', name, direction });
             if (answer.ok !== true) return { ok: false, why: answer.why };
             version += 1;
             notify();
@@ -1664,423 +856,6 @@ export function createSession({ measure = null } = {}) {
     };
 
     return session;
-}
-
-// ===========================================================================
-// The placement of the current model on the canvas: the app root, one entry per control, and the
-// diagnostics of what cannot be placed. SHOWN is the Map of the tabs the owner has picked,
-// group name to tab name - the tab a group shows is the pick, else its literal SelectedTab,
-// else the first. SOLVE is the session's solveOf (Task 34): it answers the grids' answers,
-// once per version. Nothing here touches the DOM.
-function layoutOf(model, shown, solve) {
-    if (model === null) return emptyLayout();
-    const figure = model.controls.find((control) => control.type === 'uifigure');
-    if (figure === undefined) return emptyLayout();
-
-    // The first run: the grids' own rows stand, the placed rows are placeholders. The solve
-    // reads the grids' boxes from it, and the second run carries the solved cells, so that a
-    // grid-placed tab group's tabs are sized from the real cell.
-    const roughRows = rectsOf(model);
-    const answers = typeof solve === 'function' ? solve(model, roughRows) : new Map();
-    const cells = new Map();
-    const gridDiagnostics = [];
-    for (const grid of model.controls) {
-        if (grid.type !== 'uigridlayout') continue;
-        const answer = answers.get(grid.name);
-        if (answer === undefined) continue;          // no row, or no measurer: not solved here
-        if (answer.failed === true) {
-            gridDiagnostics.push(`${grid.name}：网格行列的大小不可计算，其子控件不绘制`);
-            continue;
-        }
-        if (answer.approximate === true) {
-            gridDiagnostics.push(`${grid.name}：网格使用 fit 或 1x，大小为近似值`);
-        }
-        for (const child of gridChildrenOf(model, grid)) {
-            const cell = cellIn(answer, child.row, child.column);
-            if (cell !== null) cells.set(child.name, cell);
-        }
-    }
-
-    const relative = rectsOf(model, cells);
-    const rootRow = relative.find((row) => row.name === '$root');
-    const rows = controlRects(relative);
-    const rowByName = new Map(rows.map((row) => [row.name, row]));
-
-    const diagnostics = [];
-    if (positionOf(figure) === null) {
-        diagnostics.push(`${figure.name}：没有 Position 行，应用根按 ${rootRow.w} × ${rootRow.h} 显示`);
-    }
-
-    // One line per grid that uses fit or 1x, or whose sizes cannot be computed: the grid's
-    // own name leads the sentence, which is where the diagnostics list reads its line number.
-    for (const line of gridDiagnostics) diagnostics.push(line);
-
-    const controls = [];
-    const byControl = new Map(model.controls.map((control) => [control.name, control]));
-    const entries = new Map();
-    for (const control of model.controls) {
-        const entry = {
-            name: control.name,
-            type: control.type,
-            parent: control.parent,
-            rect: null,
-            onCanvas: false,
-            placedByGrid: control.gridPlaced === true,
-            visible: isVisible(control),
-        };
-        entries.set(control.name, entry);
-        controls.push(entry);
-    }
-
-    // Whether a control has a rectangle: its row exists and every ancestor's does too. A
-    // control on a tab that is not shown keeps its rectangle - the tab itself has one.
-    const withRect = new Map();
-    function hasRect(name) {
-        if (withRect.has(name)) return withRect.get(name);
-        withRect.set(name, false);      // a cycle in the parent chain stops here
-        const control = byControl.get(name);
-        if (control === undefined) return false;
-        let answer = rowByName.has(name);
-        if (answer) {
-            const parentIsRoot = control.parent === '' || control.parent === figure.name;
-            answer = parentIsRoot ? true : hasRect(control.parent);
-        }
-        withRect.set(name, answer);
-        return answer;
-    }
-
-    for (const control of model.controls) {
-        if (control.type === 'uifigure') continue;
-        const parentIsRoot = control.parent === '' || control.parent === figure.name;
-        const parentHasRect = parentIsRoot || hasRect(control.parent);
-
-        if (control.gridPlaced) {
-            // A control its grid places: its cell is the solver's answer, and the grid's own
-            // line - approximate, or not computable - is what Diagnostics says of it. No
-            // per-control line: the grid speaks for its children.
-        } else {
-            if (!parentHasRect) {
-                diagnostics.push(`${control.name}：父控件 ${control.parent} 没有矩形，无法放置`);
-            }
-            if (control.type !== 'uitab' && control.type !== 'uigridlayout'
-                    && positionOf(control) === null) {
-                diagnostics.push(`${control.name}：没有 Position 行，无法放置`);
-            }
-        }
-
-        if (!parentHasRect || !hasRect(control.name)) continue;
-        if (control.gridPlaced && !cells.has(control.name)) continue;    // the grid failed, or the child's indexes do not name a cell
-        const row = rowByName.get(control.name);
-        entries.get(control.name).rect = [row.x, row.y, row.w, row.h];
-    }
-
-    // --- the tab a group shows: the owner's pick, else its literal SelectedTab, else the first
-    const selected = new Map();
-    for (const group of model.controls) {
-        if (group.type !== 'uitabgroup') continue;
-        const tabs = model.controls.filter((tab) => tab.type === 'uitab'
-            && tab.parent === group.name);
-        if (tabs.length === 0) continue;
-        const picked = shown.get(group.name);
-        const pickedTab = typeof picked === 'string'
-            ? tabs.find((tab) => tab.name === picked)
-            : undefined;
-        if (pickedTab !== undefined) {
-            selected.set(group.name, pickedTab.name);
-            continue;
-        }
-        const named = literalOf(group, 'SelectedTab');
-        const chosen = typeof named === 'string'
-            ? tabs.find((tab) => tab.name === named || literalOf(tab, 'Title') === named)
-            : undefined;
-        selected.set(group.name, (chosen ?? tabs[0]).name);
-    }
-
-    // --- what the page draws: placed, and inside a parent it draws ---------------
-    const drawn = new Map();
-    function isDrawn(name) {
-        if (drawn.has(name)) return drawn.get(name);
-        const entry = entries.get(name);
-        if (entry === undefined) return false;
-        drawn.set(name, false);      // a cycle in the parent chain stops here
-        let answer = entry.rect !== null;
-        if (answer && entry.type === 'uitab') answer = selected.get(entry.parent) === entry.name;
-        if (answer) {
-            answer = entry.parent === '' || entry.parent === figure.name
-                ? true
-                : isDrawn(entry.parent);
-        }
-        drawn.set(name, answer);
-        entry.onCanvas = answer;
-        return answer;
-    }
-    for (const control of controls) isDrawn(control.name);
-
-    return { root: [rootRow.w, rootRow.h], controls, diagnostics };
-}
-
-// ===========================================================================
-function emptyLayout() {
-    return { root: [], controls: [], diagnostics: [] };
-}
-
-// ===========================================================================
-// The children of one grid, as solveGrid takes them: the controls the grid places, each with
-// its Layout.Row and Layout.Column. A property no line of the file assigns defaults to 1 -
-// the first row or column stands in, MATLAB's auto-placement into the first free cell is NOT
-// modelled - and a property whose last assignment is not a literal places nothing, for
-// nothing from the file is evaluated. A span ([1 2]) is carried as it is.
-function gridChildrenOf(model, grid) {
-    const children = [];
-    for (const control of model.controls) {
-        if (control.parent !== grid.name || control.gridPlaced !== true) continue;
-        const row = gridIndexOf(model, control, 'Layout.Row');
-        const column = gridIndexOf(model, control, 'Layout.Column');
-        if (row === null || column === null) continue;
-        children.push({ name: control.name, row, column });
-    }
-    return children;
-}
-
-// ===========================================================================
-// A child's Layout.Row or Layout.Column as the solver takes it: a number, a [first, last]
-// pair, 1 when no line of the file assigns it, null when the last assignment that names it
-// is not a literal (the statement stands in the model's unowned list, and its value is a
-// variable or a call).
-function gridIndexOf(model, control, name) {
-    let owned = null;                        // the last literal assignment: { line, literal }
-    let unownedLine = -1;                    // the last assignment that is not a literal
-    for (const prop of control.props) {
-        if (prop.name !== name) continue;
-        if (prop.isLiteral) owned = { line: prop.line, literal: prop.literal };
-    }
-    if (model !== null && typeof model === 'object' && Array.isArray(model.unowned)) {
-        for (const entry of model.unowned) {
-            if (entry.kind !== 'notLiteral') continue;
-            if (assignedValueText(entry.text, control.name, name) === null) continue;
-            if (typeof entry.line === 'number' && entry.line > unownedLine) unownedLine = entry.line;
-        }
-    }
-    if (owned !== null && owned.line >= unownedLine) {
-        // literalInfo reads a vector [1 2] as an array of one row [[1 2]], and a span may
-        // also stand as a cell {1 2}'s array - both flatten to the pair.
-        const value = Array.isArray(owned.literal) && owned.literal.length === 1
-            && Array.isArray(owned.literal[0]) ? owned.literal[0] : owned.literal;
-        if (typeof value === 'number' && Number.isFinite(value)) return value;
-        if (Array.isArray(value) && value.length === 2
-                && value.every((number) => Number.isFinite(number))) {
-            return [value[0], value[1]];
-        }
-        return null;
-    }
-    if (unownedLine >= 0) return null;       // a variable holds the place: nothing is evaluated
-    return 1;
-}
-
-// ===========================================================================
-// One grid's input to solveGrid: the sizes as the file holds them (sizeList reads a cell
-// element by element), the grid's outer box from its row, the padding and the spacings
-// through the one literal reading, the defaults METRICS carries. A size line the file does
-// not assign is MATLAB's default '1x'.
-function gridParamsOf(grid, row, model) {
-    return {
-        rows: sizeList(model, grid, 'RowHeight') ?? ['1x'],
-        columns: sizeList(model, grid, 'ColumnWidth') ?? ['1x'],
-        width: row.w,
-        height: row.h,
-        padding: numberPropOf(grid, 'Padding', METRICS.gridPadding),
-        rowSpacing: numberPropOf(grid, 'RowSpacing', METRICS.gridSpacing),
-        columnSpacing: numberPropOf(grid, 'ColumnSpacing', METRICS.gridSpacing),
-        children: gridChildrenOf(model, grid),
-    };
-}
-
-// ===========================================================================
-// The cell one child fills, from the solver's lines: the union of its row span and its
-// column span, in the grid's drawable frame, y up. Null when an index is not a whole number
-// of 1 or more, or names no line the grid has - such a child is not placed.
-function cellIn(answer, row, column) {
-    const rows = spanBounds(row, answer.rows.length);
-    const columns = spanBounds(column, answer.columns.length);
-    if (rows === null || columns === null) return null;
-    const bottom = answer.rows[rows[1]].top;                              // the lowest row's bottom edge
-    const top = answer.rows[rows[0]].top + answer.rows[rows[0]].height;   // the highest row's top edge
-    const left = answer.columns[columns[0]].left;
-    const right = answer.columns[columns[1]].left + answer.columns[columns[1]].width;
-    return [left, bottom, right - left, top - bottom];
-}
-
-// ===========================================================================
-// A span as 0-based [first, last] into COUNT lines, or null when it names none of them.
-function spanBounds(span, count) {
-    const first = Array.isArray(span) ? span[0] : span;
-    const last = Array.isArray(span) ? span[1] : span;
-    if (!Number.isInteger(first) || !Number.isInteger(last)) return null;
-    if (first < 1 || last < first || last > count) return null;
-    return [first - 1, last - 1];
-}
-
-// ===========================================================================
-// Whether the file leaves a control visible: the creation's Visible argument first, then a
-// property assignment, the last value the app would have - a control the file creates as
-// uilabel(parent, 'Visible', 'off') is hidden until a line shows it again.
-function isVisible(control) {
-    let value = null;
-    for (const arg of control.args) {
-        if (arg.name === 'Visible' && arg.isLiteral) value = arg.literal;
-    }
-    for (const prop of control.props) {
-        if (prop.name === 'Visible' && prop.isLiteral) value = prop.literal;
-    }
-    return value !== 'off';
-}
-
-// ===========================================================================
-// Whether an edit leaves the property as the opened model has it. The values are compared, never
-// the text of the line: a Position the file wrote with two spaces between its numbers and a drag
-// back over it hold the same four numbers, so the record goes and the file stays as it is. The
-// opened value is the model's own - the four numbers positionOf reads, the value text of the last
-// assignment - and the edit's is the value it names: [x y w h] for a Position, the text otherwise.
-function leavesPropertyAsOpened(model, edit, prop) {
-    const control = model.controls.find((entry) => entry.name === edit.control);
-    if (control === undefined) return false;
-    if (prop === 'Position') {
-        const opened = positionOf(control);
-        const value = edit.value;
-        return opened !== null && Array.isArray(value) && value.length === opened.length
-            && opened.every((number, index) => number === value[index]);
-    }
-    const opened = valueTextOf(control, prop);
-    return opened !== null && typeof edit.value === 'string'
-        && opened.trim() === edit.value.trim();
-}
-
-// ===========================================================================
-// The value the opened model holds for the property an edit names: the four numbers of a
-// Position, the value text of a property. null when the model holds none - a control the file
-// does not create, a Position that is not four numbers, a property the file never assigns.
-function openedValue(model, edit, prop) {
-    const control = model.controls.find((entry) => entry.name === edit.control);
-    if (control === undefined) return null;
-    if (prop === 'Position') {
-        const position = positionOf(control);
-        return position === null ? null : position.slice();
-    }
-    const text = valueTextOf(control, prop);
-    return text === null ? null : text.trim();
-}
-
-// ===========================================================================
-// The value an edit writes: the four numbers of a Position, the text of a property. A copy of
-// the array, so that the history holds its own value.
-function valueWritten(edit, prop) {
-    if (prop === 'Position') {
-        return Array.isArray(edit.value) ? edit.value.slice() : null;
-    }
-    return typeof edit.value === 'string' ? edit.value.trim() : null;
-}
-
-// ===========================================================================
-// Whether two values are the same: the four numbers of a position, one by one, and the text of
-// a property.
-function sameValue(a, b) {
-    if (Array.isArray(a) || Array.isArray(b)) {
-        if (!Array.isArray(a) || !Array.isArray(b)) return false;
-        return a.length === b.length && a.every((value, index) => value === b[index]);
-    }
-    return a === b;
-}
-
-// ===========================================================================
-// TEXT with every whole-word app.<from> token replaced by app.<to> - the same rule the
-// renameControl op applies to the lines it owns, so a migrated record's anchored expect and
-// text match the lines the rename writes.
-function renameAppTokens(text, from, to) {
-    if (typeof text !== 'string') return text;
-    const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // the look-around shape the noTrace guard's own rules use: the backslash-b word-boundary
-    // spelling of the token would read as a UNC path to the guard's scanner
-    return text.replace(
-        new RegExp(`(?<![A-Za-z0-9_])app\\.${escaped}(?![A-Za-z0-9_])`, 'g'), `app.${to}`);
-}
-
-// ===========================================================================
-// The value text of the last literal assignment of a property, or null.
-function valueTextOf(control, name) {
-    let text = null;
-    for (const prop of control.props) {
-        if (prop.name === name && prop.isLiteral) text = prop.valueText;
-    }
-    return text;
-}
-
-// ===========================================================================
-// The method bound to a callback property on a control, or '' when none.
-function callbackMethodOf(control, propName) {
-    for (const callback of control.callbacks) {
-        if (callback.prop === propName) return callback.method;
-    }
-    return '';
-}
-
-// ===========================================================================
-// The hour, minute and second of TIME as 'HH:MM:SS' - the clock the status line shows for a save.
-function clockOf(time) {
-    const date = time instanceof Date && !Number.isNaN(time.getTime()) ? time : new Date();
-    const pad = (value) => String(value).padStart(2, '0');
-    return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
-
-// ===========================================================================
-// One sentence for a record the reload dropped because its line no longer matched. An
-// addControl record has no line and no control of its own - it names its first component. A
-// renameControl record names the pair it would have renamed.
-function skippedReloadMessage(op, reason) {
-    const detail = reloadSkipReason(reason);
-    if (op !== null && typeof op === 'object' && op.kind === 'addControl') {
-        const name = Array.isArray(op.components) && op.components.length > 0
-            && op.components[0] !== null && typeof op.components[0] === 'object'
-            && typeof op.components[0].name === 'string'
-            ? op.components[0].name
-            : '';
-        return `操作 ${name} 已跳过：${detail}`;
-    }
-    if (op !== null && typeof op === 'object' && op.kind === 'renameControl') {
-        return `操作 ${op.from} 重命名为 ${op.to} 已跳过：${detail}`;
-    }
-    if (op !== null && typeof op === 'object' && op.kind === 'deleteControl') {
-        const first = Array.isArray(op.names) && op.names.length > 0 ? op.names[0] : '';
-        return `操作 删除 ${first} 已跳过：${detail}`;
-    }
-    if (op !== null && typeof op === 'object' && op.kind === 'reparentControl') {
-        const to = op.parent === '' || op.parent === undefined || op.parent === '$root'
-            ? '应用根' : op.parent;
-        return `操作 ${op.name} 移入 ${to} 已跳过：${detail}`;
-    }
-    if (op !== null && typeof op === 'object' && op.kind === 'reorderControl') {
-        return `操作 ${op.name} ${op.direction === 'forward' ? '下移' : '上移'}已跳过：${detail}`;
-    }
-    const prop = typeof op.prop === 'string' ? op.prop : 'Position';
-    const line = Number.isInteger(op.line) ? `第 ${op.line} 行` : '';
-    const where = line === '' ? '' : `${line}：`;
-    return `操作 ${op.control}.${prop} 已跳过：${where}${detail}`;
-}
-
-function reloadSkipReason(reason) {
-    if (typeof reason !== 'string' || reason === '') return '磁盘上的内容与预期不符';
-    if (reason.includes('no longer matches what the operation expects at line')) {
-        const match = reason.match(/line (\d+)/);
-        return match === null
-            ? '磁盘上的内容与预期不符'
-            : `磁盘上第 ${match[1]} 行的内容与预期不符`;
-    }
-    if (reason.includes('outside the file')) return '行号已不在文件中';
-    if (reason.includes('no methods block')) return '文件没有 methods 代码块';
-    if (reason.includes('is taken in the file')) return '名字已被文件占用';
-    if (reason.includes('is gone from the file')) return '文件里已没有它锚定的控件';
-    if (reason.includes('no longer a container')) return '父控件已不再是按像素放置子控件的容器';
-    if (reason.includes('no properties (Access = public) block')) return '文件没有可锚定的 properties 代码块';
-    return '磁盘上的内容与预期不符';
 }
 
 // ===========================================================================

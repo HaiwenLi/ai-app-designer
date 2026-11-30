@@ -1,0 +1,277 @@
+// The placement of the session's model on the canvas: the app root, one entry per control, and
+// the diagnostics of what cannot be placed. The cluster is parameter-driven - a model, the map
+// of the tabs the owner has picked, and the session's grid solve - and touches no session
+// state and no DOM. session.mjs imports layoutOf and emptyLayout, and solveOf (which stays
+// beside the session's state) imports gridParamsOf.
+import { rectsOf, positionOf, literalOf, numberPropOf, sizeList, assignedValueText } from '../core/rectsOf.mjs';
+import { controlRects } from '../core/controlRects.mjs';
+import { METRICS } from '../core/metrics.mjs';
+
+// ===========================================================================
+// The placement of the current model on the canvas: the app root, one entry per control, and the
+// diagnostics of what cannot be placed. SHOWN is the Map of the tabs the owner has picked,
+// group name to tab name - the tab a group shows is the pick, else its literal SelectedTab,
+// else the first. SOLVE is the session's solveOf (Task 34): it answers the grids' answers,
+// once per version. Nothing here touches the DOM.
+export function layoutOf(model, shown, solve) {
+    if (model === null) return emptyLayout();
+    const figure = model.controls.find((control) => control.type === 'uifigure');
+    if (figure === undefined) return emptyLayout();
+
+    // The first run: the grids' own rows stand, the placed rows are placeholders. The solve
+    // reads the grids' boxes from it, and the second run carries the solved cells, so that a
+    // grid-placed tab group's tabs are sized from the real cell.
+    const roughRows = rectsOf(model);
+    const answers = typeof solve === 'function' ? solve(model, roughRows) : new Map();
+    const cells = new Map();
+    const gridDiagnostics = [];
+    for (const grid of model.controls) {
+        if (grid.type !== 'uigridlayout') continue;
+        const answer = answers.get(grid.name);
+        if (answer === undefined) continue;          // no row, or no measurer: not solved here
+        if (answer.failed === true) {
+            gridDiagnostics.push(`${grid.name}：网格行列的大小不可计算，其子控件不绘制`);
+            continue;
+        }
+        if (answer.approximate === true) {
+            gridDiagnostics.push(`${grid.name}：网格使用 fit 或 1x，大小为近似值`);
+        }
+        for (const child of gridChildrenOf(model, grid)) {
+            const cell = cellIn(answer, child.row, child.column);
+            if (cell !== null) cells.set(child.name, cell);
+        }
+    }
+
+    const relative = rectsOf(model, cells);
+    const rootRow = relative.find((row) => row.name === '$root');
+    const rows = controlRects(relative);
+    const rowByName = new Map(rows.map((row) => [row.name, row]));
+
+    const diagnostics = [];
+    if (positionOf(figure) === null) {
+        diagnostics.push(`${figure.name}：没有 Position 行，应用根按 ${rootRow.w} × ${rootRow.h} 显示`);
+    }
+
+    // One line per grid that uses fit or 1x, or whose sizes cannot be computed: the grid's
+    // own name leads the sentence, which is where the diagnostics list reads its line number.
+    for (const line of gridDiagnostics) diagnostics.push(line);
+
+    const controls = [];
+    const byControl = new Map(model.controls.map((control) => [control.name, control]));
+    const entries = new Map();
+    for (const control of model.controls) {
+        const entry = {
+            name: control.name,
+            type: control.type,
+            parent: control.parent,
+            rect: null,
+            onCanvas: false,
+            placedByGrid: control.gridPlaced === true,
+            visible: isVisible(control),
+        };
+        entries.set(control.name, entry);
+        controls.push(entry);
+    }
+
+    // Whether a control has a rectangle: its row exists and every ancestor's does too. A
+    // control on a tab that is not shown keeps its rectangle - the tab itself has one.
+    const withRect = new Map();
+    function hasRect(name) {
+        if (withRect.has(name)) return withRect.get(name);
+        withRect.set(name, false);      // a cycle in the parent chain stops here
+        const control = byControl.get(name);
+        if (control === undefined) return false;
+        let answer = rowByName.has(name);
+        if (answer) {
+            const parentIsRoot = control.parent === '' || control.parent === figure.name;
+            answer = parentIsRoot ? true : hasRect(control.parent);
+        }
+        withRect.set(name, answer);
+        return answer;
+    }
+
+    for (const control of model.controls) {
+        if (control.type === 'uifigure') continue;
+        const parentIsRoot = control.parent === '' || control.parent === figure.name;
+        const parentHasRect = parentIsRoot || hasRect(control.parent);
+
+        if (control.gridPlaced) {
+            // A control its grid places: its cell is the solver's answer, and the grid's own
+            // line - approximate, or not computable - is what Diagnostics says of it. No
+            // per-control line: the grid speaks for its children.
+        } else {
+            if (!parentHasRect) {
+                diagnostics.push(`${control.name}：父控件 ${control.parent} 没有矩形，无法放置`);
+            }
+            if (control.type !== 'uitab' && control.type !== 'uigridlayout'
+                    && positionOf(control) === null) {
+                diagnostics.push(`${control.name}：没有 Position 行，无法放置`);
+            }
+        }
+
+        if (!parentHasRect || !hasRect(control.name)) continue;
+        if (control.gridPlaced && !cells.has(control.name)) continue;    // the grid failed, or the child's indexes do not name a cell
+        const row = rowByName.get(control.name);
+        entries.get(control.name).rect = [row.x, row.y, row.w, row.h];
+    }
+
+    // --- the tab a group shows: the owner's pick, else its literal SelectedTab, else the first
+    const selected = new Map();
+    for (const group of model.controls) {
+        if (group.type !== 'uitabgroup') continue;
+        const tabs = model.controls.filter((tab) => tab.type === 'uitab'
+            && tab.parent === group.name);
+        if (tabs.length === 0) continue;
+        const picked = shown.get(group.name);
+        const pickedTab = typeof picked === 'string'
+            ? tabs.find((tab) => tab.name === picked)
+            : undefined;
+        if (pickedTab !== undefined) {
+            selected.set(group.name, pickedTab.name);
+            continue;
+        }
+        const named = literalOf(group, 'SelectedTab');
+        const chosen = typeof named === 'string'
+            ? tabs.find((tab) => tab.name === named || literalOf(tab, 'Title') === named)
+            : undefined;
+        selected.set(group.name, (chosen ?? tabs[0]).name);
+    }
+
+    // --- what the page draws: placed, and inside a parent it draws ---------------
+    const drawn = new Map();
+    function isDrawn(name) {
+        if (drawn.has(name)) return drawn.get(name);
+        const entry = entries.get(name);
+        if (entry === undefined) return false;
+        drawn.set(name, false);      // a cycle in the parent chain stops here
+        let answer = entry.rect !== null;
+        if (answer && entry.type === 'uitab') answer = selected.get(entry.parent) === entry.name;
+        if (answer) {
+            answer = entry.parent === '' || entry.parent === figure.name
+                ? true
+                : isDrawn(entry.parent);
+        }
+        drawn.set(name, answer);
+        entry.onCanvas = answer;
+        return answer;
+    }
+    for (const control of controls) isDrawn(control.name);
+
+    return { root: [rootRow.w, rootRow.h], controls, diagnostics };
+}
+
+// ===========================================================================
+export function emptyLayout() {
+    return { root: [], controls: [], diagnostics: [] };
+}
+
+// ===========================================================================
+// The children of one grid, as solveGrid takes them: the controls the grid places, each with
+// its Layout.Row and Layout.Column. A property no line of the file assigns defaults to 1 -
+// the first row or column stands in, MATLAB's auto-placement into the first free cell is NOT
+// modelled - and a property whose last assignment is not a literal places nothing, for
+// nothing from the file is evaluated. A span ([1 2]) is carried as it is.
+function gridChildrenOf(model, grid) {
+    const children = [];
+    for (const control of model.controls) {
+        if (control.parent !== grid.name || control.gridPlaced !== true) continue;
+        const row = gridIndexOf(model, control, 'Layout.Row');
+        const column = gridIndexOf(model, control, 'Layout.Column');
+        if (row === null || column === null) continue;
+        children.push({ name: control.name, row, column });
+    }
+    return children;
+}
+
+// ===========================================================================
+// A child's Layout.Row or Layout.Column as the solver takes it: a number, a [first, last]
+// pair, 1 when no line of the file assigns it, null when the last assignment that names it
+// is not a literal (the statement stands in the model's unowned list, and its value is a
+// variable or a call).
+function gridIndexOf(model, control, name) {
+    let owned = null;                        // the last literal assignment: { line, literal }
+    let unownedLine = -1;                    // the last assignment that is not a literal
+    for (const prop of control.props) {
+        if (prop.name !== name) continue;
+        if (prop.isLiteral) owned = { line: prop.line, literal: prop.literal };
+    }
+    if (model !== null && typeof model === 'object' && Array.isArray(model.unowned)) {
+        for (const entry of model.unowned) {
+            if (entry.kind !== 'notLiteral') continue;
+            if (assignedValueText(entry.text, control.name, name) === null) continue;
+            if (typeof entry.line === 'number' && entry.line > unownedLine) unownedLine = entry.line;
+        }
+    }
+    if (owned !== null && owned.line >= unownedLine) {
+        // literalInfo reads a vector [1 2] as an array of one row [[1 2]], and a span may
+        // also stand as a cell {1 2}'s array - both flatten to the pair.
+        const value = Array.isArray(owned.literal) && owned.literal.length === 1
+            && Array.isArray(owned.literal[0]) ? owned.literal[0] : owned.literal;
+        if (typeof value === 'number' && Number.isFinite(value)) return value;
+        if (Array.isArray(value) && value.length === 2
+                && value.every((number) => Number.isFinite(number))) {
+            return [value[0], value[1]];
+        }
+        return null;
+    }
+    if (unownedLine >= 0) return null;       // a variable holds the place: nothing is evaluated
+    return 1;
+}
+
+// ===========================================================================
+// One grid's input to solveGrid: the sizes as the file holds them (sizeList reads a cell
+// element by element), the grid's outer box from its row, the padding and the spacings
+// through the one literal reading, the defaults METRICS carries. A size line the file does
+// not assign is MATLAB's default '1x'.
+export function gridParamsOf(grid, row, model) {
+    return {
+        rows: sizeList(model, grid, 'RowHeight') ?? ['1x'],
+        columns: sizeList(model, grid, 'ColumnWidth') ?? ['1x'],
+        width: row.w,
+        height: row.h,
+        padding: numberPropOf(grid, 'Padding', METRICS.gridPadding),
+        rowSpacing: numberPropOf(grid, 'RowSpacing', METRICS.gridSpacing),
+        columnSpacing: numberPropOf(grid, 'ColumnSpacing', METRICS.gridSpacing),
+        children: gridChildrenOf(model, grid),
+    };
+}
+
+// ===========================================================================
+// The cell one child fills, from the solver's lines: the union of its row span and its
+// column span, in the grid's drawable frame, y up. Null when an index is not a whole number
+// of 1 or more, or names no line the grid has - such a child is not placed.
+function cellIn(answer, row, column) {
+    const rows = spanBounds(row, answer.rows.length);
+    const columns = spanBounds(column, answer.columns.length);
+    if (rows === null || columns === null) return null;
+    const bottom = answer.rows[rows[1]].top;                              // the lowest row's bottom edge
+    const top = answer.rows[rows[0]].top + answer.rows[rows[0]].height;   // the highest row's top edge
+    const left = answer.columns[columns[0]].left;
+    const right = answer.columns[columns[1]].left + answer.columns[columns[1]].width;
+    return [left, bottom, right - left, top - bottom];
+}
+
+// ===========================================================================
+// A span as 0-based [first, last] into COUNT lines, or null when it names none of them.
+function spanBounds(span, count) {
+    const first = Array.isArray(span) ? span[0] : span;
+    const last = Array.isArray(span) ? span[1] : span;
+    if (!Number.isInteger(first) || !Number.isInteger(last)) return null;
+    if (first < 1 || last < first || last > count) return null;
+    return [first - 1, last - 1];
+}
+
+// ===========================================================================
+// Whether the file leaves a control visible: the creation's Visible argument first, then a
+// property assignment, the last value the app would have - a control the file creates as
+// uilabel(parent, 'Visible', 'off') is hidden until a line shows it again.
+function isVisible(control) {
+    let value = null;
+    for (const arg of control.args) {
+        if (arg.name === 'Visible' && arg.isLiteral) value = arg.literal;
+    }
+    for (const prop of control.props) {
+        if (prop.name === 'Visible' && prop.isLiteral) value = prop.literal;
+    }
+    return value !== 'off';
+}
