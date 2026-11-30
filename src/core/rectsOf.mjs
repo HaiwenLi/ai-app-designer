@@ -2,6 +2,7 @@
 // same module runs in Node, in the server and in the page.
 import { METRICS } from './metrics.mjs';
 import { literalInfo } from './literalInfo.mjs';
+import { drawableAreaOf as drawableOf } from './drawable.mjs';
 
 /**
  * ROWS = rectsOf(MODEL, CELLS?) turns the model that parseComponents read from an app file into
@@ -232,17 +233,6 @@ export function clampDelta(rows, names, delta) {
         else if (d[1] < 0) d[1] = Math.min(0, Math.max(d[1], lowY));
     }
     return d;
-}
-
-// ===========================================================================
-// The drawable area of a row in absolute pixels: its drawX fields when it has them, its own
-// rectangle otherwise; null when the numbers are not all numbers.
-function drawableOf(row) {
-    const hasDraw = ['drawX', 'drawY', 'drawW', 'drawH']
-        .every((field) => typeof row[field] === 'number');
-    if (hasDraw) return { x: row.drawX, y: row.drawY, w: row.drawW, h: row.drawH };
-    const hasRect = ['x', 'y', 'w', 'h'].every((field) => typeof row[field] === 'number');
-    return hasRect ? { x: row.x, y: row.y, w: row.w, h: row.h } : null;
 }
 
 // ===========================================================================

@@ -7,6 +7,7 @@ import { KINDS } from './kinds.mjs';
 import { rectsOf, positionOf } from './rectsOf.mjs';
 import { controlRects } from './controlRects.mjs';
 import { propertyTable } from './propertyTable.mjs';
+import { drawableAreaOf, drawableOriginOf } from './drawable.mjs';
 
 // A parent whose drawable area is under this many pixels in a direction refuses the drop
 // (the shelved design's rule of 7.2: too small to hold a 20 px control).
@@ -286,8 +287,7 @@ export function makeAddControl(model, request) {
     let draw = null;
     let drawLabel = '';
     if (isRoot) {
-        const root = absolute.find((entry) => entry.name === '$root');
-        draw = { x: root.drawX, y: root.drawY, w: root.drawW, h: root.drawH };
+        draw = drawableAreaOf(absolute.find((entry) => entry.name === '$root'));
         drawLabel = 'the app root';
     } else {
         const control = model.controls.find((entry) => entry.name === parentName);
@@ -297,14 +297,11 @@ export function makeAddControl(model, request) {
         if (control.type !== 'uipanel' && control.type !== 'uitab') {
             return refuse(`the parent ${parentName} is not a container that positions its children by pixels, so the drop is refused`);
         }
-        const parentRow = absolute.find((entry) => entry.name === parentName);
-        if (parentRow === undefined
-                || [parentRow.drawX, parentRow.drawY, parentRow.drawW, parentRow.drawH]
-                    .some((value) => typeof value !== 'number')) {
-            return refuse(`the parent ${parentName} has no drawable area in the file, so the drop is refused`);
-        }
-        draw = { x: parentRow.drawX, y: parentRow.drawY, w: parentRow.drawW, h: parentRow.drawH };
+        draw = drawableAreaOf(absolute.find((entry) => entry.name === parentName));
         drawLabel = parentName;
+    }
+    if (draw === null) {
+        return refuse(`the parent ${isRoot ? 'the app root' : parentName} has no drawable area in the file, so the drop is refused`);
     }
     if (draw.w < MIN_DRAWABLE || draw.h < MIN_DRAWABLE) {
         return refuse(`the drawable area of ${drawLabel} is under ${MIN_DRAWABLE} px in one direction, so the drop is refused`);
@@ -618,8 +615,7 @@ export function rebasedPosition(model, name, parent) {
     const oldRow = isRoot(control.parent)
         ? absolute.find((row) => row.name === '$root')
         : absolute.find((row) => row.name === control.parent);
-    if (oldRow === undefined
-            || [oldRow.drawX, oldRow.drawY].some((value) => typeof value !== 'number')) {
+    if (drawableAreaOf(oldRow) === null) {
         return refuse(`the parent ${control.parent === '' ? 'the app root' : control.parent} `
             + 'has no drawable area in the file, so the reparent is refused');
     }
@@ -628,15 +624,16 @@ export function rebasedPosition(model, name, parent) {
     const newRow = isRoot(parent)
         ? absolute.find((row) => row.name === '$root')
         : absolute.find((row) => row.name === parent);
-    if (newRow === undefined
-            || [newRow.drawX, newRow.drawY].some((value) => typeof value !== 'number')) {
+    if (drawableAreaOf(newRow) === null) {
         return refuse(`the parent ${parent} has no drawable area in the file, so the reparent is refused`);
     }
 
     // the re-expression itself: through the root frame, then into the new parent's frame
-    const rootX = oldRow.drawX + oldPosition[0];
-    const rootY = oldRow.drawY + oldPosition[1];
-    const position = [rootX - newRow.drawX, rootY - newRow.drawY, oldPosition[2], oldPosition[3]];
+    const [oldX, oldY] = drawableOriginOf(oldRow);
+    const [newX, newY] = drawableOriginOf(newRow);
+    const rootX = oldX + oldPosition[0];
+    const rootY = oldY + oldPosition[1];
+    const position = [rootX - newX, rootY - newY, oldPosition[2], oldPosition[3]];
     return [position, ''];
 }
 

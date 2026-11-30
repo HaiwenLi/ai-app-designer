@@ -5,6 +5,7 @@ import { alignRects } from '../core/alignRects.mjs';
 import { distributeRects } from '../core/distributeRects.mjs';
 import { canMove } from '../core/rectsOf.mjs';
 import { parentKey } from '../core/rectTable.mjs';
+import { drawableAreaOf as drawableArea } from '../core/drawable.mjs';
 import { placementRows, refusalFor, fileRectOf, say, structuralRefusalZh } from './gestures.mjs';
 
 // The twelve buttons of the toolbar, by their id, and what each of them does.
@@ -236,19 +237,6 @@ function alignTable(table, selection) {
     return table.rows.map((entry) => (entry.name === parentName
         ? { ...entry, x: area.x, y: area.y, w: area.w, h: area.h }
         : entry));
-}
-
-// ===========================================================================
-// The drawable area of a row in absolute pixels: its drawX fields when it has them, its own
-// rectangle otherwise.
-function drawableArea(row) {
-    if (['drawX', 'drawY', 'drawW', 'drawH'].every((field) => typeof row[field] === 'number')) {
-        return { x: row.drawX, y: row.drawY, w: row.drawW, h: row.drawH };
-    }
-    if (['x', 'y', 'w', 'h'].every((field) => typeof row[field] === 'number')) {
-        return { x: row.x, y: row.y, w: row.w, h: row.h };
-    }
-    return null;
 }
 
 // ===========================================================================

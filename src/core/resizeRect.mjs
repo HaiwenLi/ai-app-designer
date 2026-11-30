@@ -1,6 +1,7 @@
 // One handle drag on one row of the rect table, and the clamp the page puts before it: no
 // node: import, no DOM - the same module runs in Node, in the server and in the page.
 import { METRICS } from './metrics.mjs';
+import { drawableAreaOf as drawableOf } from './drawable.mjs';
 
 // The eight handles, in the order the overlay draws them: the corners, then the edge midpoints.
 const HANDLES = ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'];
@@ -185,17 +186,4 @@ function parentOf(rows, row) {
         if (!parentIsRoot && entry.name === row.parent) return entry;
     }
     return null;
-}
-
-// ===========================================================================
-// The drawable area of ROW in absolute pixels: its drawX fields when it has them, its own
-// rectangle otherwise; null when the numbers are not all numbers. The same rule rectsOf's
-// drawableOf keeps, local to this file because rectsOf keeps its helpers to itself.
-function drawableOf(row) {
-    if (row === null) return null;
-    const hasDraw = ['drawX', 'drawY', 'drawW', 'drawH']
-        .every((field) => typeof row[field] === 'number');
-    if (hasDraw) return { x: row.drawX, y: row.drawY, w: row.drawW, h: row.drawH };
-    const hasRect = ['x', 'y', 'w', 'h'].every((field) => typeof row[field] === 'number');
-    return hasRect ? { x: row.x, y: row.y, w: row.w, h: row.h } : null;
 }

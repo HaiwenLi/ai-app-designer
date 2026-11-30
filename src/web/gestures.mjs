@@ -13,7 +13,10 @@ import { selectInBand } from '../core/selectInBand.mjs';
 import { makeAddControl, parentUnderPointer } from '../core/place.mjs';
 import { dragDelta } from '../core/snapMove.mjs';
 import { METRICS } from '../core/metrics.mjs';
+import { drawableAreaOf, drawableOriginOf } from '../core/drawable.mjs';
 import { stepFrom } from './zoom.mjs';
+
+export { drawableAreaOf };
 
 // A release over the canvas viewport but outside the app root: the margin is not part of the
 // app, so nothing is placed and the status line says so (the shelved design's rule of 7.2).
@@ -1004,29 +1007,10 @@ export function parentRowOf(row, absolute) {
 }
 
 // ===========================================================================
-// The drawable origin of ROW's parent, in absolute pixels: the parent's drawX and drawY when it
-// has them, its outer origin otherwise; [0, 0] when the table holds no parent.
+// The drawable origin of ROW's parent, in absolute pixels: drawableOriginOf of the parent
+// row, [0, 0] when the table holds no parent.
 export function originOf(row, absolute) {
-    const parent = parentRowOf(row, absolute);
-    if (parent === undefined) return [0, 0];
-    return [
-        typeof parent.drawX === 'number' ? parent.drawX : parent.x,
-        typeof parent.drawY === 'number' ? parent.drawY : parent.y,
-    ];
-}
-
-// ===========================================================================
-// The drawable area of a row in absolute pixels: its drawX fields when it has them, its own
-// rectangle otherwise; null when the numbers are not all numbers.
-export function drawableAreaOf(parent) {
-    if (parent === undefined) return null;
-    const hasDraw = ['drawX', 'drawY', 'drawW', 'drawH']
-        .every((field) => typeof parent[field] === 'number');
-    if (hasDraw) {
-        return { x: parent.drawX, y: parent.drawY, w: parent.drawW, h: parent.drawH };
-    }
-    const hasRect = ['x', 'y', 'w', 'h'].every((field) => typeof parent[field] === 'number');
-    return hasRect ? { x: parent.x, y: parent.y, w: parent.w, h: parent.h } : null;
+    return drawableOriginOf(parentRowOf(row, absolute));
 }
 
 // ===========================================================================

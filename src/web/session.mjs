@@ -14,6 +14,7 @@ import { serializeModel } from '../core/serializeModel.mjs';
 import { sourceBytes } from '../core/readAppSource.mjs';
 import { diffLines } from '../core/diffLines.mjs';
 import { METRICS } from '../core/metrics.mjs';
+import { drawableOriginOf } from '../core/drawable.mjs';
 import { fittingStep } from './zoom.mjs';
 
 // The page's words for an edit a pending structural op invalidates (design 7.6): a property
@@ -1004,8 +1005,8 @@ export function createSession({ measure = null } = {}) {
             };
         }
         const ownParent = draft.parent === '$root' ? '' : draft.parent;
-        const [oldX, oldY] = drawOriginOfParent(opened.model, ownParent);
-        const [newX, newY] = drawOriginOfParent(opened.model, parent);
+        const [oldX, oldY] = originOfParent(opened.model, ownParent);
+        const [newX, newY] = originOfParent(opened.model, parent);
         pending.set(pendingKeyOf(draft), {
             ...draft,
             parent,
@@ -1090,8 +1091,8 @@ export function createSession({ measure = null } = {}) {
 
         // the drag's value, through the old parent's drawable origin, into the new frame
         const ownParent = control.parent === '$root' ? '' : control.parent;
-        const [oldX, oldY] = drawOriginOfParent(opened.model, ownParent);
-        const [newX, newY] = drawOriginOfParent(opened.model, op.parent);
+        const [oldX, oldY] = originOfParent(opened.model, ownParent);
+        const [newX, newY] = originOfParent(opened.model, op.parent);
         const moved = [
             (oldX + value[0]) - newX,
             (oldY + value[1]) - newY,
@@ -1161,16 +1162,15 @@ export function createSession({ measure = null } = {}) {
             `^([ \\t]*app\\.${escaped}\\.Position[ \\t]*=[ \\t]*)\\[[^\\]]*\\]([ \\t]*;.*)$`);
     }
 
-    // The drawable origin [x, y] of a parent in absolute pixels - the '$root' row for the
-    // figure, [0, 0] when the table holds no row - the same table rebasedPosition
-    // re-expresses a Position through.
-    function drawOriginOfParent(model, parentName) {
+    // The drawable origin [x, y] of a parent in absolute pixels - drawableOriginOf of the
+    // '$root' row for the figure, [0, 0] when the table holds no row - the same table
+    // rebasedPosition re-expresses a Position through.
+    function originOfParent(model, parentName) {
         const rows = controlRects(rectsOf(model));
         const row = parentName === '' || parentName === '$root'
             ? rows.find((entry) => entry.name === '$root')
             : rows.find((entry) => entry.name === parentName);
-        if (row === undefined) return [0, 0];
-        return [row.drawX, row.drawY];
+        return drawableOriginOf(row);
     }
 
 
