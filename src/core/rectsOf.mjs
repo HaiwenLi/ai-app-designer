@@ -3,6 +3,7 @@
 import { METRICS } from './metrics.mjs';
 import { literalInfo } from './literalInfo.mjs';
 import { drawableAreaOf as drawableOf } from './drawable.mjs';
+import { fileTokenOf } from './parseComponents.mjs';
 
 /**
  * ROWS = rectsOf(MODEL, CELLS?) turns the model that parseComponents read from an app file into
@@ -350,11 +351,18 @@ function parentNameOf(control, figureName) {
 }
 
 // ===========================================================================
-// The effective literal value of a property: the last assignment when it is a literal, or null.
-// THE one literal reading - rectsOf, session.mjs and canvas.mjs share this export, and no
-// module keeps a copy of its own.
+// The effective literal value of a property: a literal name/value pair of the creation line
+// first, then the property assignments, the last of them winning - the file's own order. An
+// unpaired argument (a button's style word) is no value of a named property, and a later
+// non-literal assignment leaves the earlier literal standing here, because the model keeps
+// only literals on a control. THE one literal reading - rectsOf, session.mjs and canvas.mjs
+// share this export, and no module keeps a copy of its own.
 export function literalOf(control, name) {
     let value = null;
+    const args = Array.isArray(control.args) ? control.args : [];
+    for (const arg of args) {
+        if (arg.paired === true && arg.name === name && arg.isLiteral) value = arg.literal;
+    }
     for (const prop of control.props) {
         if (prop.name === name && prop.isLiteral) value = prop.literal;
     }
@@ -420,6 +428,11 @@ export function sizeList(model, control, name) {
     if (model !== null && typeof model === 'object' && Array.isArray(model.unowned)) {
         for (const entry of model.unowned) {
             if (entry.kind !== 'notLiteral') continue;
+            // An entry whose control field names another control is that binding's line:
+            // with the variable head, another binding of the same variable would text-match
+            // here (g.RowHeight twice in one file). App-bound entries have no control field
+            // and stay on the text match.
+            if (typeof entry.control === 'string' && entry.control !== control.name) continue;
             const valueText = assignedValueText(entry.text, control.name, name);
             if (valueText === null) continue;
             const line = typeof entry.line === 'number' ? entry.line : 0;
@@ -447,10 +460,13 @@ function flatLiteral(value) {
 }
 
 // ===========================================================================
-// The value's text of an unowned statement - app.<CONTROL>.<NAME> = <value>; - or null when
-// the statement assigns something else. The text may span lines; the semicolon is the file's.
-// Exported beside sizeList: session.mjs's reading of a child's Layout.Row asks the same
-// question of an unowned statement, and the one reading serves both.
+// The value's text of an unowned statement - <TOKEN>.<NAME> = <value>; - or null when the
+// statement assigns something else. TOKEN is fileTokenOf's answer for the control: a local
+// variable's own name (a synthetic control's line writes gMain.RowHeight, not app.$gMain),
+// and app.Name for an app-bound control, the head the file has always written. The text may
+// span lines; the semicolon is the file's. Exported beside sizeList: session.mjs's reading
+// of a child's Layout.Row asks the same question of an unowned statement, and the one
+// reading serves both.
 //
 // The match is string work, not a RegExp: the head must open at a statement's beginning
 // (whitespace before it) and close at the assignment's equals sign, so that a longer property
@@ -459,7 +475,8 @@ function flatLiteral(value) {
 // any other.
 export function assignedValueText(text, controlName, name) {
     if (typeof text !== 'string') return null;
-    const head = 'app.' + controlName + '.' + name;
+    const token = fileTokenOf(controlName);
+    const head = (token !== '' ? token : 'app.' + controlName) + '.' + name;
     let at = text.indexOf(head);
     while (at !== -1) {
         const before = at === 0 ? '\n' : text[at - 1];

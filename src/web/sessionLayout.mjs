@@ -198,6 +198,10 @@ function gridIndexOf(model, control, name) {
     if (model !== null && typeof model === 'object' && Array.isArray(model.unowned)) {
         for (const entry of model.unowned) {
             if (entry.kind !== 'notLiteral') continue;
+            // An entry whose control field names another control is that binding's line: with
+            // the variable head, another binding of the same variable would text-match here.
+            // App-bound entries have no control field and stay on the text match.
+            if (typeof entry.control === 'string' && entry.control !== control.name) continue;
             if (assignedValueText(entry.text, control.name, name) === null) continue;
             if (typeof entry.line === 'number' && entry.line > unownedLine) unownedLine = entry.line;
         }
@@ -219,14 +223,20 @@ function gridIndexOf(model, control, name) {
 }
 
 // ===========================================================================
-// One grid's input to solveGrid: the sizes as the file holds them (sizeList reads a cell
-// element by element), the grid's outer box from its row, the padding and the spacings
-// through the one literal reading, the defaults METRICS carries. A size line the file does
-// not assign is MATLAB's default '1x'.
+// One grid's input to solveGrid: the grid's size matrix as the base - one '1x' per row and
+// per column it names - with the file's RowHeight and ColumnWidth overlaid by index (a
+// shorter list replaces a prefix, a longer one extends, a sizeList null leaves the base,
+// and a non-literal entry overlays null onto that cell so the grid fails loudly), the
+// grid's outer box from its row, the padding and the spacings through the one literal
+// reading, the defaults METRICS carries. A grid with no size matrix keeps the sizes sizeList
+// reads, and '1x' where the file assigns nothing.
 export function gridParamsOf(grid, row, model) {
+    const base = baseSizeList(grid.gridSize);
     return {
-        rows: sizeList(model, grid, 'RowHeight') ?? ['1x'],
-        columns: sizeList(model, grid, 'ColumnWidth') ?? ['1x'],
+        rows: overlaidSizeList(base === null ? null : base.rows,
+            sizeList(model, grid, 'RowHeight')),
+        columns: overlaidSizeList(base === null ? null : base.columns,
+            sizeList(model, grid, 'ColumnWidth')),
         width: row.w,
         height: row.h,
         padding: numberPropOf(grid, 'Padding', METRICS.gridPadding),
@@ -234,6 +244,31 @@ export function gridParamsOf(grid, row, model) {
         columnSpacing: numberPropOf(grid, 'ColumnSpacing', METRICS.gridSpacing),
         children: gridChildrenOf(model, grid),
     };
+}
+
+// ===========================================================================
+// The lines a grid's size matrix stands for: one '1x' per row and per column, or null when
+// GRIDSIZE is not the pair of two whole numbers of 1 or more the parser stores.
+function baseSizeList(gridSize) {
+    if (!Array.isArray(gridSize) || gridSize.length !== 2) return null;
+    const [m, n] = gridSize;
+    if (!Number.isInteger(m) || !Number.isInteger(n) || m < 1 || n < 1) return null;
+    return {
+        rows: Array.from({ length: m }, () => '1x'),
+        columns: Array.from({ length: n }, () => '1x'),
+    };
+}
+
+// ===========================================================================
+// The file's size list laid over the base, by index: a shorter list replaces a prefix, a
+// longer one extends it, null leaves the base whole. With no base the list itself is the
+// answer, and ['1x'] when the file assigns nothing a literal of.
+function overlaidSizeList(base, list) {
+    if (base === null) return list === null ? ['1x'] : list;
+    if (list === null) return base;
+    const answer = base.slice();
+    for (let i = 0; i < list.length; i += 1) answer[i] = list[i];
+    return answer;
 }
 
 // ===========================================================================
