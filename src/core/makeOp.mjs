@@ -8,6 +8,15 @@ import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
 
+// True when NAME is a local container's synthetic name - '$' plus the file's variable, counted
+// on a rebind ('$gMain', '$gMain$2'). The parse never answers '$root', so a plain '$' prefix is
+// the whole rule; UIFigure does not carry it and is not local. A local name is refused before
+// any other refusal by every structural planner and by setPosition, and by the applyOps replay
+// skip (Task 5): no operation may rewrite a line for one.
+function isLocalName(name) {
+    return typeof name === 'string' && name.startsWith('$');
+}
+
 /**
  * [OP, REASON] = makeOp(MODEL, KIND, CONTROLNAME, ARG, VALUETEXT) plans one change to the file
  * that MODEL describes. OP is empty, with a REASON that says why, when the change cannot be made
@@ -51,6 +60,8 @@ import { sizeListLiteral } from './rectsOf.mjs';
  *   a later unowned statement that assigns the same property a value that is not a literal: the
  *                  real app writes a literal UIFigure.Position and then centers it with round(...),
  *                  so editing the literal would not move the window.
+ *   a local ('$'-prefixed) control name ('setPosition': its Position cannot be edited; the
+ *                  structural planners refuse their own local names, see each one)
  *   a control the file does not create, or a kind that is not one of the three
  *
  * Deviations from v1 (uid.makeOp):
@@ -357,6 +368,12 @@ function makeSetPosition(model, control, pos) {
     let op = [];
     let reason = '';
 
+    // a local container's Position is not editable (Task 5): no op may write app.$ into the file
+    if (isLocalName(control.name)) {
+        reason = `the control ${control.name} is a local container, so its Position cannot be edited`;
+        return [op, reason];
+    }
+
     const fourFinite = Array.isArray(pos) && pos.length === 4 &&
         pos.every((v) => typeof v === 'number' && Number.isFinite(v));
     if (!fourFinite) {
@@ -502,6 +519,8 @@ function makeAddCallback(model, control, propName) {
 // set's bindings (the outside-reference check below the set walk does that, its reason
 // unchanged) - and the dangling line: a property line, a binding or an axes label that the
 // reader owns but the block does not hold would dangle after the block was taken out.
+// A local ('$'-prefixed) name in the set - given, or a descendant the delete would take -
+// refuses before any of that (Task 5).
 //
 // [null, reason] when the delete cannot be made; [op, ''] when it can.
 export function makeDeleteControl(model, names) {
@@ -541,6 +560,15 @@ export function makeDeleteControl(model, names) {
                 set.push(control.name);
                 grew = true;
             }
+        }
+    }
+
+    // a local name in the set - a name given, or a descendant the delete would take - refuses
+    // before any other refusal (Task 5): the file's own variable lines cannot be taken apart
+    for (const name of set) {
+        if (isLocalName(name)) {
+            reason = `the control ${name} is a local container, so it cannot be deleted`;
+            return [op, reason];
         }
     }
 
@@ -629,6 +657,13 @@ export function makeRenameControl(model, from, to) {
         return [op, reason];
     }
 
+    // a local name refuses before any other refusal (Task 5): the file's own variable cannot be
+    // renamed - the block's lines are the file's own text, not app.<Name> lines the rewrite owns
+    if (isLocalName(from)) {
+        reason = `the control ${from} is a local container, so it cannot be renamed`;
+        return [op, reason];
+    }
+
     // the name rules, makeAddControl's own
     if (!/^[A-Za-z]\w*$/.test(to)) {
         reason = `the name ${to} is not a legal MATLAB identifier, so the rename is refused`;
@@ -687,7 +722,10 @@ export function makeRenameControl(model, from, to) {
 // The new parent must be in the accepting set - makeAddControl's own parent rules: the app
 // root, the uipanels and the uitabs, the parents that position children by pixels (plan
 // Changes, 2026-11-29, during Task 3: the original "a tab refuses" line was a plan-text
-// error - the set is the placement's own). A grid and everything else refuse with the
+// error - the set is the placement's own). A local ('$'-prefixed) control refuses, and a move
+// into a local parent refuses before any other refusal (Task 5), the replay skip's order. A
+// grid and everything
+// else refuse with the
 // standing words. A control
 // that is placed by a grid refuses (its place is the grid's, makeSetPosition's words), a
 // control without a Position line refuses (nothing to rebase - a tab refuses here, whose place
@@ -714,6 +752,21 @@ export function makeReparentControl(model, name, parent) {
         return [op, reason];
     }
     const control = model.controls.find((entry) => entry.name === name);
+
+    // a local control refuses before any other refusal (Task 5): its place is the file's own
+    if (isLocalName(name)) {
+        reason = `the control ${name} is a local container, so it cannot be reparented`;
+        return [op, reason];
+    }
+
+    // a local parent refuses before any other refusal (Task 5) - before the app-root,
+    // grid-placed, no-Position and later-override refusals of the control itself, the same
+    // order the applyOps replay skip checks ('$root' is the figure's other spelling, never
+    // a local container)
+    if (parent !== '' && parent !== '$root' && isLocalName(parent)) {
+        reason = `the parent ${parent} is a local container, so a control cannot be moved into it`;
+        return [op, reason];
+    }
 
     if (control.type === 'uifigure') {
         reason = `the control ${name} is the app root itself, so the reparent is refused`;
@@ -786,7 +839,8 @@ export function makeReparentControl(model, name, parent) {
 // The op carries only the name and the direction; the apply case finds every line by content
 // on the lines the replay holds, and the block's own lines travel byte for byte.
 //
-// The refusals: a name the file does not create (the standing words), the app root itself, a
+// The refusals: a name the file does not create (the standing words), a local ('$'-prefixed)
+// name (Task 5), the app root itself, a
 // control placed by a grid (its place is the grid's - the standing words), a control with no
 // Position line of its own - a tab's place is its group's (the standing words) - the first
 // among its siblings moving backward, the last moving forward, and a group the reader cannot
@@ -810,6 +864,13 @@ export function makeReorderControl(model, name, direction) {
         return [op, reason];
     }
     const control = model.controls.find((entry) => entry.name === name);
+
+    // a local control refuses before any other refusal (Task 5): the file's own creation
+    // sequence is not the page's to reorder
+    if (isLocalName(name)) {
+        reason = `the control ${name} is a local container, so it cannot be reordered`;
+        return [op, reason];
+    }
 
     if (control.type === 'uifigure') {
         reason = `the control ${name} is the app root itself, so the reorder is refused`;

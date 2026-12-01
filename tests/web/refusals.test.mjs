@@ -104,6 +104,16 @@ test('the status bar maps the later-override sentence and keeps its refusals', (
     assert.equal(statusbarZh('the control A has no Position line'), 'the control A has no Position line');
 });
 
+// The local container's Position refusal of Task 5, on both field mappers' nets: no page path
+// can hand it to a mapper today (canMove gates every setPosition entry before any applyEdit),
+// the entries are the belt a future gate regression must not slip past - the same pattern as
+// the status bar's four-finite-numbers entry above.
+test('the local container Position refusal maps on both field mappers', () => {
+    const reason = 'the control $modeA is a local container, so its Position cannot be edited';
+    assert.equal(inspectorZh(reason), '局部容器 $modeA 的位置不能在此修改');
+    assert.equal(statusbarZh(reason), '局部容器 $modeA 的位置不能在此修改');
+});
+
 test('the commands map the port reasons, the applyEdits sentence, and default to Chinese', () => {
     assert.equal(commandsZh('the selected controls are in different parents'), '所选控件不在同一个父控件中');
     assert.equal(commandsZh('a selected control is placed by a grid'), '此控件由网格布局放置');

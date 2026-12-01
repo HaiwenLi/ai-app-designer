@@ -221,6 +221,11 @@ export function reasonToChinese(reason) {
     if (reason === '') return '';
     const later = reason.match(/^a later statement \(line (\d+)\) assigns \S+ a value that is not a literal, so this edit could be overridden at run time$/);
     if (later !== null) return `第 ${later[1]} 行的语句会在运行时由别的语句覆盖`;
+    // the local container's Position refusal (Task 5): canMove gates every setPosition entry
+    // the fields have, so nothing hands this here today - the entry is the net, the same
+    // belt as the shape refusal below
+    const localPosition = reason.match(/^the control (\S+) is a local container, so its Position cannot be edited$/);
+    if (localPosition !== null) return `局部容器 ${localPosition[1]} 的位置不能在此修改`;
     if (reason.includes('not a finite number') || reason.includes('four finite numbers')) {
         return REFUSAL_NUMBER;
     }

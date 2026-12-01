@@ -285,6 +285,16 @@ export function applyOps(model, ops) {
                         'the operation names no control to delete');
                     break;
                 }
+                // a local ('$'-prefixed) name in the delete's set - a name given, or a
+                // descendant the delete would take, the same closure makeDeleteControl
+                // refuses on - skips before any other check (Task 5): the replay never
+                // rewrites a line for an operation the planner refuses
+                const localHit = localDeleteTarget(model, names);
+                if (localHit !== '') {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${localHit} is a local container, so it cannot be deleted`);
+                    break;
+                }
                 const spans = [];
                 let lost = '';
                 for (const name of names) {
@@ -362,6 +372,13 @@ export function applyOps(model, ops) {
                         'the operation does not carry the fields makeRenameControl makes');
                     break;
                 }
+                // a local ('$'-prefixed) name skips before any other check (Task 5): the
+                // replay never rewrites a line for an operation the planner refuses
+                if (isLocalName(op.from)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.from} is a local container, so it cannot be renamed`);
+                    break;
+                }
                 const found = spansInLines(lines, op.from);
                 if (found.createLineCount !== 1 || found.blockStart === 0) {
                     noteSkip(skipped, applied, i + 1,
@@ -425,6 +442,20 @@ export function applyOps(model, ops) {
                         || typeof op.parent !== 'string') {
                     noteSkip(skipped, applied, i + 1,
                         'the operation does not carry the fields makeReparentControl makes');
+                    break;
+                }
+                // a local ('$'-prefixed) name skips before any other check (Task 5): the
+                // control itself, and the parent it would be moved into ('$root' is the
+                // figure's other spelling, never a local container)
+                if (isLocalName(op.name)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} is a local container, so it cannot be reparented`);
+                    break;
+                }
+                if (op.parent !== '' && op.parent !== '$root' && isLocalName(op.parent)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the parent ${op.parent} is a local container, so a control cannot be `
+                            + 'moved into it');
                     break;
                 }
                 const control = model.controls.find((entry) => entry.name === op.name);
@@ -505,6 +536,13 @@ export function applyOps(model, ops) {
                         || (op.direction !== 'forward' && op.direction !== 'backward')) {
                     noteSkip(skipped, applied, i + 1,
                         'the operation does not carry the fields makeReorderControl makes');
+                    break;
+                }
+                // a local ('$'-prefixed) name skips before any other check (Task 5): the
+                // replay never rewrites a line for an operation the planner refuses
+                if (isLocalName(op.name)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} is a local container, so it cannot be reordered`);
                     break;
                 }
                 const control = model.controls.find((entry) => entry.name === op.name);
@@ -758,6 +796,35 @@ function hasOpFields(op) {
 function noteSkip(skipped, applied, opIndex, reason) {
     skipped.push({ opIndex, reason });
     applied[opIndex - 1] = false;
+}
+
+// ===========================================================================
+// True when NAME is a local container's synthetic name - '$' plus the file's variable, counted
+// on a rebind ('$gMain', '$gMain$2'); the parse never answers '$root'. The replay skip of
+// Task 5: a structural operation on a local name, or a reparent into one, never rewrites a
+// line, the same sentences the planners refuse with.
+function isLocalName(name) {
+    return typeof name === 'string' && name.startsWith('$');
+}
+
+// The first local ('$'-prefixed) name of a delete's set - the names given, then their
+// descendants, appended in the file's creation order, the same closure makeDeleteControl
+// refuses on. '' when none is local (Task 5: the replay skip mirrors the planner, so a delete
+// that would carry a local descendant out skips without rewriting a line).
+function localDeleteTarget(model, names) {
+    const set = names.slice();
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const control of model.controls) {
+            if (!set.includes(control.name) && set.includes(control.parent)) {
+                set.push(control.name);
+                grew = true;
+            }
+        }
+    }
+    const hit = set.find((name) => isLocalName(name));
+    return hit === undefined ? '' : hit;
 }
 
 // ===========================================================================

@@ -245,7 +245,9 @@ export function placeableOf(type, variant) {
  * shrunk on an axis only where the parent's drawable size in that axis is smaller, then moved,
  * until it lies inside the parent's drawable area; a parent whose drawable area is under 20 px
  * in a direction refuses the drop. A parent that is not there, or that is not a container
- * which positions its children by pixels - a uipanel or a uitab - refuses too.
+ * which positions its children by pixels - a uipanel or a uitab - refuses too. A local
+ * ('$'-prefixed) parent refuses before any of that (Task 5): parentUnderPointer may answer a
+ * synthetic name, and nothing is planned or written for it.
  *
  * The names follow 7.4: a base per kind, then _2, _3 and so on. A candidate is refused when it
  * is already a control name of the model, a declared property in any properties block, a
@@ -269,6 +271,13 @@ export function makeAddControl(model, request) {
     const parentName = typeof ask.parent === 'string' ? ask.parent : '';
     const point = Array.isArray(ask.point) ? ask.point : null;
     const refuse = (reason) => [null, reason];
+
+    // a local ('$'-prefixed) parent refuses before any other refusal (Task 5): a synthetic
+    // uipanel or uitab under the pointer names the file's own variable, and no new control is
+    // placed in it ('$root' is the figure's other spelling, never a local container)
+    if (parentName !== '' && parentName !== '$root' && parentName.startsWith('$')) {
+        return refuse(`the parent ${parentName} is a local container, so a new control cannot be placed in it`);
+    }
 
     const row = placeableOf(type, variant);
     if (row === null) {

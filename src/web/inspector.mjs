@@ -93,6 +93,11 @@ const SENTENCES_ZH = [
         '该值是 datetime，页面不写 datetime 字面量，因此该行只读'],
     [/^the data is a matrix or a cell of values, and the page does not edit a table array, so the line is read-only$/,
         '该数据是矩阵或由值组成的单元数组，页面不编辑 table 数组，因此该行只读'],
+    // the local container's Position refusal of Task 5's guard: canMove gates every
+    // setPosition entry the page has, so no flow hands this here today - the entry is the
+    // mapper net, the same belt the status bar carries for its own shape refusal
+    [/^the control (\S+) is a local container, so its Position cannot be edited$/,
+        '局部容器 $1 的位置不能在此修改'],
 ];
 
 // The tails of `the value is not a literal: <tail>` - literalInfo's own words, which the

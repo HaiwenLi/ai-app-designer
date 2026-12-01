@@ -920,11 +920,17 @@ export function refusalFor(controls) {
 // kinds and the page plans every drop itself, so the not-placeable and the malformed-edit
 // sentences answer calls the page does not make. A sentence that maps to nothing here comes
 // through as it is, the way the inspector's reasonToChinese leaves an unknown one.
-function reasonToChinese(reason) {
+// Exported under its own name for the guard test of Task 5, which pins the local parent's
+// add sentence through it.
+export function reasonToChinese(reason) {
     let hit = reason.match(/the file has no control (\S+) to place the control in/);
     if (hit !== null) return `文件里没有控件 ${hit[1]}，无法放置其中`;
     hit = reason.match(/the parent (\S+) is not a container/);
     if (hit !== null) return `父控件 ${hit[1]} 不是按像素放置子控件的容器`;
+    // the local ('$'-prefixed) parent refusal of Task 5's guard: a drop on a synthetic
+    // container under the pointer plans nothing and says so
+    hit = reason.match(/the parent (\S+) is a local container, so a new control cannot be placed in it/);
+    if (hit !== null) return `不能在局部容器 ${hit[1]} 里新建控件`;
     hit = reason.match(/the parent (\S+) has no drawable area/);
     if (hit !== null) return `父控件 ${hit[1]} 在文件里没有可绘制区域`;
     hit = reason.match(/the drawable area of (.+?) is under (\d+) px in one direction/);
@@ -972,6 +978,17 @@ export function structuralRefusalZh(reason) {
     }
     hit = reason.match(/the file does not create a control called (\S+)/);
     if (hit !== null) return `文件里没有控件 ${hit[1]}`;
+    // the local ('$'-prefixed) container refusals of Task 5, the page's own sentences
+    hit = reason.match(/the control (\S+) is a local container, so it cannot be renamed/);
+    if (hit !== null) return `局部容器 ${hit[1]} 不能改名`;
+    hit = reason.match(/the control (\S+) is a local container, so it cannot be deleted/);
+    if (hit !== null) return `局部容器 ${hit[1]} 不能删除`;
+    hit = reason.match(/the control (\S+) is a local container, so it cannot be reparented/);
+    if (hit !== null) return `局部容器 ${hit[1]} 不能重挂`;
+    hit = reason.match(/the control (\S+) is a local container, so it cannot be reordered/);
+    if (hit !== null) return `局部容器 ${hit[1]} 不能重排`;
+    hit = reason.match(/the parent (\S+) is a local container, so a control cannot be moved into it/);
+    if (hit !== null) return `不能把控件移入局部容器 ${hit[1]}`;
     hit = reason.match(/the callback method (\S+) is referenced at line (\d+), outside/);
     if (hit !== null) {
         return `回调方法 ${hit[1]} 在第 ${hit[2]} 行还有绑定之外的引用，无法决定它的去留`;

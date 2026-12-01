@@ -266,7 +266,11 @@ export function positionOf(control) {
 /**
  * MOVE = canMove(CONTROL) answers whether a gesture may move or resize the control: the file
  * gives it a literal Position (positionOf answers four numbers), a uigridlayout does not place
- * it, and it is neither a uitab nor a uifigure. What a drag may move, a handle may resize -
+ * it, it is neither a uitab nor a uifigure, and its name is not a local container's synthetic
+ * name - '$' plus the file's variable ('$gMain', '$gMain$2'; the parse never answers '$root').
+ * A local name moving is what would write app.$ into the file, so a drag does not start, and
+ * the nudge, the align, the status bar's fields and the inspector's fields all refuse or pass
+ * the control by (Task 5). What a drag may move, a handle may resize -
  * gestures.mjs and canvas.mjs both ask this function, so that the drag and the handles the
  * canvas draws never drift apart (design 9.7: a tab, a grid child and the figure are never
  * moved or resized).
@@ -274,6 +278,7 @@ export function positionOf(control) {
  * Nothing is evaluated; the reading of the Position is positionOf's.
  */
 export function canMove(control) {
+    if (typeof control.name === 'string' && control.name.startsWith('$')) return false;
     if (control.type === 'uitab' || control.type === 'uifigure') return false;
     if (control.gridPlaced === true) return false;
     return positionOf(control) !== null;
