@@ -77,8 +77,11 @@ import { clockOf, skippedReloadMessage } from './sessionValues.mjs';
  *                   is refused by the inspector before it reaches here, and the ordinary path
  *                   refuses it too, for the file holds no such control. The addControl op
  *                   makes no step of the history: Revert and the next save remove the draft.
- *                   The operation comes from makeOp(opened.model, ...) and is always replayed on
- *                   opened.model, never on current(): v1 anchors an operation on the text its line
+ *                   The operation comes from makeOp on the planning model - opened.model,
+ *                   or, for a control a pending rename renamed, the renames-only replay
+ *                   that knows the new name on the opened file's line numbers
+ *                   (modelForPlanning) - and is always replayed on opened.model, never on
+ *                   current(): v1 anchors an operation on the text its line
  *                   holds in the model it was made from (op.expect), so an operation made from the
  *                   edited model would be skipped at the replay. The record's key is
  *                   `${control}:${prop}`, and the prop of a position is 'Position'. An edit that
@@ -357,8 +360,10 @@ export function createSession({ measure = null } = {}) {
     //   currentVersion  getter and setter ACCESSORS - an applied structural op invalidates
     //                   the current-model cache by resetting the version the cache is keyed
     //                   on (a write only, today).
-    //   current         the model as the edits have left it - a pending rename plans the op
-    //                   that follows it on this model (modelForPlanning), not on opened.model.
+    //   current         the model as the edits have left it, for the readers that need the
+    //                   edits applied - the canvas, the commands, the diagnostics. The ops
+    //                   themselves are planned by modelForPlanning, on opened.model or on
+    //                   the renames-only replay, never on this model.
     const ctx = {
         opened: () => opened,
         pending,

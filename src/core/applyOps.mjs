@@ -384,7 +384,15 @@ export function applyOps(model, ops) {
                     `(?<![A-Za-z0-9_])app\\.${escapeRegExpText(op.from)}(?![A-Za-z0-9_])`);
                 const appPattern = new RegExp(
                     `(?<![A-Za-z0-9_])app\\.${escapeRegExpText(op.from)}(?![A-Za-z0-9_])`, 'g');
-                const barePattern = new RegExp(`\\b${escapeRegExpText(op.from)}\\b`, 'g');
+                // A declaration line's name is the first word of its code part - the way
+                // spansInLines found the line - so the rewrite takes that word alone: the
+                // class in the typed column, and in the comment, keeps its own last
+                // identifier even when it spells the control's name (TabGroup, Panel,
+                // Button...), which the whole-word form rewrote together with the name.
+                // A bare old name in a declaration line's trailing comment keeps the old
+                // name too - the comments keep it, D3's rule for the binding comments.
+                const declarationPattern = new RegExp(
+                    `^([ \\t]*)${escapeRegExpText(op.from)}(?![A-Za-z0-9_])`);
                 let outside = 0;
                 for (let n = 1; n <= lines.length && outside === 0; n += 1) {
                     if (owned.has(n)) continue;
@@ -401,7 +409,7 @@ export function applyOps(model, ops) {
                 // token, so the method names and the binding comments keep the old name (D3)
                 for (const n of owned) {
                     lines[n - 1] = found.declarationLines.includes(n)
-                        ? lines[n - 1].replace(barePattern, op.to)
+                        ? lines[n - 1].replace(declarationPattern, `$1${op.to}`)
                         : lines[n - 1].replace(appPattern, `app.${op.to}`);
                 }
                 applied[i] = true;

@@ -402,8 +402,9 @@ export function makeDeleteControl(model, names) {
 // Plan the rename of a control - the owned references only.
 //
 // [null, reason] when the rename cannot be made; [{ kind: 'renameControl', from, to }, ''] when
-// it can. The apply case rewrites, in place, the DECLARATION lines (the bare name, whole word)
-// and every app.<Old> token in the creation block - the creation line, the property and binding
+// it can. The apply case rewrites, in place, the DECLARATION lines (the name at the start of
+// the code part, the class token in the typed column and in the comment left alone) and every
+// app.<Old> token in the creation block - the creation line, the property and binding
 // lines, and the owned read-only lines such as title(app.Old, ...) that the block holds. The
 // callback METHOD names and their binding comments carry no app.<Old> token, so they keep the
 // old name - App Designer's own behaviour (decision D3 of the v2 design), which the op's report

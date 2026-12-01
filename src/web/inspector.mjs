@@ -636,10 +636,15 @@ function displayValue(row, valueText) {
     return valueText;
 }
 
-function stripQuotes(text) {
+// Unwrap exactly ONE pair of wrapping quotes, then the doubled quotes inside become one:
+// the literal '''' (a single quote character) and '''hello' (a quote then hello) round-trip
+// back to themselves through quoteMatlab, while stripping every leading and trailing quote
+// of the old form took pieces of them away and a no-op Enter saved the damaged value.
+export function stripQuotes(text) {
     let s = text;
-    while (s.startsWith("'")) s = s.slice(1);
-    while (s.endsWith("'")) s = s.slice(0, -1);
+    if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
+        s = s.slice(1, -1);
+    }
     return s.replace(/''/g, "'");
 }
 
@@ -670,7 +675,7 @@ function matlabTextFor(row, raw) {
     return text;
 }
 
-function quoteMatlab(text) {
+export function quoteMatlab(text) {
     return `'${text.replace(/'/g, "''")}'`;
 }
 

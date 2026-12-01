@@ -177,20 +177,28 @@ test('a drag onto another panel reparents; a drop within the parent moves as tod
     assert.ok(disk.includes('app.B.Position = [360 250 80 22];'), disk);
 });
 
-test('a panel dropped over its own child refuses, in Chinese on the bar', async (t) => {
+test('a panel dropped over its own child moves within its parent', async (t) => {
     const tool = await startTool({ fixture: 'canvas_app.m' });
     t.after(() => tool.close());
     const root = await tool.page.box('#appRoot');
 
-    // the press lands on the Panel outside C, the release over C: the drop's parent resolves
-    // to the Panel itself, the cycle refusal of makeReparentControl
+    // The press lands on the Panel outside C, the release over C: the release sits inside
+    // the dragged control's own subtree, so the drop is one of 7.8's anywhere-else drops -
+    // the panel moves within the parent it already has, the drag's delta clamped to the
+    // app root. (The v2 form of this test pinned the cycle refusal of makeReparentControl
+    // - the drop resolved to reparent(Panel, Panel) and was refused, so the panel snapped
+    // back - which the bug-fix round's defect 5 ruled the defect; the cycle refusal itself
+    // stays pinned at the core level, opsReparent.test.mjs. Coordinator-adjudicated
+    // adaptation, disclosed with the round's report.)
     const from = screenPoint(root, 170, 120);
     const to = screenPoint(root, 70, 42);
     await tool.page.drag(from.x, from.y, to.x, to.y);
 
     const state = await stateOf(tool);
-    assert.equal(state.dirty, false, 'a refusal queues nothing');
-    assert.equal(state.status, '不能把 Panel 移入它自己或它的子控件 Panel 中');
+    assert.equal(state.controls.find((control) => control.name === 'Panel').parent, 'UIFigure');
+    assert.deepEqual(rectOf(state, 'Panel'), [0, 0, 300, 200]);
+    assert.equal(state.dirty, true, 'the move queued a step');
+    assert.equal(state.status, '', 'no refusal is said');
 });
 
 // ===========================================================================

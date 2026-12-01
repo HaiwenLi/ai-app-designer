@@ -455,7 +455,15 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
     // release lands ON a different container that positions children by pixels becomes the
     // reparent op instead (design 7.8), the same parentUnderPointer machinery the placement
     // uses; a drop anywhere else moves as today, so a panel child dropped on the empty
-    // canvas still moves within its panel.
+    // canvas still moves within its panel. The release over the dragged control's own
+    // subtree of the rows the press caught is one of those anywhere-else drops - the
+    // element followed the pointer, so a panel released over itself, over one of its own
+    // children, or over a grandchild, is a move within the parent it already has, and a
+    // zero delta changes nothing (9.7). The container the drop is compared against is the
+    // control's own pixel container: parentUnderPointer never answers a button group or a
+    // tab group, so a child of one is compared against the first pixel container above it,
+    // and a drop that stayed inside that container moves the child instead of tearing it
+    // out of its group.
     function endDrag(ended, event) {
         translate(ended.movable, [0, 0]);
         if (ended.movable.length === 0) return;
@@ -466,8 +474,9 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         const point = filePoint(event, canvas.getBoundingClientRect(), view.zoom);
 
         if (ended.movable.length === 1) {
+            const name = ended.movable[0].name;
             const hit = selectAt(ended.rows, point);
-            if (hit !== '') {
+            if (hit !== '' && !chainHolds(view.controls, hit, name)) {
                 const rows = view.controls.map((entry) => ({
                     name: entry.name,
                     type: entry.type,
@@ -475,18 +484,11 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
                     shown: entry.type === 'uitab' && entry.onCanvas === true,
                 }));
                 const dropParent = parentUnderPointer(rows, hit);
-                const name = ended.movable[0].name;
                 const model = session.current();
                 const control = model === null ? undefined
                     : model.controls.find((entry) => entry.name === name);
-                // the figure's name, '' and '$root' all name the app root
-                const figure = model === null ? undefined
-                    : model.controls.find((entry) => entry.type === 'uifigure');
-                const own = control === undefined
-                    || control.parent === '' || control.parent === '$root'
-                    || (figure !== undefined && control.parent === figure.name)
-                    ? '' : control.parent;
-                if (control !== undefined && (dropParent === '$root' ? '' : dropParent) !== own) {
+                if (control !== undefined
+                        && (dropParent === '$root' ? '' : dropParent) !== pixelAbove(rows, control)) {
                     const answer = session.reparentControl(name, dropParent);
                     if (answer.ok !== true) say(root, structuralRefusalZh(answer.why));
                     else say(root, dropParent === '$root' ? '已移入 应用根' : `已移入 ${dropParent}`);
@@ -1073,6 +1075,46 @@ function showHandles(root, show) {
         bubbles: true,
         detail: show ? 'show' : 'hide',
     }));
+}
+
+// ===========================================================================
+// Whether NAME stands at or above FROM in the parent chain the CONTROLS hold: the release
+// point sits inside NAME's own subtree of the rows the press caught. The element followed
+// the pointer, so a release over the dragged control, over one of its own children, or
+// over a grandchild, is a move within the parent it already has - never a reparent.
+function chainHolds(controls, from, name) {
+    const seen = new Set();
+    let current = from;
+    while (typeof current === 'string' && current !== '' && current !== '$root'
+            && !seen.has(current)) {
+        seen.add(current);
+        if (current === name) return true;
+        const row = controls.find((entry) => entry.name === current);
+        if (row === undefined) return false;
+        current = row.parent;
+    }
+    return false;
+}
+
+// ===========================================================================
+// The pixel container the CONTROL answers to: the nearest ancestor that positions children
+// by pixels - a panel, or a tab. A button group and a tab group hold no pixel frame of
+// their own, so the walk passes them and answers the container around them; '' answers the
+// app root. parentUnderPointer never answers a group either, so a child of one is compared
+// against THIS, and a drop that stayed inside the container around its group moves the
+// child instead of tearing it out (7.8).
+function pixelAbove(controls, control) {
+    const seen = new Set();
+    let current = control.parent;
+    while (typeof current === 'string' && current !== '' && current !== '$root'
+            && !seen.has(current)) {
+        seen.add(current);
+        const row = controls.find((entry) => entry.name === current);
+        if (row === undefined) return '';
+        if (row.type === 'uipanel' || row.type === 'uitab') return current;
+        current = row.parent;
+    }
+    return '';
 }
 
 // ===========================================================================

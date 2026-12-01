@@ -13,6 +13,7 @@ import { makeOp, makeRenameControl, makeDeleteControl, makeReparentControl, make
 import { rebasedPosition } from '../core/place.mjs';
 import { applyOps } from '../core/applyOps.mjs';
 import { drawableOriginOf } from '../core/drawable.mjs';
+import { parseComponents } from '../core/parseComponents.mjs';
 import { leavesPropertyAsOpened, openedValue, valueWritten, sameValue, renameAppTokens, callbackMethodOf } from './sessionValues.mjs';
 
 // The page's words for an edit a pending structural op invalidates (design 7.6): a property
@@ -122,9 +123,10 @@ export function applyOne(ctx, edit) {
     let after = valueWritten(edit, prop);
 
     // Always planned on the file as opened - except for a control a pending rename has
-    // renamed: opened.model still holds the old name, so the operation is planned on
-    // current(), the model the pending operations replay to. The rename precedes this
-    // record in the pending order, and the replay re-lands the operation the same way.
+    // renamed: opened.model still holds the old name, so the operation is planned on the
+    // renames-only replay, the model that knows the new name on the opened file's line
+    // numbers (modelForPlanning). The rename precedes this record in the pending order,
+    // and the replay re-lands the operation the same way.
     const [op, reason] = makeOp(modelForPlanning(ctx, edit.control), edit.kind, edit.control, arg, valueText);
     if (Array.isArray(op)) return { ok: false, why: reason, change: null };
 
@@ -309,17 +311,26 @@ export function pendingKeyOf(op) {
 
 // The model an operation on CONTROL is planned on: opened.model - unless a pending rename
 // holds the name CONTROL as its `to`, for opened.model does not know the new name yet. In
-// that case the operation is planned on current(), the model the pending operations replay
-// to: the rename op precedes the record in the pending order, so the replay re-lands the
-// operation on the renamed control the same way the planning saw it.
+// that case the operation is planned on the model the pending RENAMES replay to: a rename
+// is an in-place rewrite (no line moves), so that model knows the new name while it keeps
+// the opened file's line numbers, and a line planned on it is shifted once by the earlier
+// line-moving operations of the full replay - never twice. Planning on current(), the model
+// every pending operation replays to, double-shifts instead: its line numbers already count
+// each pending insert and delete, and the replay applies those shifts again, so the
+// expect check fails and the edit is refused (place a control, rename one, then edit the
+// renamed control's text).
 function modelForPlanning(ctx, control) {
+    let renamed = false;
+    const renames = [];
     for (const op of ctx.pending.values()) {
-        if (op !== null && typeof op === 'object' && op.kind === 'renameControl'
-                && op.to === control) {
-            return ctx.current();
+        if (op !== null && typeof op === 'object' && op.kind === 'renameControl') {
+            renames.push(op);
+            if (op.to === control) renamed = true;
         }
     }
-    return ctx.opened().model;
+    if (!renamed) return ctx.opened().model;
+    const [replayed] = applyOps(ctx.opened().model, renames);
+    return parseComponents(replayed.src);
 }
 
 // A pending rename: the page (and the journal replay) plans the operation with
@@ -343,7 +354,8 @@ export function applyRenameControl(ctx, edit) {
     }
     // a control a pending delete holds is on its way out: the rename would skip at the
     // replay, so it refuses at the press. A rename CHAIN folds - the op is planned on
-    // current(), the model the pending renames replay to.
+    // the renames-only replay (modelForPlanning), which knows the earlier rename's new
+    // name on the opened file's line numbers.
     if (pendingDeleteHolds(ctx, edit.from)) {
         return { ok: false, why: PENDING_DELETE_WHY, change: null };
     }
@@ -382,8 +394,8 @@ export function applyRenameControl(ctx, edit) {
     for (const [key, record] of migrated) ctx.pending.set(key, record);
 
     // the pending set changed without the version growing yet (the caller grows it), so
-    // the current model's version-keyed cache is stale within this batch: a record of the
-    // same replay planned on the renamed control reads current() next
+    // the current model's version-keyed cache is stale within this batch - the canvas
+    // and the commands read current() after this, and they must see the renamed model
     ctx.currentVersion = -1;
     ctx.undoStack.length = 0;
     ctx.redoStack.length = 0;

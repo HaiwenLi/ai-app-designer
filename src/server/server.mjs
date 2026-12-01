@@ -319,6 +319,16 @@ export async function startServer({
     }
 
     // --- POST /api/file/:id/save -----------------------------------------------
+    // One save of one path at a time: the sha check, the replace and the entry update are
+    // one critical section, so of two overlapping saves of a path the later answers
+    // FileChanged - it sees the entry the first save left, or (a second entry of the same
+    // path, two tabs of one file) the disk the first save renamed - and a save that
+    // answered ok is the bytes on the disk, or the backup a later ok save took. The GET
+    // route refreshes an entry's bytes and hash outside this section (its own
+    // pre-existing shape): the disk compare inside every save stays the backstop, so the
+    // worst interleave leaves an entry stale against the disk and the next save answers
+    // FileChanged until the page reloads - never a wrong write.
+    const saveQueues = new Map();    // a path -> the tail promise of its saves in flight
     async function routeFileSave(req, res, seg) {
         const entry = files.get(seg[2]);
         if (!entry) return notFound(res);
@@ -327,27 +337,33 @@ export async function startServer({
             throw badRequest();
         }
         if (!isBase64Text(body.bytes)) return sendJson(res, 400, { code: 'BadBytes' });
-        if (body.expectedSha256 !== entry.sha256) {
-            return sendJson(res, 409, { code: 'FileChanged' });
-        }
         const newBytes = Buffer.from(body.bytes, 'base64');
-        const result = await saveAppFile({ path: entry.path, bytes: entry.bytes }, newBytes);
-        if (!result.ok) {
-            if (result.code === 'FileChanged') return sendJson(res, 409, { code: 'FileChanged' });
-            return sendJson(res, 500, {
-                code: 'SaveFailed',
-                step: result.step,
-                message: result.message,
+        const run = async () => {
+            if (body.expectedSha256 !== entry.sha256) {
+                return sendJson(res, 409, { code: 'FileChanged' });
+            }
+            const result = await saveAppFile({ path: entry.path, bytes: entry.bytes }, newBytes);
+            if (!result.ok) {
+                if (result.code === 'FileChanged') return sendJson(res, 409, { code: 'FileChanged' });
+                return sendJson(res, 500, {
+                    code: 'SaveFailed',
+                    step: result.step,
+                    message: result.message,
+                });
+            }
+            entry.bytes = newBytes;
+            entry.sha256 = result.sha256;
+            return sendJson(res, 200, {
+                ok: true,
+                sha256: result.sha256,
+                backupPath: result.backupPath,
+                savedAt: new Date().toISOString(),
             });
-        }
-        entry.bytes = newBytes;
-        entry.sha256 = result.sha256;
-        return sendJson(res, 200, {
-            ok: true,
-            sha256: result.sha256,
-            backupPath: result.backupPath,
-            savedAt: new Date().toISOString(),
-        });
+        };
+        const tail = saveQueues.get(entry.path) ?? Promise.resolve();
+        const mine = tail.then(run, run);
+        saveQueues.set(entry.path, mine.then(() => {}, () => {}));
+        await mine;
     }
 
     // --- POST /api/dialog --------------------------------------------------------

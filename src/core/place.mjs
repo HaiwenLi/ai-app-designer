@@ -349,8 +349,10 @@ export function makeAddControl(model, request) {
 /**
  * NAME = parentUnderPointer(ROWS, HITNAME) answers the parent the rule of 7.3 names
  * for a hit: the uipanel under the pointer; a tab, or anything that lies on a tab, the tab
- * showing there; otherwise the first uipanel among the ancestors of what was hit; otherwise
- * the figure. Never a uigridlayout, never a control that is not a container.
+ * showing there; otherwise the nearest uipanel or tab among the ancestors of what was hit
+ * (a tab ancestor answering the tab its group shows - a button group and a tab group hold
+ * no pixel frame of their own, so the walk passes them); otherwise the figure. Never a
+ * uigridlayout, never a control that is not a container.
  *
  * ROWS are the model's controls - each row carries name, type and parent (rectsOf's rows carry
  * no kind, so the caller passes the controls). The rule reads only the control graph: no
@@ -384,12 +386,17 @@ export function parentUnderPointer(rows, hitName) {
         return showingTabOf(parentRow.parent) || '$root';
     }
 
-    // the first uipanel among the ancestors of what was hit
+    // the nearest pixel container among the ancestors of what was hit: a uipanel
+    // directly, a tab as the tab its group shows. A button group and a tab group hold
+    // no pixel frame of their own, so the walk passes them - a group hosted on a tab
+    // answers that tab, never the figure around it (the tab axis of the rule, without
+    // which a child of such a group resolves every in-tab drop to the app root).
     const seen = new Set([hit.name]);
     let row = parentRow;
     while (row !== undefined && !seen.has(row.name)) {
         seen.add(row.name);
         if (row.type === 'uipanel') return row.name;
+        if (row.type === 'uitab') return showingTabOf(row.parent) || '$root';
         row = rows.find((entry) => entry.name === row.parent);
     }
     return '$root';
