@@ -516,3 +516,31 @@ function cellSizes(text) {
     }
     return sizes.length > 0 ? sizes : [null];    // an empty cell is no size at all
 }
+
+// ===========================================================================
+// SIZES = sizeListLiteral(TEXT) reads the text of a cell that mixes sizes - {25, '1x'} - the
+// form a uigridlayout's RowHeight or ColumnWidth holds in the file, and answers the array of
+// its elements: a number for every finite number, a string for every quoted string. null
+// answers when TEXT is not such a cell - not a cell at all, a cell that never closes (no }
+// anywhere in the text, so a malformed 'RowHeight = {25' is never read as a list), an element
+// that is neither a finite number nor a string, an empty cell, or a cell of strings alone,
+// which is the one form literalInfo already accepts and this function must not claim twice.
+// The parser calls it only after literalInfo refused the text. Nothing is evaluated: the
+// elements are read through cellSizes, the pure reader sizeList uses.
+export function sizeListLiteral(text) {
+    if (typeof text !== 'string') return null;
+    const trimmed = text.trim();
+    if (trimmed === '' || trimmed[0] !== '{') return null;
+    if (!trimmed.includes('}')) return null;      // the cell never closes: no sizes at all
+    const sizes = cellSizes(trimmed);
+    let number = false;
+    for (const size of sizes) {
+        if (typeof size === 'string') continue;
+        if (typeof size === 'number' && Number.isFinite(size)) {
+            number = true;
+            continue;
+        }
+        return null;
+    }
+    return number ? sizes : null;
+}

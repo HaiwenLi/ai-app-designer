@@ -153,9 +153,17 @@ export function bindDiagnostics(root, session, extra = {}) {
 }
 
 // ===========================================================================
+// The sentence of one unowned statement. The two kinds the local containers brought say their
+// own sentences; everything else falls through the kinds it had before.
 function unownedText(entry) {
     const reason = typeof entry.reason === 'string' ? entry.reason : '';
     const tail = UNOWNED_REASON_ZH.get(reason) ?? reason;
+    if (entry.kind === 'unassignedCreation') {
+        return '这条语句创建了控件但没有赋值，保存时原样保留';
+    }
+    if (entry.kind === 'unresolvedParent') {
+        return '这条语句的父容器不是已跟踪的变量或 app 属性，保存时原样保留';
+    }
     if (entry.kind === 'notLiteral') {
         return `这条语句的值不是字面量（${tail}），保存时原样保留`;
     }

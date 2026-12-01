@@ -1,6 +1,8 @@
 // The reader of an app class: no node: import, no DOM, and nothing of a file's text is ever
-// evaluated - no eval, no Function. The text of a value is read by literalInfo.
+// evaluated - no eval, no Function. The text of a value is read by literalInfo, and the size
+// list of a grid row or column by sizeListLiteral.
 import { literalInfo } from './literalInfo.mjs';
+import { sizeListLiteral } from './rectsOf.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
 
 /**
@@ -12,20 +14,25 @@ import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
  *              very array SRC.lines holds, not a copy; the lines joined with src.terminators
  *              give src.text back, line for line.
  *   controls   an array, one entry per control that the file creates inside createComponents:
- *                name            the name of the component, as it is written after 'app.'.
+ *                name            the name of the component, as it is written after 'app.' -
+ *                                or the synthetic name of a local variable's container, '$'
+ *                                plus the variable ('$gMain'), then '$2', '$3' and so on
+ *                                when the variable is assigned again ('$gMain$2').
  *                type            the constructor: 'uifigure', 'uilabel', ...
- *                parent          the name of the parent component, '' for the figure.
+ *                parent          the name of the parent component, '' for the figure. A parent
+ *                                may be a synthetic name.
  *                createLine      the line of the creation statement.
  *                indent          the indentation of the creation line, so that a new line can
  *                                take it.
  *                args            array of the arguments of the creation call, the parent apart:
- *                                name, valueText, isLiteral, literal. A call that uses name and
- *                                value pairs gives the name of the argument, for example
- *                                'Visible' for uifigure('Visible', 'off'). A call that gives
- *                                its arguments by position, for example uibutton(app.Parent,
- *                                'push'), gives the text of the argument as the name when that
- *                                text is a literal string, so that the style of a button and the
- *                                type of an edit field can be found by name.
+ *                                name, valueText, isLiteral, literal, paired. A call that uses
+ *                                name and value pairs gives the name of the argument, for example
+ *                                'Visible' for uifigure('Visible', 'off'), and paired is true.
+ *                                A call that gives its arguments by position, for example
+ *                                uibutton(app.Parent, 'push'), gives the text of the argument as
+ *                                the name when that text is a literal string, so that the style
+ *                                of a button and the type of an edit field can be found by name,
+ *                                and paired is false.
  *                props           array of the properties that were assigned to the control:
  *                                name, valueText, line, isLiteral, literal, assignmentCount.
  *                callbacks       array of the callback bindings: prop, method, line.
@@ -33,10 +40,18 @@ import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
  *                                Layout.Column.
  *                row, column     the numbers of the grid placement. A span is an array, for
  *                                example [1, 2]. NaN when the control has no placement.
+ *                gridSize        null, or the [m, n] size matrix of a uigridlayout creation -
+ *                                two integers of 1 or more, the first argument after the parent.
+ *                                The matrix is never one of args.
  *   unowned    an array, one entry per statement inside createComponents that the tool does not
  *              own: line, endLine, text, kind and reason. The line and the endLine are the span
  *              of the statement, so that a statement over two lines is never split. The text is
- *              the text of the statement.
+ *              the text of the statement. The kinds are 'notLiteral', 'nested', 'block',
+ *              'statement', 'unassignedCreation' - a ui call that nothing is assigned to - and
+ *              'unresolvedParent' - a creation whose parent is neither an app property nor a
+ *              tracked variable. An entry about a local variable's property may carry control,
+ *              the synthetic name of the control the assignment would have gone to; the
+ *              app-bound entries carry no control.
  *   axesLabels an array: control, kind, text and line of the title, xlabel, ylabel and zlabel
  *              calls.
  *   methods    an array: name, startLine, endLine and body of every method of the class except
@@ -50,17 +65,36 @@ import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
  *
  * A statement inside createComponents is one of five things:
  *   a creation    'app.Name = uilabel(app.Parent);' - the figure is the special form
- *                 'app.UIFigure = uifigure(''Visible'',''off'');'
- *   a property    'app.Name.Prop = value;' - only when the value is a literal.
+ *                 'app.UIFigure = uifigure(''Visible'',''off'');' - or 'var = ui...(...)',
+ *                 which names a local variable's container.
+ *   a property    'app.Name.Prop = value;' - only when the value is a literal. The property of
+ *                 a tracked local variable, 'var.Prop = value;', is one too.
  *   a callback    'app.Name.Prop = createCallbackFcn(app, @Method, true);'
  *   an axes label 'title(app.Name, ''text'')', and xlabel, ylabel, zlabel. It is shown on the
- *                 canvas and it is read-only.
- *   unowned       everything else.
+ *                 canvas and it is read-only. The axes may be a tracked local variable.
+ *   unowned       everything else: a ui call that nothing is assigned to, a creation whose
+ *                 parent is neither an app property nor a tracked variable, a statement in a
+ *                 block, a property whose value is not a literal.
  *
  * A property assignment whose value is not a literal - a variable, a call, an expression - is
  * unowned, and so is every statement that stands in a block (if, for, while, switch, try) of
  * createComponents. The icon and the centering of the window are therefore never touched: they
  * are unowned, with the reason that says why.
+ *
+ * A creation that a local variable receives - 'gMain = uigridlayout(mainTab, [3 2]);' - is a
+ * control of the model too: its name is synthetic, '$' plus the variable ('$gMain'), and the
+ * variable's next accepted creation counts one more ('$gMain$2', then '$gMain$3'). The scan
+ * owns a map from the variable name to its latest synthetic name: classifyStatement reads the
+ * map and never writes it, and the createComponents loop sets the map to a creation's name
+ * after it accepts the creation. A property of the variable - 'gMain.RowHeight = {25,
+ * ''1x''};' - and its callback bind to the control the map names now, so a rebind moves the
+ * later properties to the later container. A parent that is a bare tracked variable - 'b =
+ * uibutton(g);' - resolves to the same synthetic name. The synthetic names are the model's
+ * own: a saved line is written with the file's own left-hand side, which fileTokenOf answers.
+ * The name '$root' is a row's name and is never written into parent or name.
+ *
+ * For RowHeight and ColumnWidth alone, a cell that mixes numbers and strings - {25, ''1x''} -
+ * is an owned literal property, read by sizeListLiteral after literalInfo refused the text.
  *
  * A property that is assigned more than once keeps every assignment, each with its own line
  * number. assignmentCount says how many assignments there were and the last assignment is the
@@ -84,7 +118,7 @@ import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
  * Errors:
  *   ParseFailed  the argument is not the object that readAppSource returned.
  *
- * See also readAppSource, literalInfo, serializeModel.
+ * See also readAppSource, literalInfo, sizeListLiteral, serializeModel, fileTokenOf.
  */
 export function parseComponents(src) {
     if (src === null || typeof src !== 'object' ||
@@ -125,23 +159,30 @@ export function parseComponents(src) {
     } else {
         const createStmt = stmts[methodInfo[createIdx].stmtIndex];
         const bodyDepth = createStmt.depthAfter;
+        // the local variables of createComponents: the map holds each variable's latest
+        // synthetic name, and classifyStatement reads it without ever writing it
+        const locals = new Map();
         for (const stmt of stmts) {
             if (stmt.firstLine <= createStmt.firstLine || stmt.lastLine >= createStmt.blockEnd) {
                 continue;
             }
             const topLevel = stmt.depthBefore === bodyDepth;
-            const rec = classifyStatement(stmt, topLevel);
+            const rec = classifyStatement(stmt, topLevel, locals);
             if (rec.kind === 'unowned') {
                 // the span of the statement: the lines it covers, and the lines of the block
                 // it opens
                 const endLine = stmt.opens > 0 ? stmt.blockEnd : stmt.lastLine;
-                unowned.push({
+                const entry = {
                     line: stmt.firstLine,
                     endLine,
                     text: statementText(lines, stmt.firstLine, endLine),
                     kind: rec.unownedKind,
                     reason: rec.reason,
-                });
+                };
+                // a statement of a local variable names the control it would have gone to;
+                // the app-bound entries carry no control
+                if (rec.control !== '') entry.control = rec.control;
+                unowned.push(entry);
             } else if (rec.kind === 'axesLabel') {
                 axesLabels.push({
                     control: rec.name,
@@ -151,6 +192,11 @@ export function parseComponents(src) {
                 });
             } else {
                 records.push(rec);
+                // a local creation names its variable's container: the later properties of
+                // the variable bind to it
+                if (rec.kind === 'creation' && rec.localVar !== '') {
+                    locals.set(rec.localVar, rec.name);
+                }
             }
         }
     }
@@ -171,6 +217,7 @@ export function parseComponents(src) {
             gridPlaced: false,
             row: NaN,
             column: NaN,
+            gridSize: rec.gridSize,
         });
     }
 
@@ -268,6 +315,22 @@ export function parseComponents(src) {
 // An empty property list, with the fields the model promises.
 function emptyProps() {
     return [];
+}
+
+// ===========================================================================
+// TOKEN = fileTokenOf(CONTROLNAME) answers the left-hand side a saved line writes for the
+// control named CONTROLNAME: 'app.UIFigure' for the figure, and the file's own variable for a
+// control the scan named synthetically - '$gMain' and '$gMain$2' both answer 'gMain', for the
+// ordinal is the model's counting and the file never wrote it. The exact name '$root'
+// answers '', for that string is a row's name and never a local variable. Every other name -
+// the app-bound controls - answers '', and their lines keep the 'app.Name' head they already
+// have. Nothing here ever writes 'app.$'.
+export function fileTokenOf(controlName) {
+    if (controlName === 'UIFigure') return 'app.UIFigure';
+    if (controlName === '$root') return '';
+    const local = /^\$([A-Za-z][A-Za-z0-9_]*)(?:\$(\d+))?$/.exec(controlName);
+    if (local === null) return '';
+    return local[1];
 }
 
 // ===========================================================================
@@ -614,23 +677,30 @@ function findMethods(stmts, methodDepths) {
 // Say what one statement inside createComponents is.
 //
 // The kinds are 'creation', 'property', 'callback', 'axesLabel' and 'unowned'. A statement that
-// is not owned carries the kind of unowned it is ('notLiteral', 'nested', 'block' or
-// 'statement') and the reason.
+// is not owned carries the kind of unowned it is ('notLiteral', 'nested', 'block', 'statement',
+// 'unassignedCreation' or 'unresolvedParent') and the reason.
+//
+// LOCALS is the scan's map from a local variable name to its latest synthetic name. It is read
+// here and never written: the loop that calls this function sets the map after it accepts a
+// creation.
 //
 // A property is owned only when its value is a literal, and a statement that stands in a block
 // of createComponents is never owned.
-function classifyStatement(stmt, topLevel) {
+function classifyStatement(stmt, topLevel, locals) {
     const rec = {
         kind: 'unowned',
         name: '',
         type: '',
         parent: '',
+        localVar: '',
+        control: '',
         propName: '',
         valueText: '',
         method: '',
         line: stmt.firstLine,
         endLine: stmt.lastLine,
         args: emptyArgs(),
+        gridSize: null,
         isLiteral: false,
         literal: [],
         unownedKind: 'statement',
@@ -653,12 +723,29 @@ function classifyStatement(stmt, topLevel) {
                 rec.valueText = axesText(args[1]);
                 return rec;
             }
+            // the axes may be a local variable's: the label sits on the control the map
+            // names now
+            const bare = /^\s*([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
+            if (bare !== null && locals.has(bare[1])) {
+                rec.kind = 'axesLabel';
+                rec.name = locals.get(bare[1]);
+                rec.propName = label[1];
+                rec.valueText = axesText(args[1]);
+                return rec;
+            }
         }
     }
 
     // --- an assignment? ---------------------------------------------------------
     let [lhs, rhs, has] = splitAssignment(raw);
     if (!has) {
+        // a ui call that nothing is assigned to creates a control the model never sees: no
+        // variable holds it and no app property does
+        if (/^\s*ui[A-Za-z0-9_]*\s*\(/.test(code)) {
+            rec.unownedKind = 'unassignedCreation';
+            rec.reason = 'the statement creates a control but does not assign it';
+            return rec;
+        }
         if (!topLevel) {
             rec.unownedKind = 'nested';
             rec.reason = 'the statement is inside a block of createComponents';
@@ -673,17 +760,28 @@ function classifyStatement(stmt, topLevel) {
     const call = /^([A-Za-z][A-Za-z0-9_]*)\s*\(/.exec(rhs);
     if (call !== null && call[1].startsWith('ui')) {
         const target = /^app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(lhs);
-        if (target !== null) {
-            let parentName = '';
+        // a variable named root is never tracked: '$root' is the name of the rects' root row,
+        // and no control may take it, so the name falls through every rule below
+        const localTarget = target === null && topLevel && lhs !== 'root'
+            ? /^([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(lhs)
+            : null;
+        if (target !== null || localTarget !== null) {
             const args = callArguments(rhs);
+            let parentName = '';
             if (args.length > 0) {
                 const parent = /^\s*app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
                 if (parent !== null) parentName = parent[1];
+                else {
+                    // a bare tracked variable as the parent: the control sits on the
+                    // container the variable holds now
+                    const bare = /^\s*([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
+                    if (bare !== null && locals.has(bare[1])) parentName = locals.get(bare[1]);
+                }
             }
             let isFigure = false;
             if (parentName !== '') {
                 isFigure = false;
-            } else if (call[1] === 'uifigure' && target[1] === 'UIFigure') {
+            } else if (call[1] === 'uifigure' && target !== null && target[1] === 'UIFigure') {
                 // the figure is the special form of the App Designer style
                 isFigure = true;
             }
@@ -694,26 +792,48 @@ function classifyStatement(stmt, topLevel) {
                     return rec;
                 }
                 rec.kind = 'creation';
-                rec.name = target[1];
+                rec.name = target !== null ? target[1] : syntheticNameOf(localTarget[1], locals);
+                rec.localVar = target !== null ? '' : localTarget[1];
                 rec.type = call[1];
                 rec.parent = parentName;
-                rec.args = creationArgs(rhs, parentName !== '');
+                rec.gridSize = gridSizeOf(rhs, parentName !== '', call[1]);
+                rec.args = creationArgs(rhs, parentName !== '', call[1]);
+                return rec;
+            }
+            if (localTarget !== null) {
+                // a local creation whose parent resolves to nothing is unowned, and the map
+                // does not change
+                rec.unownedKind = 'unresolvedParent';
+                rec.reason = 'the parent is not a tracked variable or an app property';
                 return rec;
             }
         }
     }
 
     // --- a property or a callback ------------------------------------------------
+    let name = '';
     const prop = /^app\.([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?)\s*$/.exec(lhs);
-    if (prop === null) {
+    if (prop !== null) {
+        name = prop[1];
+        rec.propName = prop[2];
+    } else {
+        // a property of a local variable - 'var.Prop', or 'var.Layout.Row' with the one extra
+        // dot - binds to the variable's latest control
+        const localProp = /^([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)?)\s*$/.exec(lhs);
+        if (localProp !== null && locals.has(localProp[1])) {
+            name = locals.get(localProp[1]);
+            rec.propName = localProp[2];
+            rec.control = name;
+        }
+    }
+    if (name === '') {
         if (!topLevel) {
             rec.unownedKind = 'nested';
             rec.reason = 'the statement is inside a block of createComponents';
         }
         return rec;
     }
-    rec.name = prop[1];
-    rec.propName = prop[2];
+    rec.name = name;
     rec.valueText = stripSemicolon(rhs);
 
     if (/^createCallbackFcn\s*\(/.test(rhs)) {
@@ -733,6 +853,17 @@ function classifyStatement(stmt, topLevel) {
     rec.isLiteral = info.isLiteral;
     rec.literal = info.value;
     if (!info.isLiteral) {
+        // for the size lists of a grid alone: a cell that mixes numbers and strings is a
+        // literal the tool owns, though literalInfo refuses it
+        if (topLevel && (rec.propName === 'RowHeight' || rec.propName === 'ColumnWidth')) {
+            const sizes = sizeListLiteral(rec.valueText);
+            if (sizes !== null) {
+                rec.isLiteral = true;
+                rec.literal = sizes;
+                rec.kind = 'property';
+                return rec;
+            }
+        }
         // the icon and the centering of the window are like this: they are kept as they are
         // and never rewritten
         rec.unownedKind = 'notLiteral';
@@ -746,6 +877,42 @@ function classifyStatement(stmt, topLevel) {
     }
     rec.kind = 'property';
     return rec;
+}
+
+// ===========================================================================
+// The synthetic name of the local variable VARNAME's next control: the first accepted binding
+// of the variable is '$' plus the name ('$gMain'), and every later accepted binding counts one
+// more ('$gMain$2', then '$gMain$3'). The map holds the latest synthetic name, and only the
+// creations the scan accepts have set it.
+function syntheticNameOf(varName, locals) {
+    const held = locals.get(varName);
+    if (held === undefined) return '$' + varName;
+    const ordinal = /^\$[A-Za-z][A-Za-z0-9_]*\$(\d+)$/.exec(held);
+    const next = ordinal === null ? 2 : Number(ordinal[1]) + 1;
+    return '$' + varName + '$' + String(next);
+}
+
+// ===========================================================================
+// The size matrix of a uigridlayout creation: the first argument after the parent, when it is
+// '[' two integers of 1 or more, separated by a comma or whitespace, ']'. The matrix is the
+// grid's [m, n], and it is never one of the model's arguments. Any other argument there is
+// null: the creation carries no size matrix.
+function gridSizeOf(call, hasParent, type) {
+    if (type !== 'uigridlayout' || !hasParent) return null;
+    const parts = callArguments(call);
+    if (parts.length < 2) return null;
+    return sizeMatrixOf(parts[1]);
+}
+
+// ===========================================================================
+// The [m, n] of the text of a size matrix, or null when the text is not one.
+function sizeMatrixOf(text) {
+    const matrix = /^\[\s*(\d+)\s*(?:,\s*|\s+)(\d+)\s*\]$/.exec(String(text).trim());
+    if (matrix === null) return null;
+    const m = Number(matrix[1]);
+    const n = Number(matrix[2]);
+    if (m < 1 || n < 1) return null;
+    return [m, n];
 }
 
 // ===========================================================================
@@ -764,30 +931,48 @@ function axesText(argument) {
 // The arguments of a creation call, the parent apart.
 //
 // A call that uses name and value pairs gives the name of the argument and the text of its
-// value. A call that gives its arguments by position gives the text of the argument as the
-// name, when that text is a literal string: the style of a uibutton and the type of a
-// uieditfield are found by that name.
-function creationArgs(call, hasParent) {
+// value, and paired is true. A call that gives its arguments by position gives the text of the
+// argument as the name, when that text is a literal string, and paired is false: the style of
+// a uibutton and the type of a uieditfield are found by that name, so variantOf reads them as
+// it always did. After the parent, an even list that starts with a literal string is all
+// pairs, and an odd list that starts with one is a single positional style word followed by
+// pairs; otherwise the arguments stay positional.
+//
+// TYPE is the constructor's name. A uigridlayout may carry its size matrix as the first
+// argument after the parent; the matrix is the grid's gridSize and is peeled away here, so
+// that it is never one of the model's arguments.
+function creationArgs(call, hasParent, type = '') {
     const args = emptyArgs();
     const parts = callArguments(call);
     if (hasParent && parts.length > 0) parts.shift();
+    if (hasParent && type === 'uigridlayout' && parts.length > 0
+            && sizeMatrixOf(parts[0]) !== null) {
+        parts.shift();
+    }
     if (parts.length === 0) return args;
-    const isPairs = (parts.length % 2 === 0) && isLiteralString(parts[0]);
+    const startsWith = isLiteralString(parts[0]);
+    let isPairs = (parts.length % 2 === 0) && startsWith;
+    // an odd list that starts with a literal string is one positional style word, then pairs
+    const styleFirst = !isPairs && startsWith;
     // a while loop and not a for loop: in a for loop the value of the loop variable is set again
     // at every step, so the step could not be made
     let k = 0;
     while (k < parts.length) {
         let name;
         let valueText;
+        let paired;
         if (isPairs) {
             name = literalName(parts[k]);
             valueText = '';
             if (k < parts.length - 1) valueText = stripSemicolon(parts[k + 1].trim());
+            paired = true;
             k += 2;
         } else {
             name = literalName(parts[k]);
             valueText = stripSemicolon(parts[k].trim());
+            paired = false;
             k += 1;
+            if (styleFirst) isPairs = true;   // the style word was first; the rest are pairs
         }
         const info = literalInfo(valueText);
         args.push({
@@ -795,6 +980,7 @@ function creationArgs(call, hasParent) {
             valueText,
             isLiteral: info.isLiteral,
             literal: info.value,
+            paired,
         });
     }
     return args;
