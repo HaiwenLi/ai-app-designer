@@ -20,6 +20,11 @@ container around it.
 - Sites: `parentUnderPointer` (src/core/place.mjs), `pixelAbove` (src/web/gestures.mjs),
   `makeReparentControl` (src/core/makeOp.mjs), `addControlParentProblem` and
   `reparentParentProblem` (src/core/place.mjs).
+- Re-read 2026-12-01 for local containers. Those five sites are unchanged. A synthetic
+  name is a pixel container only when its type is a uipanel or a uitab; a grid, a button
+  group, and a tab group are still walked past. `addControlParentProblem` and
+  `reparentParentProblem` still recognize only an `app.<Name>` creation, so a synthetic
+  parent does not become legal there. The refusal lives in the Task 5 guards.
 - Pins: tests/core/parentTabChain.test.mjs, tests/core/place.test.mjs,
   tests/e2e/dragReparent.test.mjs, tests/e2e/dragNoReparent.test.mjs,
   tests/e2e/dragSubtree.test.mjs.
@@ -37,8 +42,11 @@ reparent; a drop anywhere else moves as today; a zero delta changes nothing.
 
 ## 3. The parent-field vocabulary
 
-`parseComponents` answers '' for the figure, the figure's name for root-level children,
-the container's name for the rest - never '$root'.
+`parseComponents` answers '' for the figure, the figure's name for a child of the figure,
+and the container's name for anyone else. A container built from a local variable is
+named `$` plus that variable, and `$2`, `$3`, and so on after the variable when that
+variable is assigned again. A parent may be that synthetic name.
+The parse never answers '$root'.
 
 - Sites: `parseComponents` (src/core/parseComponents.mjs); the normalizers that rely on
   it: `endDrag` and `pixelAbove` (src/web/gestures.mjs), `parentUnderPointer`
@@ -55,6 +63,10 @@ which plans on the renames-only replay (the new name on the opened file's line n
 - Sites: `modelForPlanning` (src/web/sessionOps.mjs), `current()` (src/web/session.mjs),
   `applyOne`, `applyRenameControl`, `valueBefore` (src/web/sessionOps.mjs).
 - Pins: tests/web/planningCoordinates.test.mjs, tests/web/sessionRenameEdit.test.mjs.
+- Re-read 2026-12-01 for local containers. The five sites are unchanged. A synthetic
+  name cannot be renamed, so the renames-only replay never has to plan one. A
+  `setProperty` on a synthetic name is planned on opened.model, and `current()` replays
+  it.
 - Known boundary (recorded, the owner's call whether to change): the structural
   planners `applyDeleteControl`, `applyReparentControl`, `applyReorderControl` stay on
   opened.model, so after a pending rename a structural op on the new name refuses with
