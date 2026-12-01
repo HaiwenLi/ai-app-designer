@@ -104,9 +104,9 @@ test('grid placing swaps position for read only grid rows', () => {
     for (const name of ['Row', 'Column']) {
         const row = grid.filter((r) => r.name === name);
         assert.equal(row.length, 1, `the grid table has a ${name} row`);
-        assert.equal(row[0].kind, 'grid');
-        assert.equal(row[0].editable, false, 'grid editing is not part of version 1');
-        assert.ok(row[0].readOnlyReason.includes('grid'));
+        assert.equal(row[0].kind, 'span', 'the grid swaps Position for span rows');
+        assert.equal(row[0].editable, true, 'the span row edits Layout.Row and Layout.Column');
+        assert.equal(row[0].readOnlyReason, '');
     }
     assert.equal(isEditable(grid, 'Text'), true,
         'the other rows of a grid-placed control keep working');
@@ -122,8 +122,9 @@ test('grid placing swaps position for read only grid rows', () => {
     for (const name of ['Row', 'Column']) {
         const row = pg.filter((r) => r.name === name);
         assert.equal(row.length, 1);
-        assert.equal(row[0].kind, 'grid');
-        assert.equal(row[0].editable, false);
+        assert.equal(row[0].kind, 'span');
+        assert.equal(row[0].editable, true);
+        assert.equal(row[0].readOnlyReason, '');
     }
     assert.equal(isEditable(pg, 'Title'), true);
     assert.equal(isEditable(pg, 'FontWeight'), true);

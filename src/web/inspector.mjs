@@ -77,6 +77,8 @@ const SENTENCES_ZH = [
     [/^the method name is a MATLAB keyword$/, '方法名是 MATLAB 的关键字'],
     [/^the method name is not a legal MATLAB identifier$/, '方法名不是合法的 MATLAB 标识符'],
     [/^the method name is empty$/, '方法名为空'],
+    [/^another pending edit splices the same creation line; apply or revert it first$/,
+        '同一创建行已有待应用的编辑，先应用或放弃后再修改'],
     [/^a callback is added with the Add callback button, which writes the binding line and an empty method; it is not edited here$/,
         '回调通过「添加回调」按钮添加，它写入绑定行和一个空方法；不能在此编辑'],
     [/^the control is placed by a grid, and editing the grid is not part of version 1$/,
@@ -351,7 +353,7 @@ function appendRow(parent, control, row, model, controlName, session) {
             ? '应用窗口的位置由文件决定，画布大小由此处显示'
             : reasonToChinese(row.readOnlyReason || reason);
         pv.append(readOnlyNote(displayValue(row, valueText), note));
-    } else if (!propIsLiteral(control, row.name)) {
+    } else if (!propIsLiteral(control, commitProp(row))) {
         pv.append(readOnlyNote(valueText, reasonToChinese('the value is not a literal, so it is read-only')));
     } else if (row.kind === 'bool') {
         pv.append(boolEditor(controlName, row, valueText, session, pv));
@@ -388,7 +390,7 @@ function textEditor(controlName, row, valueText, session, pv) {
         const answer = session.applyEdit({
             kind: 'setProperty',
             control: controlName,
-            prop: row.name,
+            prop: commitProp(row),
             value: matlab,
         });
         if (answer.ok !== true) {
@@ -582,11 +584,23 @@ function rowState(control, row, model) {
         return { valueText: `'${v}'`, assigned: true, readOnly: !row.editable, reason: row.readOnlyReason };
     }
     if (row.name === 'Row' || row.name === 'Column') {
-        const text = row.name === 'Row' ? spanText(control.row) : spanText(control.column);
-        return { valueText: text, assigned: true, readOnly: true, reason: row.readOnlyReason };
+        // the span row edits the cell the file writes: the Layout.Row / Layout.Column line
+        // when the file assigns one (design 7.1), the value's own text as written
+        const layoutProp = commitProp(row);
+        const props = control.props.filter((p) => p.name === layoutProp);
+        if (props.length > 0) {
+            return { valueText: props[props.length - 1].valueText, assigned: true, readOnly: false, reason: '' };
+        }
+        return { valueText: '', assigned: false, readOnly: true, reason: '' };
     }
     const props = control.props.filter((p) => p.name === row.name);
     if (props.length === 0) {
+        // a property the file only sets through the creation line: the pair's value is what
+        // the file wrote, and one that is not a literal is shown read-only by the caller
+        const arg = control.args.find((a) => a.paired && a.name === row.name);
+        if (arg !== undefined) {
+            return { valueText: arg.valueText, assigned: true, readOnly: false, reason: '' };
+        }
         return { valueText: '', assigned: false, readOnly: true, reason: '' };
     }
     const valueText = props[props.length - 1].valueText;
@@ -596,8 +610,11 @@ function rowState(control, row, model) {
 
 function propIsLiteral(control, propName) {
     const props = control.props.filter((p) => p.name === propName);
-    if (props.length === 0) return false;
-    return props[props.length - 1].isLiteral === true;
+    if (props.length > 0) return props[props.length - 1].isLiteral === true;
+    // a property the creation line carries as a pair: the pair's own literalness decides
+    const arg = control.args.find((a) => a.paired && a.name === propName);
+    if (arg !== undefined) return arg.isLiteral === true;
+    return false;
 }
 
 function boundMethod(control, propName) {
@@ -625,6 +642,15 @@ function labelOf(row) {
     return LABELS.get(row.name) ?? row.name;
 }
 
+// The property an edit of ROW commits: the span row shows the cell as 行 and 列, and its
+// edit lands on the Layout.Row / Layout.Column line the file writes (design 7.1). Every
+// other row commits its own property.
+function commitProp(row) {
+    if (row.name === 'Row') return 'Layout.Row';
+    if (row.name === 'Column') return 'Layout.Column';
+    return row.name;
+}
+
 function displayValue(row, valueText) {
     if (row.kind === 'text' || row.kind === 'enum' || row.kind === 'bool') {
         return stripQuotes(valueText);
@@ -648,11 +674,6 @@ export function stripQuotes(text) {
     return s.replace(/''/g, "'");
 }
 
-function spanText(value) {
-    if (value === undefined || value === null || value === '') return '';
-    return String(value);
-}
-
 function colorSwatch(valueText) {
     const info = literalInfo(valueText);
     if (info.isLiteral && typeof info.value === 'string' && info.value.startsWith('#')) {
@@ -672,6 +693,8 @@ function matlabTextFor(row, raw) {
     if (row.kind === 'text') return quoteMatlab(text);
     if (row.kind === 'textlist') return text;
     if (row.kind === 'color') return text;
+    // a span is a number or a [row column] vector, both already MATLAB as typed
+    if (row.kind === 'span') return text;
     return text;
 }
 
@@ -685,6 +708,10 @@ function validateMatlab(row, valueText) {
         return reasonToChinese(`the value is not a literal: ${info.reason}`);
     }
     if (!kindAccepts(row.kind, info.value)) {
+        // the span row says the shape in the page's own words, the row's label 行/列 carried
+        if (row.kind === 'span') {
+            return `属性 ${labelOf(row)} 需要数字或 [行 列] 形式的值`;
+        }
         return `属性 ${row.name} 需要 ${row.kind} 类型的值`;
     }
     return '';
@@ -701,6 +728,13 @@ function kindAccepts(kind, value) {
         case 'color':
             return typeof value === 'string'
                 || (Array.isArray(value) && value.length === 3);
+        // a span: one finite number, or a one-row matrix of two - [2] and [1 2], the shapes
+        // literalInfo answers for `2` and `[1 2]`
+        case 'span':
+            return typeof value === 'number' && Number.isFinite(value)
+                || (Array.isArray(value) && value.length === 1
+                    && Array.isArray(value[0]) && value[0].length === 2
+                    && value[0].every((v) => typeof v === 'number' && Number.isFinite(v)));
         default:
             return true;
     }

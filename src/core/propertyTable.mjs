@@ -7,7 +7,9 @@
  * `uibutton`, `text` for `uieditfield`), never a union.
  *
  * Every row is { name, kind, values, editable, readOnlyReason } where kind is one of
- * 'number', 'text', 'textlist', 'bool', 'color', 'enum', 'callback', 'grid'.
+ * 'number', 'text', 'textlist', 'bool', 'color', 'enum', 'callback', or - for the Row and
+ * Column pair a grid-placed control takes - 'span', the row that edits Layout.Row and
+ * Layout.Column.
  *
  * Deviations from v1 (uid.propertyTable):
  *   - struct rows became plain objects in an array; values is a string array (v1 cellstr).
@@ -103,9 +105,12 @@ function applyGridFlag(rows, isGridPlaced) {
     if (!isGridPlaced) return rows;
     const idx = rows.findIndex((row) => row.name === 'Position');
     if (idx < 0) return rows;
+    // The grid owns the control's place, so the row and the column are the cell's: a span
+    // row edits Layout.Row / Layout.Column through the lines the file already writes
+    // (design 7.1).
     const swap = [
-        makeRow('Row', 'grid', [], false, gridReason()),
-        makeRow('Column', 'grid', [], false, gridReason()),
+        makeRow('Row', 'span', [], true, ''),
+        makeRow('Column', 'span', [], true, ''),
     ];
     if (idx === 0) return [...swap, ...rows.slice(idx + 1)];
     if (idx === rows.length - 1) return [...rows.slice(0, idx), ...swap];
@@ -131,10 +136,6 @@ function callbackReason() {
 
 function styleReason() {
     return '样式在创建时定死；R2021b 的按钮没有 Style 属性，值来自创建行，不能在此修改';
-}
-
-function gridReason() {
-    return 'the control is placed by a grid, and editing the grid is not part of version 1';
 }
 
 // The read-only reasons of the ten new kinds: values the page cannot commit from the page's

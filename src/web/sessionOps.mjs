@@ -130,6 +130,26 @@ export function applyOne(ctx, edit) {
     const [op, reason] = makeOp(modelForPlanning(ctx, edit.control), edit.kind, edit.control, arg, valueText);
     if (Array.isArray(op)) return { ok: false, why: reason, change: null };
 
+    // Two splices of the same creation line cannot ride together: each op is planned from
+    // the line as opened, so a second applied write would put the first edit back away.
+    // The same property folds into its own record under its own key; a different paired
+    // property of the same creation line refuses until the first edit is applied or
+    // reverted. Line equality is the same-creation-line test - an assignment-backed edit
+    // anchors on its own line, and no two records of one control share a line otherwise.
+    if (edit.kind === 'setProperty') {
+        for (const [heldKey, held] of ctx.pending) {
+            if (heldKey === `${edit.control}:${prop}`) continue;
+            if (held.kind !== 'setProperty' || held.control !== edit.control) continue;
+            if (held.line === op.line) {
+                return {
+                    ok: false,
+                    why: 'another pending edit splices the same creation line; apply or revert it first',
+                    change: null,
+                };
+            }
+        }
+    }
+
     if (edit.kind === 'addCallback') {
         after = op.method;
     }

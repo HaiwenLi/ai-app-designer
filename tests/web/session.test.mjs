@@ -234,3 +234,100 @@ test('the journal carries the addControl op and round-trips it through applyEdit
     assert.equal(draft.type, 'uibutton');
     assert.deepEqual(positionOf(draft), [70, 90, 100, 22]);
 });
+
+// ===========================================================================
+// The local containers' edits (cross-review fixes over Task 4): the undo of a spliced pair
+// edit goes back through the pair's own bytes, and a second splice of the same creation
+// line refuses until the first edit is applied - with the fixture local_grid_app.m, the
+// same way the core tests of the splice read it.
+async function openedLocalSession() {
+    const bytes = await fixtureBytes('local_grid_app.m');
+    const session = createSession();
+    session.open({
+        id: 'f1',
+        name: 'local_grid_app.m',
+        bytes,
+        sha256: sha256Hex(bytes).toLowerCase(),
+    });
+    return { session, bytes };
+}
+
+// The line of the model that carries TEXT, or the one that carries FIRST when the edit has
+// gone in - the pins read their lines by their bytes, never by a hardcoded number.
+function lineWith(session, text) {
+    const lines = session.current().lines;
+    const at = lines.findIndex((line) => line.includes(text));
+    return at < 0 ? null : lines[at];
+}
+
+test('undo of a spliced pair edit restores the creation line and drops the record', async () => {
+    const { session } = await openedLocalSession();
+
+    assert.deepEqual(session.applyEdit({
+        kind: 'setProperty', control: '$titleLbl', prop: 'Text', value: "'Renamed'",
+    }), { ok: true });
+    assert.equal(lineWith(session, 'titleLbl = uilabel(gMain'), "            titleLbl = uilabel(gMain, 'Text', 'Renamed');");
+
+    assert.deepEqual(session.undo(), { ok: true });
+    assert.equal(lineWith(session, 'titleLbl = uilabel(gMain'), "            titleLbl = uilabel(gMain, 'Text', 'Title');",
+        'the paired bytes are the undo\'s before-value');
+    assert.equal(session.pending.size, 0, 'nothing stays pending');
+    assert.equal(session.state().dirty, false);
+});
+
+test('undo of an assignment-backed edit still restores its line', async () => {
+    const { session } = await openedLocalSession();
+
+    assert.deepEqual(session.applyEdit({
+        kind: 'setProperty', control: '$titleLbl', prop: 'Layout.Row', value: '2',
+    }), { ok: true });
+    assert.deepEqual(session.undo(), { ok: true });
+    assert.equal(lineWith(session, 'titleLbl.Layout.Row'), '            titleLbl.Layout.Row = 1;');
+    assert.equal(session.pending.size, 0);
+    assert.equal(session.state().dirty, false);
+});
+
+test('a second splice of the same creation line refuses until the first is applied', async () => {
+    const { session } = await openedLocalSession();
+
+    assert.deepEqual(session.applyEdit({
+        kind: 'setProperty', control: '$choice', prop: 'Value', value: "'z'",
+    }), { ok: true });
+    const second = session.applyEdit({
+        kind: 'setProperty', control: '$choice', prop: 'Items', value: "{'a', 'c'}",
+    });
+    assert.equal(second.ok, false, 'the second splice of the creation line refuses');
+    assert.match(second.why, /same creation line/);
+    assert.equal(lineWith(session, 'choice = uidropdown('),
+        "            choice = uidropdown(gMain, 'Items', {'a', 'b'}, 'Value', 'z');",
+        'the refused edit changed nothing, the first splice stands');
+    assert.equal(session.pending.size, 1);
+
+    // the apply flow unblocks it: the save lands the first splice, and the second edit
+    // then goes through the now-saved line
+    const plan = await session.planSave(session.opened.sha256);
+    assert.equal(plan.ok, true);
+    session.markSaved(plan.bytes, session.opened.sha256, new Date(0));
+    assert.equal(session.pending.size, 0);
+    const again = session.applyEdit({
+        kind: 'setProperty', control: '$choice', prop: 'Items', value: "{'a', 'c'}",
+    });
+    assert.equal(again.ok, true, `the follow-up edit succeeds: ${again.why}`);
+    assert.equal(lineWith(session, 'choice = uidropdown('),
+        "            choice = uidropdown(gMain, 'Items', {'a', 'c'}, 'Value', 'z');",
+        'both splices stand on the saved line');
+});
+
+test('two pending edits on different lines do not interfere', async () => {
+    const { session } = await openedLocalSession();
+
+    assert.deepEqual(session.applyEdit({
+        kind: 'setProperty', control: '$gMain', prop: 'RowHeight', value: "{40, '1x'}",
+    }), { ok: true });
+    assert.deepEqual(session.applyEdit({
+        kind: 'setProperty', control: '$gMain', prop: 'Padding', value: '16',
+    }), { ok: true });
+    assert.equal(session.pending.size, 2);
+    assert.equal(lineWith(session, 'gMain.RowHeight = {40'), "            gMain.RowHeight = {40, '1x'};");
+    assert.equal(lineWith(session, 'gMain.Padding'), '            gMain.Padding = 16;');
+});

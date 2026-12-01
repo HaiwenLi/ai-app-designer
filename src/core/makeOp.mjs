@@ -5,6 +5,8 @@ import { propertyTable } from './propertyTable.mjs';
 import { callbackMethodName, MATLAB_KEYWORDS } from './callbackMethodName.mjs';
 import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
+import { fileTokenOf } from './parseComponents.mjs';
+import { sizeListLiteral } from './rectsOf.mjs';
 
 /**
  * [OP, REASON] = makeOp(MODEL, KIND, CONTROLNAME, ARG, VALUETEXT) plans one change to the file
@@ -33,16 +35,19 @@ import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
  * Refused, with a reason:
  *   a value that is not a literal                 ('setProperty')
  *   a control that has no Position line           ('setPosition')
- *   a control that is placed by a grid            ('setPosition', and 'setProperty' of Position or
- *                  Layout.Row/Layout.Column: the grid owns the geometry. The control's other
- *                  literal properties stay editable.)
+ *   a control that is placed by a grid            ('setPosition', and 'setProperty' of Position:
+ *                  the grid owns the geometry. Layout.Row and Layout.Column are ordinary
+ *                  property edits (design 7.1), and the control's other literal properties
+ *                  stay editable.)
  *   a callback property the kind does not have    ('addCallback')
  *   a method name that already exists in the class ('addCallback')
  *   a method name that is not a legal identifier or is a keyword ('addCallback')
  *   a callback that is already bound               ('addCallback')
  *   a property the file never assigns              ('setProperty': an operation is line-anchored, so
- *                  a property without a line has nothing to anchor on; only 'addCallback' inserts
- *                  lines.)
+ *                  a property without a line has nothing to anchor on - unless a paired
+ *                  creation argument carries it, in which case the one value is spliced into
+ *                  the creation line, every other byte of that line staying; only
+ *                  'addCallback' inserts lines.)
  *   a later unowned statement that assigns the same property a value that is not a literal: the
  *                  real app writes a literal UIFigure.Position and then centers it with round(...),
  *                  so editing the literal would not move the window.
@@ -110,53 +115,240 @@ export function makeOp(model, kind, controlName, arg, valueText) {
 }
 
 // ===========================================================================
-// Plan the rewrite of the last assignment of a property.
+// Plan the rewrite of a property's value. The written line keeps the file's own shape: the
+// last assignment's line with the left-hand side the file itself uses - the variable head a
+// local container's file writes, `app.Name` for an app-bound control - or, when the file
+// assigns the property nowhere and the creation call carries it as a name-value pair, a
+// splice of that one pair into the creation line, every other byte of the line staying.
+// Nothing of a value's text is ever evaluated.
 function makeSetProperty(model, control, propName, valueText) {
     let op = [];
     let reason = '';
     propName = asChar(propName);
+    valueText = asChar(valueText).trim();
 
+    // The size lists of a grid ({25, '1x'} and kin) are literals for RowHeight and
+    // ColumnWidth, the way parseComponents reads them; literalInfo refuses a mixed cell.
     const info = literalInfo(valueText);
-    if (!info.isLiteral) {
+    if (!info.isLiteral && !isSizeListProp(propName, valueText)) {
         reason = `the value is not a literal: ${info.reason}`;
         return [op, reason];
     }
 
-    // A grid decides the geometry of its children; Position and Row/Column are read-only in
-    // version 1 (design section 7.6). The control's other literal properties stay editable.
-    if (control.gridPlaced && ['Position', 'Layout.Row', 'Layout.Column'].includes(propName)) {
-        reason = `the control ${control.name} is placed by a grid, so its Position and Row/Column are read-only in version 1`;
+    // A grid decides where its child stands, so its Position stays the grid's (design 7.1);
+    // Layout.Row and Layout.Column are the cell, and edit like any other property.
+    if (control.gridPlaced && propName === 'Position') {
+        reason = `the control ${control.name} is placed by a grid, so its Position is read-only`;
         return [op, reason];
     }
 
     const props = control.props.filter((prop) => prop.name === propName);
+    // the line the operation anchors on: the last assignment, or the creation line a pair
+    // splice rewrites - by line number, never by matching text
+    const line = props.length === 0
+        ? control.createLine
+        : Math.max(...props.map((prop) => prop.line));
+
     if (props.length === 0) {
-        reason = `the control ${control.name} has no line that assigns the property ${propName}, so there is no line to anchor the operation on`;
-        return [op, reason];
+        const spliced = spliceCreationPair(model, control, propName, valueText);
+        if (spliced === null) {
+            reason = `the control ${control.name} has no line that assigns the property ${propName}, so there is no line to anchor the operation on`;
+            return [op, reason];
+        }
+        op = spliced;
+    } else {
+        const expect = model.lines[line - 1];
+        op = {
+            kind: 'setProperty',
+            control: control.name,
+            prop: propName,
+            line,
+            expect,
+            text: /^[ \t]*/.exec(expect)[0] +
+                `${headOf(control.name)}.${propName} = ${valueText};` +
+                trailingComment(expect),
+            method: '',
+        };
     }
 
-    // the last assignment by line number, never by matching text
-    const line = Math.max(...props.map((prop) => prop.line));
     const later = laterUnownedAssignment(model, control.name, propName, line);
     if (later !== 0) {
         reason = `a later statement (line ${later}) assigns ${control.name}.${propName} a value that is not a literal, so this edit could be overridden at run time`;
-        return [op, reason];
+        return [[], reason];
     }
-    const expect = model.lines[line - 1];
-    const text = /^[ \t]*/.exec(expect)[0] +
-        `app.${control.name}.${propName} = ${asChar(valueText).trim()};` +
-        trailingComment(expect);
+    return [op, reason];
+}
 
-    op = {
+// ===========================================================================
+// The left-hand side's head of a written line: the file's own token when the control has one
+// (a local container's variable, or the figure), app.NAME otherwise - never the app.$
+// spelling, which no MATLAB file can carry.
+function headOf(controlName) {
+    const token = fileTokenOf(controlName);
+    return token !== '' ? token : `app.${controlName}`;
+}
+
+// ===========================================================================
+// True when PROPNAME is one of the grid's size lists and VALUETEXT parses as one.
+// Exported for sessionValues, whose value reader must find the same pairs the splice does.
+export function isSizeListProp(propName, valueText) {
+    if (propName !== 'RowHeight' && propName !== 'ColumnWidth') return false;
+    return sizeListLiteral(valueText) !== null;
+}
+
+// ===========================================================================
+// The setProperty op that splices VALUETEXT into the creation line's own 'PROPNAME' pair -
+// the pair whose value the scanner read as a literal (or as a size list, for the grid's
+// size lists) - or null: no such pair, or bytes the scan cannot match. The pair is found
+// by its position, the way the scanner read the arguments, never by the name bytes alone:
+// a name sits where a name slot sits, and a value that merely reads the same never takes
+// it. The op anchors on the creation line and rewrites it with the indent, the head, the
+// other arguments and the terminator kept; only the one value's bytes change.
+function spliceCreationPair(model, control, propName, valueText) {
+    const argIndex = control.args.findIndex((arg) => arg.paired && arg.name === propName &&
+        (arg.isLiteral === true || isSizeListProp(propName, arg.valueText)));
+    if (argIndex < 0) return null;
+    const expect = model.lines[control.createLine - 1];
+    const tail = trailingComment(expect);
+    const code = expect.slice(0, expect.length - tail.length);
+    const indent = /^[ \t]*/.exec(code)[0];
+    const spans = lineCallArgs(code, indent.length);
+    if (spans === null) return null;
+    // the line's own arguments carry the model's: a paired argument takes the name's span
+    // and the value's span, a positional one its single span, in order, behind the parent
+    // (and a peeled size matrix) that the call carries but the model does not
+    let spanCount = 0;
+    for (const arg of control.args) spanCount += arg.paired === true ? 2 : 1;
+    const offset = spans.length - spanCount;
+    if (offset < 0) return null;
+    let at = offset;
+    for (let k = 0; k < argIndex; k += 1) at += control.args[k].paired === true ? 2 : 1;
+    const name = spans[at];
+    const value = spans[at + 1];
+    if (name === undefined || value === undefined) return null;
+    if (!isNameSpan(code, name, propName)) return null;
+    const text = spliceValueSpan(code, tail, value, control.args[argIndex].valueText, valueText);
+    if (text === null) return null;
+    return {
         kind: 'setProperty',
         control: control.name,
         prop: propName,
-        line,
+        line: control.createLine,
         expect,
         text,
         method: '',
     };
-    return [op, reason];
+}
+
+// ===========================================================================
+// The spans of the creation call's own arguments on the line CODE (without its comment
+// tail): each argument between the call's parentheses, at the commas of the call's own
+// depth - or null when the line carries no call, a bracket before it, or an unclosed one.
+// A quote starts a string unless it transposes.
+function lineCallArgs(code, from) {
+    const spans = [];
+    let depth = 0;
+    let last = '';
+    let start = -1;
+    let k = from;
+    while (k < code.length) {
+        const c = code[k];
+        if (c === "'") {
+            if (isTransposeChar(last)) {
+                last = c;
+                k += 1;
+                continue;
+            }
+            const close = endOfString(code, k);
+            if (close < 0) return null;
+            last = "'";
+            k = close + 1;
+            continue;
+        }
+        if (c === '(') {
+            if (depth === 0) start = k + 1;
+            depth += 1;
+            last = c;
+            k += 1;
+            continue;
+        }
+        if (c === '{' || c === '[') {
+            if (depth === 0) return null;      // nothing of a creation stands before the call
+            depth += 1;
+            last = c;
+            k += 1;
+            continue;
+        }
+        if (c === ')') {
+            if (depth === 0) return null;
+            if (depth === 1) {
+                spans.push({ start, end: k });
+                return spans;
+            }
+            depth -= 1;
+            last = c;
+            k += 1;
+            continue;
+        }
+        if (c === '}' || c === ']') {
+            if (depth === 0) return null;
+            depth -= 1;
+            last = c;
+            k += 1;
+            continue;
+        }
+        if (c === ',' && depth === 1) {
+            spans.push({ start, end: k });
+            start = k + 1;
+            last = c;
+            k += 1;
+            continue;
+        }
+        if (c !== ' ' && c !== '\t') last = c;
+        k += 1;
+    }
+    return null;
+}
+
+// ===========================================================================
+// True when the span SPAN of CODE reads as the quoted string NAME - the way the scanner
+// names a pair: a literal string and nothing else.
+function isNameSpan(code, span, propName) {
+    const trimmed = code.slice(span.start, span.end).trim();
+    if (trimmed === '' || trimmed[0] !== "'") return false;
+    const info = literalInfo(trimmed);
+    return info.isLiteral && info.value === propName;
+}
+
+// ===========================================================================
+// The line CODE (without its comment tail) with the span SPAN's value replaced by NEWVALUE
+// - or null: bytes that are not exactly what the scanner read (OLDTEXT). Only the trimmed
+// value span changes.
+function spliceValueSpan(code, tail, span, oldText, newValue) {
+    const raw = code.slice(span.start, span.end);
+    const trimmed = raw.trim();
+    if (trimmed !== oldText.trim()) return null;
+    const lead = raw.length - raw.trimStart().length;
+    const at = span.start + lead;
+    return code.slice(0, at) + newValue + code.slice(at + trimmed.length) + tail;
+}
+
+// ===========================================================================
+// The index of the quote that closes the string whose opening quote is at FROM, or -1: the
+// doubled quotes inside stay in the string.
+function endOfString(code, from) {
+    let k = from + 1;
+    while (k < code.length) {
+        if (code[k] === "'") {
+            if (k + 1 < code.length && code[k + 1] === "'") {
+                k += 2;
+                continue;
+            }
+            return k;
+        }
+        k += 1;
+    }
+    return -1;
 }
 
 // ===========================================================================
@@ -753,19 +945,30 @@ function controlVariant(control) {
 // anchors on overrides the edit at run time: the real app writes app.UIFigure.Position = [100 100
 // 1193 962] at line 806 and centers it with a non-literal round(...) call at lines 1193-1194, so
 // an edit of line 806 would change the file and never the window. The scan looks for the
-// statement's own line - app.Name.Prop = - and not for a read such as fp =
-// app.UIFigure.Position; or a comparison.
+// statement's own line - app.Name.Prop = -, and for a synthetic control the variable head the
+// file writes - gMain.Prop = -, the spelling app.$ never takes - and not for a read such as
+// fp = app.UIFigure.Position; or a comparison.
 //
 // 0 when there is no such line (v1 answered []).
 function laterUnownedAssignment(model, controlName, propName, afterLine) {
     if (model === null || typeof model !== 'object' || !Array.isArray(model.unowned)) return 0;
-    const pattern = new RegExp(`^[ \\t]*app\\.${escapeRegExpText(controlName)}\\.${escapeRegExpText(propName)}[ \\t]*=[^=]`);
+    const heads = [escapeRegExpText(`app.${controlName}.`)];
+    // a local container's file writes its own variable head, so the same check runs against
+    // the token head too
+    const token = fileTokenOf(controlName);
+    if (token !== '' && token !== `app.${controlName}`) {
+        heads.push(escapeRegExpText(`${token}.`));
+    }
+    const patterns = heads.map((head) => new RegExp(`^[ \\t]*${head}${escapeRegExpText(propName)}[ \\t]*=[^=]`));
     for (const statement of model.unowned) {
         if (typeof statement.text !== 'string' || typeof statement.line !== 'number') continue;
         if (statement.line <= afterLine) continue;
+        // an unowned statement of a local variable names the control it would have gone to,
+        // so a later binding's statements never shadow an earlier control's lines
+        if (statement.control !== undefined && statement.control !== controlName) continue;
         const parts = statement.text.split('\n');
         for (let k = 0; k < parts.length; k += 1) {
-            if (pattern.test(parts[k])) {
+            if (patterns.some((pattern) => pattern.test(parts[k]))) {
                 let hit = statement.line + k;
                 if (typeof statement.endLine === 'number') hit = Math.min(hit, statement.endLine);
                 return hit;

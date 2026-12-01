@@ -31,6 +31,9 @@ test('the inspector maps the makeOp refusal sentences whole', () => {
     assert.equal(inspectorZh('the method name is not a legal MATLAB identifier'),
         '方法名不是合法的 MATLAB 标识符');
     assert.equal(inspectorZh('the method name is empty'), '方法名为空');
+    assert.equal(
+        inspectorZh('another pending edit splices the same creation line; apply or revert it first'),
+        '同一创建行已有待应用的编辑，先应用或放弃后再修改');
 });
 
 test('the inspector maps the read-only reasons of the property table', () => {

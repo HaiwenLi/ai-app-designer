@@ -112,11 +112,12 @@ test('make op refuses unsafe operations', async () => {
     assert.notEqual(reason, '');
     assert.match(reason, /grid/);
 
-    // the geometry of a grid-placed control is read-only, its other properties stay editable
+    // the row of a grid-placed control is an ordinary property edit (design 7.1), the
+    // Position refusal above keeps its sentence, and the other properties stay editable
     [op, reason] = makeOp(m, 'setProperty', 'TagLabel', 'Layout.Row', '2');
-    assert.equal(op.length, 0);
-    assert.notEqual(reason, '');
-    assert.match(reason, /read-only/);
+    assert.notEqual(op.length, 0);
+    assert.equal(reason, '');
+    assert.ok(op.text.includes('app.TagLabel.Layout.Row = 2'), op.text);
     [op, reason] = makeOp(m, 'setProperty', 'TagLabel', 'Text', "'tag'");
     assert.notEqual(op.length, 0, 'an ordinary property of a grid-placed control is editable');
     assert.equal(reason, '');

@@ -4,6 +4,7 @@
 // parameter - no session state, no DOM - so session.mjs and sessionOps.mjs import them as
 // they are.
 import { positionOf } from '../core/rectsOf.mjs';
+import { isSizeListProp } from '../core/makeOp.mjs';
 
 // ===========================================================================
 // Whether an edit leaves the property as the opened model has it. The values are compared, never
@@ -75,13 +76,20 @@ export function renameAppTokens(text, from, to) {
 }
 
 // ===========================================================================
-// The value text of the last literal assignment of a property, or null.
+// The value text of the last literal assignment of a property - or, when the file assigns
+// the property nowhere, the bytes of the creation pair that carries it, the same pair the
+// splice finds (a literal, or a size list for the grid's size lists) - or null. The undo's
+// before-value and the leaves-as-opened check read the same source: what the splice can
+// write back is exactly what this answers.
 export function valueTextOf(control, name) {
     let text = null;
     for (const prop of control.props) {
         if (prop.name === name && prop.isLiteral) text = prop.valueText;
     }
-    return text;
+    if (text !== null) return text;
+    const pair = control.args.find((arg) => arg.paired && arg.name === name &&
+        (arg.isLiteral === true || isSizeListProp(name, arg.valueText)));
+    return pair === undefined ? null : pair.valueText;
 }
 
 // ===========================================================================

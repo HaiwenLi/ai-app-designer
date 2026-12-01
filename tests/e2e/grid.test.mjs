@@ -76,11 +76,10 @@ test('a click selects a placed control and a drag refuses with the sentence', as
     const row = await tool.page.evaluate(`(() => {
         const el = document.querySelector('#inspector [data-insp-prop="Row"]');
         return el === null ? null
-            : { value: el.querySelector('.ro')?.textContent ?? '', text: el.textContent };
+            : { value: el.querySelector('input[data-insp-editor="Row"]')?.value ?? '', text: el.textContent };
     })()`);
-    assert.ok(row !== null, 'the inspector holds the read-only grid rows');
-    assert.equal(row.value, '1');
-    assert.ok(row.text.includes('由网格布局放置'), row.text);
+    assert.ok(row !== null, 'the inspector holds the grid row');
+    assert.equal(row.value, '1', 'the 行 field shows the cell the file writes');
 
     await dragRect(tool, root, LBL_RECT, 10, 10);
     const state = await stateOf(tool);
