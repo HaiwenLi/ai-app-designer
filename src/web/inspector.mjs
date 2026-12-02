@@ -103,6 +103,13 @@ const SENTENCES_ZH = [
     // applyEdit hands this reason to the page, so the entry is live
     [/^the control (\S+) is a local container, so it cannot gain a callback$/,
         '局部容器 $1 不能添加回调'],
+    // the auto-placement refusals of slice A's guard (Task 6): the Layout edit has no line
+    // to anchor on by definition, and the Position (when the file writes one) is not the
+    // rectangle the page places with - (\S+) is the name, so a '$' name matches
+    [/^the control (\S+) is auto-placed by MATLAB, so the file has no Layout line to edit$/,
+        '控件 $1 由 MATLAB 自动放置，没有可编辑的 Layout 行'],
+    [/^the control (\S+) is auto-placed by MATLAB, so its Position cannot be edited$/,
+        '控件 $1 由 MATLAB 自动放置，位置不能在此修改'],
 ];
 
 // The tails of `the value is not a literal: <tail>` - literalInfo's own words, which the

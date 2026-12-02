@@ -286,6 +286,9 @@ export function canMove(control) {
     if (typeof control.name === 'string' && control.name.startsWith('$')) return false;
     if (control.type === 'uitab' || control.type === 'uifigure') return false;
     if (control.gridPlaced === true) return false;
+    // an auto-placed child's place is its grid's (slice A): no drag, even when the file
+    // writes a Position on it
+    if (control.autoPlaced === true) return false;
     return positionOf(control) !== null;
 }
 

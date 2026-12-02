@@ -226,6 +226,10 @@ export function reasonToChinese(reason) {
     // belt as the shape refusal below
     const localPosition = reason.match(/^the control (\S+) is a local container, so its Position cannot be edited$/);
     if (localPosition !== null) return `局部容器 ${localPosition[1]} 的位置不能在此修改`;
+    // the auto-placement Position refusal (slice A, Task 6): the same sentence the drag
+    // refusal says, mapped the way the local container's Position refusal above is
+    const autoPosition = reason.match(/^the control (\S+) is auto-placed by MATLAB, so its Position cannot be edited$/);
+    if (autoPosition !== null) return `控件 ${autoPosition[1]} 由 MATLAB 自动放置，位置不能在此修改`;
     if (reason.includes('not a finite number') || reason.includes('four finite numbers')) {
         return REFUSAL_NUMBER;
     }

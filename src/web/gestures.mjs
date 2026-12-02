@@ -907,6 +907,10 @@ function resizedRect(row, handle, rounded, clamped) {
 // same sentence.
 export function refusalFor(controls) {
     if (controls.some((control) => control.type === 'uitab')) return '选项卡不能拖动';
+    // an auto-placed child's drag refusal (slice A): the auto sentence names the first
+    // such control, before the gridPlaced sentence
+    const auto = controls.find((control) => control.autoPlaced === true);
+    if (auto !== undefined) return `控件 ${auto.name} 由 MATLAB 自动放置，位置不能在此修改`;
     if (controls.some((control) => control.gridPlaced === true)) return '此控件由网格布局放置';
     return '此控件没有 Position 行，不能拖动';
 }

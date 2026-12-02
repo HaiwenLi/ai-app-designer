@@ -123,6 +123,28 @@ test('the local container callback refusal maps on the inspector', () => {
         '局部容器 $innerBtn 不能添加回调');
 });
 
+// The auto-placement sentences of slice A (Task 6), whole on the inspector's net, the
+// Position sentence on the status bar's too, and the Task-5 read-only note passing
+// through the inspector as it is (it is already Chinese).
+test('the auto-placement sentences map whole', () => {
+    assert.equal(
+        inspectorZh('the control One is auto-placed by MATLAB, so the file has no Layout line to edit'),
+        '控件 One 由 MATLAB 自动放置，没有可编辑的 Layout 行');
+    const position = 'the control One is auto-placed by MATLAB, so its Position cannot be edited';
+    assert.equal(inspectorZh(position), '控件 One 由 MATLAB 自动放置，位置不能在此修改');
+    assert.equal(statusbarZh(position), '控件 One 由 MATLAB 自动放置，位置不能在此修改');
+    assert.equal(inspectorZh('MATLAB 自动放置，文件中没有 Layout 行'),
+        'MATLAB 自动放置，文件中没有 Layout 行');
+    // the '$' name rides the same mappings: (\S+) is the name group, as for the local
+    // container's entries - a (\w+)-style pattern regression would survive the One
+    // assertions above and must die here
+    assert.equal(
+        inspectorZh('the control $autoA is auto-placed by MATLAB, so the file has no Layout line to edit'),
+        '控件 $autoA 由 MATLAB 自动放置，没有可编辑的 Layout 行');
+    const dollarPosition = 'the control $autoA is auto-placed by MATLAB, so its Position cannot be edited';
+    assert.equal(statusbarZh(dollarPosition), '控件 $autoA 由 MATLAB 自动放置，位置不能在此修改');
+});
+
 test('the commands map the port reasons, the applyEdits sentence, and default to Chinese', () => {
     assert.equal(commandsZh('the selected controls are in different parents'), '所选控件不在同一个父控件中');
     assert.equal(commandsZh('a selected control is placed by a grid'), '此控件由网格布局放置');

@@ -492,7 +492,10 @@ export function applyOps(model, ops) {
                 }
 
                 // the Position line: the LAST assignment inside the creation block, by line
-                // number - the line the rebase rewrites
+                // number - the line the rebase rewrites. An auto-placed child has no Position
+                // line of its own (slice A): nothing is skipped for one and no Position line
+                // is rewritten or added - the creation-line parent splice below is the whole
+                // edit.
                 const positionPattern = new RegExp(
                     `^([ \\t]*app\\.${escapeRegExpText(op.name)}\\.Position[ \\t]*=[ \\t]*)`
                         + '\\[[^\\]]*\\]([ \\t]*;.*)$');
@@ -500,19 +503,23 @@ export function applyOps(model, ops) {
                 for (let n = found.blockStart; n <= found.blockEnd; n += 1) {
                     if (positionPattern.test(lines[n - 1])) positionLine = n;
                 }
-                if (positionLine === 0) {
+                const autoSplice = control.autoPlaced === true;
+                if (positionLine === 0 && !autoSplice) {
                     noteSkip(skipped, applied, i + 1,
                         `the control ${op.name} has no Position line in the file as it stands `
                             + 'now, so the whole operation is skipped');
                     break;
                 }
-
-                // the rebase: the old Position through the root frame, then into the new
-                // parent's drawable frame - the same frames the canvas draws with
-                const [position, frameReason] = rebasedPosition(model, op.name, op.parent);
-                if (position === null) {
-                    noteSkip(skipped, applied, i + 1, frameReason);
-                    break;
+                let position = null;
+                if (positionLine !== 0 && !autoSplice) {
+                    // the rebase: the old Position through the root frame, then into the new
+                    // parent's drawable frame - the same frames the canvas draws with
+                    const [rebased, frameReason] = rebasedPosition(model, op.name, op.parent);
+                    if (rebased === null) {
+                        noteSkip(skipped, applied, i + 1, frameReason);
+                        break;
+                    }
+                    position = rebased;
                 }
 
                 // the creation line's parent argument, the first app.<...> of the call: the op
@@ -533,8 +540,10 @@ export function applyOps(model, ops) {
                 }
                 lines[found.createLine - 1] = lines[found.createLine - 1].replace(
                     creationPattern, `$1app.${newArg}$2`);
-                lines[positionLine - 1] = lines[positionLine - 1].replace(
-                    positionPattern, `$1${positionText(position)}$2`);
+                if (position !== null) {
+                    lines[positionLine - 1] = lines[positionLine - 1].replace(
+                        positionPattern, `$1${positionText(position)}$2`);
+                }
                 applied[i] = true;
                 break;
             }

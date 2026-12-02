@@ -153,6 +153,21 @@ function makeSetProperty(model, control, propName, valueText) {
         return [op, reason];
     }
 
+    // An auto-placed child's place is MATLAB's (slice A): the file has no Layout line to
+    // edit, and its Position (when the file writes one) is not the rectangle the page
+    // places with - both edits refuse before the no-line path; a Text edit still goes
+    // through.
+    if (control.autoPlaced === true) {
+        if (propName === 'Layout.Row' || propName === 'Layout.Column') {
+            reason = `the control ${control.name} is auto-placed by MATLAB, so the file has no Layout line to edit`;
+            return [op, reason];
+        }
+        if (propName === 'Position') {
+            reason = `the control ${control.name} is auto-placed by MATLAB, so its Position cannot be edited`;
+            return [op, reason];
+        }
+    }
+
     const props = control.props.filter((prop) => prop.name === propName);
     // the line the operation anchors on: the last assignment, or the creation line a pair
     // splice rewrites - by line number, never by matching text
@@ -371,6 +386,14 @@ function makeSetPosition(model, control, pos) {
     // a local container's Position is not editable (Task 5): no op may write app.$ into the file
     if (isLocalName(control.name)) {
         reason = `the control ${control.name} is a local container, so its Position cannot be edited`;
+        return [op, reason];
+    }
+
+    // an auto-placed child's place is its grid's (slice A): the Position line the file may
+    // write is not the rectangle the page places with, so the edit refuses before the
+    // finite-numbers check
+    if (control.autoPlaced === true) {
+        reason = `the control ${control.name} is auto-placed by MATLAB, so its Position cannot be edited`;
         return [op, reason];
     }
 
@@ -797,18 +820,22 @@ export function makeReparentControl(model, name, parent) {
 
     // the Position line, the last assignment by line number, never by matching text - the line
     // the apply rewrites; a later unowned statement that assigns it would override the rebase
-    // at run time, as for makeSetPosition
-    const positionProps = control.props.filter((prop) => prop.name === 'Position');
-    if (positionProps.length === 0) {
-        reason = `the control ${name} has no Position line`;
-        return [op, reason];
-    }
-    const line = Math.max(...positionProps.map((prop) => prop.line));
-    const later = laterUnownedAssignment(model, name, 'Position', line);
-    if (later !== 0) {
-        reason = `a later statement (line ${later}) assigns ${name}.Position a value that is `
-            + 'not a literal, so this edit could be overridden at run time';
-        return [op, reason];
+    // at run time, as for makeSetPosition. An auto-placed child has no Position line of its
+    // own (slice A): the reparent is the creation-line parent splice alone, so this whole
+    // Position block does not apply to one.
+    if (control.autoPlaced !== true) {
+        const positionProps = control.props.filter((prop) => prop.name === 'Position');
+        if (positionProps.length === 0) {
+            reason = `the control ${name} has no Position line`;
+            return [op, reason];
+        }
+        const line = Math.max(...positionProps.map((prop) => prop.line));
+        const later = laterUnownedAssignment(model, name, 'Position', line);
+        if (later !== 0) {
+            reason = `a later statement (line ${later}) assigns ${name}.Position a value that is `
+                + 'not a literal, so this edit could be overridden at run time';
+            return [op, reason];
+        }
     }
 
     // the new parent, and the accepting set
@@ -900,8 +927,10 @@ export function makeReorderControl(model, name, direction) {
     }
 
     // a control with no Position line of its own has no place of its own to order - a tab's
-    // place is its group's, the standing words
-    if (!control.props.some((prop) => prop.name === 'Position')) {
+    // place is its group's, the standing words. An auto-placed child has no Position line
+    // by definition (slice A), and it still orders: its place IS the creation sequence, so
+    // the move re-places it.
+    if (!control.props.some((prop) => prop.name === 'Position') && control.autoPlaced !== true) {
         reason = `the control ${name} has no Position line`;
         return [op, reason];
     }
