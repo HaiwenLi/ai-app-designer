@@ -47,6 +47,28 @@ test('the literal parser accepts the literals', () => {
     assert.equal(literalInfo('13').reason, '', 'a literal has no reason');
 });
 
+test('a value that spans a continuation line answers its numbers', () => {
+    // The reader joins a statement that spans a `...` continuation, and the joined text of the
+    // value keeps the line break between the two physical lines. The scan between the numbers
+    // of a matrix must step over that line break the way it steps over a space.
+    const info = literalInfo('[1 2; \n 3 4]');
+    assert.ok(info.isLiteral);
+    assert.deepEqual(info.value, [[1, 2], [3, 4]], 'the literal is the four numbers');
+});
+
+test('the numbers answer what Number answers', () => {
+    // Number reads a plain decimal form exactly, where the hand parse can drift one ulp across
+    // the exponent. The hand parse stays only for what Number refuses; Inf and NaN answer
+    // through their own named arm, which Number cannot express.
+    assert.equal(literalInfo('1.23e-5').value, Number('1.23e-5'));
+    assert.equal(literalInfo('1.1e-1').value, Number('1.1e-1'),
+        'the exponent answers the number the text spells, not one ulp off it');
+    assert.equal(literalInfo('.5').value, 0.5);
+    assert.equal(literalInfo('1.').value, 1);
+    assert.equal(literalInfo('+2').value, 2);
+    assert.equal(literalInfo('Inf').value, Infinity, 'the named Inf answers through its own arm');
+});
+
 test('the literal parser refuses everything else', () => {
     const info = literalInfo('someIconPath');
     assert.ok(!info.isLiteral);
@@ -316,6 +338,60 @@ test('a block comment is skipped', () => {
     assert.equal(m.controls.length, 2, 'the lines in the block comments are not code');
     assert.ok(!m.controls.some((c) => c.name === 'NotAControl'));
     assert.ok(!m.controls.some((c) => c.name === 'NotAControlEither'));
+});
+
+test('a %{ with a note after it is a line comment', () => {
+    // MATLAB, and syntaxCheck.mjs with it, read a line that carries more than the opening
+    // marker alone as a line comment: the code after it still parses. The reader opened a
+    // block there and swallowed every line that followed.
+    const m = parseComponents(sourceOf([
+        'classdef NoteApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        '            %{ a note',
+        "            app.Label.Tag = 'kept';",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const label = m.controls.find((c) => c.name === 'Label');
+    assert.ok(label !== undefined, 'the label is a control');
+    const tag = propOf(m, 'Label', 'Tag');
+    assert.ok(tag !== undefined, 'the code after the note line still parses');
+    assert.equal(tag.literal, 'kept');
+});
+
+test('a %} with a note inside a block does not close it', () => {
+    // The block ends at the line that is the marker alone, whitespace apart: a line that
+    // carries a note after the closing marker is still inside the block. The reader closed the
+    // block on any line holding the marker and read the lines behind it as code.
+    const m = parseComponents(sourceOf([
+        'classdef BlockApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        '            %{',
+        '            %} a note',
+        '            app.Ghost = uilabel(app.UIFigure);',
+        '            %}',
+        "            app.Label.Tag = 'kept';",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    assert.ok(m.controls.some((c) => c.name === 'Label'), 'the label is a control');
+    assert.ok(!m.controls.some((c) => c.name === 'Ghost'),
+        'the line behind the noted marker is still inside the block');
+    const tag = propOf(m, 'Label', 'Tag');
+    assert.ok(tag !== undefined, 'the code after the block still parses');
+    assert.equal(tag.literal, 'kept');
 });
 
 test('a doubled quote keeps the text of the file', () => {

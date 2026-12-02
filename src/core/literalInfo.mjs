@@ -1,6 +1,7 @@
 // The pure reader of a value's text: no node: import, no DOM, and nothing of the text is ever
-// evaluated - no eval, no Function. The parser below is a hand-written tokenizer, and it
-// converts a number by hand as well.
+// evaluated - no eval, no Function. The parser below is a hand-written tokenizer. The
+// conversion of a number answers Number(tok) when it is finite, the named constants Inf and
+// NaN by name, and anything else falls to the hand parse.
 
 /**
  * INFO = literalInfo(VALUETEXT) reads VALUETEXT, the text of a value taken from an app file,
@@ -278,16 +279,26 @@ function isNumberText(text) {
 }
 
 /**
- * Convert a plain decimal number token to a number, by hand.
+ * Convert a plain decimal number token to a number.
  *
  * The token has already been recognized by readNumberToken, so it is a number and nothing
- * else: the named constants Inf and NaN are numbers too. The conversion is done here and not
- * with eval or Function, so that no text from a file can ever run.
+ * else: the named constants Inf and NaN are numbers too, and they are read by name first,
+ * which Number cannot express. Number(tok) answers when it is finite, and anything else
+ * falls to the hand parse below. The conversion is done here and not with eval or Function,
+ * so that no text from a file can ever run.
  */
 function numberValue(tok) {
     const n = tok.length;
     if (n === 0) return 0;
     if (/^[+-]?(inf|nan)$/i.test(tok)) return namedValue(tok);
+    // Number reads a plain decimal form exactly, where the hand parse below can drift one ulp
+    // across the exponent. The token is never empty and never carries whitespace: both callers
+    // take it from readNumberToken, which answers '' for anything that is not a number and
+    // accepts digits, a sign, a point and an exponent only, so Number cannot fall into
+    // Number('') = 0 here. The hand parse stays for anything Number refuses; Inf and NaN are
+    // answered above, which Number cannot express.
+    const exact = Number(tok);
+    if (Number.isFinite(exact)) return exact;
     let k = 0;
     let sign = 1;
     if (tok[k] === '+' || tok[k] === '-') {
@@ -383,8 +394,10 @@ function skipSpaceAndCommas(text, k) {
 }
 
 /**
- * True when C is a space or a tab.
+ * True when C is a space, a tab, or the line break that the joined text of a statement keeps
+ * where a continuation spanned lines: the scan between a value's tokens steps over it the way
+ * it steps over a space.
  */
 function isSpaceChar(c) {
-    return c === ' ' || c === '\t';
+    return c === ' ' || c === '\t' || c === '\n' || c === '\r';
 }

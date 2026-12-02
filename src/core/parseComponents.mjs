@@ -461,12 +461,15 @@ function scanLine(line, inBlock) {
     let rawCode = '';
     let cont = false;
     if (inBlock) {
-        const hit = line.indexOf('%}');
-        if (hit < 0) return [code, rawCode, cont, inBlock];
+        // The marker acts only when it is alone on its line, whitespace apart - the way MATLAB
+        // reads it and syntaxCheck.mjs checks it. A line that carries a note after the marker
+        // is still inside the block.
+        if (line.trim() !== '%}') return [code, rawCode, cont, inBlock];
         inBlock = false;
-        line = line.slice(hit + 2);
+        line = line.slice(line.indexOf('%}') + 2);
     }
-    if (line.trim().startsWith('%{')) {
+    // A line that carries a note after the opening marker is a line comment, not a block.
+    if (line.trim() === '%{') {
         inBlock = true;
         return [code, rawCode, cont, inBlock];
     }
