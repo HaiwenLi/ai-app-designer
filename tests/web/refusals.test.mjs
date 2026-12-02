@@ -114,6 +114,15 @@ test('the local container Position refusal maps on both field mappers', () => {
     assert.equal(statusbarZh(reason), '局部容器 $modeA 的位置不能在此修改');
 });
 
+// The callback planner's local refusal (the fix round's third finding): unlike the Position
+// entry above, this one DOES reach the page - the Add callback button's applyEdit hands the
+// planner's reason to the inspector mapper, so the entry is live, not a belt.
+test('the local container callback refusal maps on the inspector', () => {
+    assert.equal(
+        inspectorZh('the control $innerBtn is a local container, so it cannot gain a callback'),
+        '局部容器 $innerBtn 不能添加回调');
+});
+
 test('the commands map the port reasons, the applyEdits sentence, and default to Chinese', () => {
     assert.equal(commandsZh('the selected controls are in different parents'), '所选控件不在同一个父控件中');
     assert.equal(commandsZh('a selected control is placed by a grid'), '此控件由网格布局放置');

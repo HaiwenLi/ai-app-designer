@@ -129,3 +129,73 @@ test('the 行 field says the span refusal in the page\'s Chinese', async (t) => 
     assert.equal(out.value, '1', 'the field keeps the value the file wrote');
     assert.equal(out.dirty, false, 'the refusal changed nothing');
 });
+
+// The mixed size list of a grid's RowHeight (the review fix): the page's first gate
+// accepts {25, '1x'} and kin the way the planner does (isSizeListProp), so the edit
+// commits instead of refusing with 值不是字面量.
+test('RowHeight commits a mixed size list through the page', async (t) => {
+    const tool = await startTool({ fixture: 'local_grid_app.m' });
+    t.after(() => tool.close());
+    await clickElement(tool, '#tree [data-tree="$gMain"]');
+
+    const shown = await tool.page.evaluate(`(() => {
+        const input = [...document.querySelectorAll('#inspector input')]
+            .find((el) => el.dataset.inspEditor === 'RowHeight');
+        return input ? input.value : null;
+    })()`);
+    assert.equal(shown, "{25, '1x'}", 'the 行高 field shows the file\'s own list');
+
+    await tool.page.evaluate(`(() => {
+        const input = [...document.querySelectorAll('#inspector input')]
+            .find((el) => el.dataset.inspEditor === 'RowHeight');
+        input.value = "{30, '1x'}";
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    const out = await tool.page.evaluate(`(() => {
+        const row = document.querySelector('#inspector [data-insp-prop="RowHeight"]');
+        const note = row === null ? null : row.querySelector('.inote');
+        const input = [...document.querySelectorAll('#inspector input')]
+            .find((el) => el.dataset.inspEditor === 'RowHeight');
+        return {
+            note: note === null ? null : note.textContent,
+            value: input ? input.value : null,
+            dirty: window.designer.state().dirty,
+        };
+    })()`);
+    assert.equal(out.note, null, 'the mixed size list is not refused');
+    assert.equal(out.value, "{30, '1x'}", 'the field keeps the committed value');
+    assert.equal(out.dirty, true, 'the edit made the session dirty');
+});
+
+// The plan's Inspector row, e2e leg (the fix round's fifth finding): overlap is not
+// refused - an edit that moves a control into an occupied cell commits through the page
+// (the core leg is the two-occupants test of localSetProperty.test.mjs).
+test('an overlapping cell edit commits through the page', async (t) => {
+    const tool = await startTool({ fixture: 'local_grid_app.m' });
+    t.after(() => tool.close());
+    await clickElement(tool, '#tree [data-tree="$valueField"]');
+
+    // $valueField sits at (2, 1); moving it to column 2 shares $choice's cell
+    await tool.page.evaluate(`(() => {
+        const input = [...document.querySelectorAll('#inspector input')]
+            .find((el) => el.dataset.inspEditor === 'Column');
+        input.value = '2';
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    })()`);
+    const out = await tool.page.evaluate(`(() => {
+        const row = document.querySelector('#inspector [data-insp-prop="Column"]');
+        const note = row === null ? null : row.querySelector('.inote');
+        const input = [...document.querySelectorAll('#inspector input')]
+            .find((el) => el.dataset.inspEditor === 'Column');
+        return {
+            note: note === null ? null : note.textContent,
+            value: input ? input.value : null,
+            dirty: window.designer.state().dirty,
+        };
+    })()`);
+    assert.equal(out.note, null, 'the shared cell is not refused');
+    assert.equal(out.value, '2', 'the field keeps the committed value');
+    assert.equal(out.dirty, true, 'the overlap edit made the session dirty');
+});

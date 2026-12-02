@@ -27,19 +27,21 @@ chromed Edge refuses the import BY DESIGN (the loud failure is the specification
 
 Delivered: opening a file from the page (the empty state's 打开 and the recent files of the
 session), the property inspector with typed X/Y/width/height, adding a callback, the diagnostics
-list, reload with the edits reapplied, the journal across a page reopen, undo and redo, zoom,
-rulers, all 26 kinds of the palette drawn on the canvas, grids solved and their controls drawn,
-placing a control - a click on the palette arms a placeable kind, a click or a drop on the
+list (aggregated, capped at five), reload with the edits reapplied, the journal across a page
+reopen, undo and redo, zoom, rulers, all 26 kinds of the palette drawn on the canvas, grids
+solved and their controls drawn, deleting, renaming, reparenting, and reordering a control, a
+grid child's Layout rows and columns edited in place, the local containers createComponents
+builds (their synthetic $ names, their grids' sizes, and their literal property edits), placing
+a control - a click on the palette arms a placeable kind, a click or a drop on the
 canvas places it, and the draft is one pending operation that every later edit folds into, until
 the first save inserts its declaration and its creation block through the one save path -
 starting a blank app with a figure only, which the empty state's 新建空白应用 writes and opens,
 and the golden-image look.
 
 Not delivered: running the app, or showing what MATLAB really draws, for the canvas is the
-tool's own drawing of the file; editing the rows and columns of a grid layout; deleting,
-renaming, reparenting a control, or changing its draw order; callback bodies, or any code;
-`.mlapp` files, menus, toolbars, dialog figures, and apps that are plain `handle` classes; any
-MATLAB release other than R2021b; and a way for a model to give layout commands.
+tool's own drawing of the file; callback bodies, or any code; `.mlapp` files, menus, toolbars,
+dialog figures, and apps that are plain `handle` classes; any MATLAB release other than R2021b;
+and a way for a model to give layout commands.
 
 ## Tests
 

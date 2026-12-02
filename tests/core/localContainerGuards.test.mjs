@@ -242,3 +242,89 @@ test('the page says the refusal in Chinese', async () => {
         gestures.reasonToChinese('the parent $p is a local container, so a new control cannot be placed in it'),
         '不能在局部容器 $p 里新建控件');
 });
+
+// An app-bound button and a grid child created INSIDE local containers: the creation lines
+// name the bare variables, which no rewrite may replace, so a reparent out of a local
+// container is refused (the slice-B review fix).
+const LOCAL_CHILD_LINES = [
+    'classdef local_child_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        Btn',
+    '        Cell',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    '            app.UIFigure = uifigure(\'Visible\', \'off\');',
+    '            app.UIFigure.Position = [100 100 480 320];',
+    '',
+    '            p = uipanel(app.UIFigure);',
+    '            p.Position = [10 10 200 200];',
+    '',
+    '            g = uigridlayout(p, [1 1]);',
+    '',
+    '            app.Btn = uibutton(p);',
+    '            app.Btn.Position = [10 10 100 22];',
+    '',
+    '            app.Cell = uilabel(g);',
+    '            app.Cell.Layout.Row = 1;',
+    '            app.Cell.Layout.Column = 1;',
+    '        end',
+    '',
+    '    end',
+    'end',
+    '',
+];
+
+test('a reparent out of a local container is refused, planner and replay the same sentence', () => {
+    const m = modelOf(LOCAL_CHILD_LINES);
+    const sentence = 'the control Btn is created in the local container $p, '
+        + 'so its parent cannot be rewritten';
+
+    // the planner refuses an app-bound control whose current parent is a local container
+    // (the figure is the '' target, the way every reparent names it)
+    const [op, reason] = makeReparentControl(m, 'Btn', '');
+    assert.equal(op, null, `the reparent was planned: ${reason}`);
+    assert.equal(reason, sentence);
+
+    // the replay skip agrees: a hand-built op never rewrites a line, and says the same
+    const [out, report] = applyOps(m, { kind: 'reparentControl', name: 'Btn', parent: '' });
+    assert.deepEqual(report.applied, [false]);
+    assert.equal(report.skipped.length, 1);
+    assert.equal(report.skipped[0].reason, sentence);
+    assert.deepEqual(out.lines, m.lines, 'no line was rewritten');
+
+    // the origin sentence precedes the control's own refusals (grid-placed), the order
+    // the applyOps replay skip checks
+    const [cellOp, cellWhy] = makeReparentControl(m, 'Cell', '');
+    assert.equal(cellOp, null, `the reparent was planned: ${cellWhy}`);
+    assert.equal(cellWhy,
+        'the control Cell is created in the local container $g, so its parent cannot be rewritten');
+
+    // '$root' is the figure's other spelling, never a local container: the origin guard
+    // carries the exclusion its siblings do (the in-house review's belt nit)
+    const belt = modelOf(LOCAL_CHILD_LINES);
+    belt.controls.find((entry) => entry.name === 'Btn').parent = '$root';
+    const [rootOp, rootWhy] = makeReparentControl(belt, 'Btn', '');
+    assert.notEqual(rootOp, null, `the $root parent spelling refused: ${rootWhy}`);
+});
+
+test('addCallback of a local control is refused with the local sentence', async () => {
+    const m = await fixtureModel();
+
+    // the family rule (a local name refuses before any other refusal) reaches the callback
+    // planner: no app.$ binding line may be written for a synthetic name
+    const [op, reason] = makeOp(m, 'addCallback', '$innerBtn', 'ButtonPushedFcn', '');
+    assert.deepEqual(op, [], `the op was planned: ${reason}`);
+    assert.equal(reason, 'the control $innerBtn is a local container, so it cannot gain a callback');
+});
+
+test('the page says the origin refusal in Chinese', () => {
+    assert.equal(
+        structuralRefusalZh('the control Btn is created in the local container $p, '
+            + 'so its parent cannot be rewritten'),
+        '控件 Btn 创建于局部容器 $p，其父级无法改写');
+});

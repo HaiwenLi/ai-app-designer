@@ -459,6 +459,17 @@ export function applyOps(model, ops) {
                     break;
                 }
                 const control = model.controls.find((entry) => entry.name === op.name);
+                // a control created inside a local container (the slice-B review fix): the
+                // creation line names the bare variable, which no rewrite may replace - the
+                // same sentence the planner refuses with, before the control's own refusals
+                // ('$root' is the figure's other spelling, never a local container)
+                if (control !== undefined && control.parent !== '$root'
+                        && isLocalName(control.parent)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} is created in the local container ${control.parent}, `
+                            + 'so its parent cannot be rewritten');
+                    break;
+                }
                 if (control === undefined || control.gridPlaced === true) {
                     noteSkip(skipped, applied, i + 1,
                         `the control ${op.name} does not exist in the file as it stands now, `

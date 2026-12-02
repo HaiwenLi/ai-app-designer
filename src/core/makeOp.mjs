@@ -421,6 +421,14 @@ function makeAddCallback(model, control, propName) {
     let reason = '';
     propName = asChar(propName);
 
+    // a local container refuses before any other refusal (the family rule; the fix round's
+    // third finding): its binding line would write app.$, and the method name would carry
+    // the synthetic name
+    if (isLocalName(control.name)) {
+        reason = `the control ${control.name} is a local container, so it cannot gain a callback`;
+        return [op, reason];
+    }
+
     const variant = controlVariant(control);
     const allowed = propertyTable(control.type, false, variant);
     let allowedNames = [];
@@ -765,6 +773,16 @@ export function makeReparentControl(model, name, parent) {
     // a local container)
     if (parent !== '' && parent !== '$root' && isLocalName(parent)) {
         reason = `the parent ${parent} is a local container, so a control cannot be moved into it`;
+        return [op, reason];
+    }
+
+    // a control created INSIDE a local container (the slice-B review fix): its creation line
+    // names the bare variable, which no rewrite may replace with app.<...> - the same
+    // sentence the applyOps replay skip gives, in the same order ('$root' is the figure's
+    // other spelling, never a local container, the exclusion the sibling guards carry)
+    if (control.parent !== '$root' && isLocalName(control.parent)) {
+        reason = `the control ${name} is created in the local container ${control.parent}, `
+            + 'so its parent cannot be rewritten';
         return [op, reason];
     }
 

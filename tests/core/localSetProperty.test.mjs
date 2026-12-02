@@ -9,6 +9,7 @@ import { TextEncoder } from 'node:util';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
 import { parseComponents } from '../../src/core/parseComponents.mjs';
 import { makeOp } from '../../src/core/makeOp.mjs';
+import { applyOps } from '../../src/core/applyOps.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
 
 // The model of the grid-idiom fixture.
@@ -189,4 +190,25 @@ test('a local edit without a later assignment goes through', () => {
     assert.equal(reason, '', `the unshadowed edit goes through: ${reason}`);
     assert.equal(op.text, '            g.RowHeight = {20};');
     assert.ok(!op.text.includes('app.$'));
+});
+
+// The plan's Inspector row: overlap is NOT refused - two occupants of one cell keep their
+// own lines. Pinned here because the review found no test asserting it (the fix round's
+// fifth finding).
+test('two occupants of one cell are not refused', async () => {
+    const m = await fixtureModel();
+
+    // $valueField moves into $choice's cell (2, 2): no refusal, and the file's own line
+    // changes - the other occupant keeps its line untouched
+    const [op, reason] = makeOp(m, 'setProperty', '$valueField', 'Layout.Column', '2');
+    assert.equal(reason, '', `the shared cell is not refused: ${reason}`);
+    const at = lineOf(m, 'valueField.Layout.Column = 1');
+    assert.equal(op.line, at + 1);
+    assert.equal(op.text, indentOf(m.lines[at]) + 'valueField.Layout.Column = 2;');
+
+    const [out, report] = applyOps(m, [op]);
+    assert.deepEqual(report.applied, [true], 'the overlap edit applies');
+    const choiceAt = lineOf(m, 'choice.Layout.Column');
+    assert.ok(out.lines[choiceAt].includes('choice.Layout.Column = 2;'),
+        'the other occupant keeps its own line');
 });

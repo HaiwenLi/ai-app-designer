@@ -989,6 +989,10 @@ export function structuralRefusalZh(reason) {
     if (hit !== null) return `局部容器 ${hit[1]} 不能重排`;
     hit = reason.match(/the parent (\S+) is a local container, so a control cannot be moved into it/);
     if (hit !== null) return `不能把控件移入局部容器 ${hit[1]}`;
+    // a control created inside a local container (the slice-B review fix): the creation line
+    // names the bare variable, which no rewrite may replace
+    hit = reason.match(/the control (\S+) is created in the local container (\S+), so its parent cannot be rewritten/);
+    if (hit !== null) return `控件 ${hit[1]} 创建于局部容器 ${hit[2]}，其父级无法改写`;
     hit = reason.match(/the callback method (\S+) is referenced at line (\d+), outside/);
     if (hit !== null) {
         return `回调方法 ${hit[1]} 在第 ${hit[2]} 行还有绑定之外的引用，无法决定它的去留`;

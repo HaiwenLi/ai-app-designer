@@ -3,6 +3,7 @@
 import { propertyTable } from '../core/propertyTable.mjs';
 import { literalInfo } from '../core/literalInfo.mjs';
 import { callbackMethodName } from '../core/callbackMethodName.mjs';
+import { isSizeListProp } from '../core/makeOp.mjs';
 import { canMove, positionOf } from '../core/rectsOf.mjs';
 import { attachPositionInput } from './statusbar.mjs';
 
@@ -98,6 +99,10 @@ const SENTENCES_ZH = [
     // mapper net, the same belt the status bar carries for its own shape refusal
     [/^the control (\S+) is a local container, so its Position cannot be edited$/,
         '局部容器 $1 的位置不能在此修改'],
+    // the callback planner's local refusal (the fix round): the Add callback button's
+    // applyEdit hands this reason to the page, so the entry is live
+    [/^the control (\S+) is a local container, so it cannot gain a callback$/,
+        '局部容器 $1 不能添加回调'],
 ];
 
 // The tails of `the value is not a literal: <tail>` - literalInfo's own words, which the
@@ -709,7 +714,10 @@ export function quoteMatlab(text) {
 
 function validateMatlab(row, valueText) {
     const info = literalInfo(valueText);
-    if (!info.isLiteral) {
+    // A grid's size list ({25, '1x'} and kin) is a literal the way the planner takes it
+    // (isSizeListProp): the page's first gate accepts exactly what makeSetProperty accepts,
+    // never less - the gate used to refuse the mixed cell the planner takes (the review fix).
+    if (!info.isLiteral && !isSizeListProp(commitProp(row), valueText)) {
         return reasonToChinese(`the value is not a literal: ${info.reason}`);
     }
     if (!kindAccepts(row.kind, info.value)) {
