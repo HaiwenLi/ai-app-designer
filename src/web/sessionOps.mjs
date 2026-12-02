@@ -230,6 +230,20 @@ function foldIntoDraft(ctx, op, edit, prop) {
     if (existing !== undefined && sameValue(existing.value, edit.value)) {
         return { ok: true, why: '', change: null };     // the value the draft already has
     }
+    // THE EMPTY-VALUE RULE: a draft property edited to '' has its row LEAVE the draft's
+    // props. The only producer of a bare '' is the undo of a new property's first edit
+    // (the step's before is ''), and a row holding '' would save as `app.X.Prop = ;` -
+    // invalid MATLAB the save's own syntax gate refuses, leaving the user stuck.
+    if (edit.value === '') {
+        if (existing === undefined) return { ok: true, why: '', change: null };
+        comp.props = comp.props.filter((row) => row !== existing);
+        ctx.pending.set(key, { ...op, components });
+        return {
+            ok: true,
+            why: '',
+            change: { key, kind: edit.kind, control: edit.control, prop, before: existing.value, after: '' },
+        };
+    }
     const before = existing === undefined ? '' : existing.value;
     if (existing === undefined) comp.props.push({ name: edit.prop, value: edit.value });
     else existing.value = edit.value;

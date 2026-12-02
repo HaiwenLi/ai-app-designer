@@ -396,6 +396,14 @@ export function createSession({ measure = null } = {}) {
     // A step of the history applied again - taken back with 'before', made again with 'after' -
     // through the path applyEdit takes. It makes no step of its own.
     function applyStep(step, field) {
+        // The edits apply one by one, each mutating the maps in place - so a failure
+        // part-way must leave the maps as they were: the snapshots restore them before the
+        // failure is answered. The stacks and the version are untouched - the step moves
+        // only once every edit of it has gone through. The snapshots are shallow: every
+        // arm of applyOne REPLACES map entries with fresh values (pending.set /
+        // recordValues.set, deletes aside) and never mutates an entry already in a map.
+        const savedPending = new Map(pending);
+        const savedRecordValues = new Map(recordValues);
         for (const entry of step.edits) {
             const edit = { kind: entry.kind, control: entry.control, value: entry[field] };
             if (entry.kind === 'setProperty' || entry.kind === 'addCallback') edit.prop = entry.prop;
@@ -403,7 +411,13 @@ export function createSession({ measure = null } = {}) {
                 edit.clearPending = true;
             }
             const answer = applyOne(ctx, edit);
-            if (answer.ok !== true) return { ok: false, why: answer.why };
+            if (answer.ok !== true) {
+                pending.clear();
+                for (const [key, record] of savedPending) pending.set(key, record);
+                recordValues.clear();
+                for (const [key, value] of savedRecordValues) recordValues.set(key, value);
+                return { ok: false, why: answer.why };
+            }
         }
         return { ok: true };
     }

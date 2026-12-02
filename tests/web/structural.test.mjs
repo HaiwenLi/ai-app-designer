@@ -558,3 +558,147 @@ test('the structural refusals say the page\'s Chinese', () => {
     assert.equal(structuralRefusalZh('该控件在待定的删除中'), '该控件在待定的删除中',
         'the session\'s own fold words pass through');
 });
+
+// ===========================================================================
+// Session atomicity (the review-fixes slice, task 3): the draft fold's empty-value rule -
+// a draft property edited to '' means the row LEAVES the draft's props - and the undo/redo
+// step's rollback - a step whose later edit refuses leaves the maps, the stacks and the
+// version exactly as they were.
+
+// A three-button app: NewBtn binds no callback yet, so an addCallback edit of it can go,
+// and its Text is a plain assignment line the save can rewrite.
+const NEWBTN_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        OldAxes',
+    '        OldButton',
+    '        NewBtn',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    '',
+    '            % Create UIFigure',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    '',
+    '            % Create OldAxes',
+    '            app.OldAxes = uiaxes(app.UIFigure);',
+    "            title(app.OldAxes, 'Trend')",
+    '            app.OldAxes.Position = [20 20 300 200];',
+    '            app.OldAxes.ButtonPushedFcn = createCallbackFcn(app, @OldAxesPushed, true);',
+    '',
+    '            % Create OldButton',
+    '            app.OldButton = uibutton(app.UIFigure);',
+    "            app.OldButton.Text = 'Run';",
+    '            app.OldButton.Position = [340 160 100 22];',
+    '            app.OldButton.ButtonPushedFcn = createCallbackFcn(app, @OldButtonPushed, true);',
+    '',
+    '            % Create NewBtn',
+    '            app.NewBtn = uibutton(app.UIFigure);',
+    "            app.NewBtn.Text = 'Go';",
+    '            app.NewBtn.Position = [340 40 100 22];',
+    '        end',
+    '',
+    '    end',
+    '',
+    '    methods (Access = private)',
+    '',
+    '        % button pushed function: OldAxes',
+    '        function OldAxesPushed(app, event)',
+    '        end',
+    '',
+    '        % button pushed function: OldButton',
+    '        function OldButtonPushed(app, event)',
+    '        end',
+    '',
+    '    end',
+    'end',
+    '',
+];
+
+test('undoing a draft property\'s first edit removes the row, it does not leave a bare value', () => {
+    const session = openedSession(encode(APP_LINES));
+    assert.deepEqual(session.applyEdit({
+        kind: 'addControl',
+        parent: '',
+        position: [30, 250, 90, 22],
+        components: [{ name: 'NewBtn', type: 'uibutton', variant: '', props: [] }],
+    }), { ok: true });
+
+    // the inspector's first edit of a NEW property: the fold creates the row, and the step
+    // records before '' - the value the property had, no row meaning no value
+    assert.deepEqual(session.applyEdit({
+        kind: 'setProperty', control: 'NewBtn', prop: 'Text', value: "'Stop'",
+    }), { ok: true });
+    const [op] = [...session.pending.values()];
+    assert.deepEqual(op.components[0].props, [{ name: 'Text', value: "'Stop'" }]);
+    assert.equal(session.state().canUndo, true);
+
+    // the undo replays before '': the row LEAVES the draft's props - no row holds the empty
+    // string, so the replayed text carries no bare `= ;` the save's syntax gate would refuse
+    assert.deepEqual(session.undo(), { ok: true });
+    const [undone] = [...session.pending.values()];
+    assert.deepEqual(undone.components[0].props, [],
+        'the row leaves the draft\'s props instead of holding \'\'');
+    const text = textOf(session, [...session.pending.values()]);
+    assert.ok(!text.includes('app.NewBtn.Text'), text);
+
+    // the redo makes the row again - the empty value never re-creates it as a bare ''
+    assert.deepEqual(session.redo(), { ok: true });
+    const [redone] = [...session.pending.values()];
+    assert.deepEqual(redone.components[0].props, [{ name: 'Text', value: "'Stop'" }]);
+});
+
+test('a redo whose second edit refuses leaves the pending state byte-identical', async () => {
+    const session = openedSession(encode(NEWBTN_LINES));
+
+    // a real step of two edits: the text, then the new binding - both go at the press
+    assert.deepEqual(session.applyEdits([
+        { kind: 'setProperty', control: 'NewBtn', prop: 'Text', value: "'Stop'" },
+        { kind: 'addCallback', control: 'NewBtn', prop: 'ButtonPushedFcn' },
+    ]), { ok: true });
+
+    // a further step on top, so the saved Text is not this step's own 'Stop'
+    assert.deepEqual(session.applyEdit(
+        { kind: 'setProperty', control: 'NewBtn', prop: 'Text', value: "'Halt'" }), { ok: true });
+
+    // the save forgets the records and KEEPS the history - its steps hold values, so the
+    // undos replay on the saved model
+    const plan = await session.planSave(session.opened.sha256);
+    assert.equal(plan.ok, true);
+    session.markSaved(plan.bytes, session.opened.sha256, new Date(0));
+
+    // both steps taken back: the text stands at its opened value again, and the undo of the
+    // added callback cleared the binding's record (its before was '')
+    assert.deepEqual(session.undo(), { ok: true });
+    assert.deepEqual(session.undo(), { ok: true });
+    const editsBefore = session.pendingEdits();
+    assert.deepEqual(editsBefore, [
+        { kind: 'setProperty', control: 'NewBtn', prop: 'Text', value: "'Go'" },
+    ], 'both steps are taken back: the text is the opened value, the binding is gone');
+    const recordBefore = session.pending.get('NewBtn:Text');
+    const version = session.state().version;
+
+    // the redo of the two-edit step: the text edit applies, then the binding edit refuses -
+    // the saved file already binds ButtonPushedFcn, and the save forgot the record
+    const answer = session.redo();
+    assert.equal(answer.ok, false);
+    assert.equal(answer.why,
+        'the callback ButtonPushedFcn of NewBtn is already bound, to the method NewBtnButtonPushed');
+
+    // the failed call changes nothing: the maps hold what they held, the stacks are
+    // unmoved, the version did not grow
+    assert.deepEqual(session.pendingEdits(), editsBefore,
+        'the failed redo leaves the pending records byte-identical');
+    assert.equal(session.pending.get('NewBtn:Text'), recordBefore,
+        'the record that was there is still there, the very object');
+    assert.equal(session.pending.has('NewBtn:ButtonPushedFcn'), false,
+        'the record that was absent is still absent');
+    assert.equal(session.state().canUndo, false, 'the undo stack is unchanged');
+    assert.equal(session.state().canRedo, true, 'the redo stack is unchanged');
+    assert.equal(session.state().version, version, 'the version did not grow');
+});
