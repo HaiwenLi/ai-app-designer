@@ -32,7 +32,8 @@ const HANDLES = ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'];
  *   'sw'  x += dx, w -= dx, y += dy, h -= dy            (top-right fixed)
  *
  * REFUSALS. REASON is non-empty and OUT is the input rect unchanged when: the delta is not two
- * numbers; HANDLE is not one of the eight; RECT carries gridPlaced = true (the reason is exactly
+ * numbers; HANDLE is not one of the eight; RECT is not one row of the rect table (a null or
+ * missing row has nothing to drag); RECT carries gridPlaced = true (the reason is exactly
  * 'the control is placed by a grid', the plan's pinned wording - a grid child is never resized,
  * design 7.4); or the RESULT would be smaller than 10 by 10 pixels (w < 10 or h < 10; exactly 10
  * is allowed).
@@ -70,6 +71,9 @@ export function resizeRect(rect, handle, delta) {
     }
 
     // --- the refusals that need no geometry -------------------------------------
+    if (rect === null || typeof rect !== 'object') {
+        return [rect, 'the rect is not one row of the rect table'];
+    }
     if (rect.gridPlaced) return [rect, 'the control is placed by a grid'];
     const dX = delta[0];
     const dY = delta[1];
@@ -80,7 +84,7 @@ export function resizeRect(rect, handle, delta) {
     if (handle.includes('w')) {                     // west handles move the left edge
         out.x = rect.x + dX;
         out.w = rect.w - dX;
-    } else {                                        // east handles move the right edge
+    } else if (handle.includes('e')) {              // east handles move the right edge
         out.w = rect.w + dX;
     }
     if (handle.includes('n')) {                     // the north handle moves the top edge

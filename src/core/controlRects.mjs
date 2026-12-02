@@ -61,9 +61,15 @@ export function controlRects(relativeRects) {
     }
     if (relativeRects.length === 0) return [];
 
-    for (const field of ['name', 'parent', 'x', 'y', 'w', 'h', 'gridPlaced']) {
-        if (!Object.hasOwn(relativeRects[0], field)) {
-            throw badRectTable(`The rect table has no ${field} field.`);
+    // Every row is the schema's: a row that is not an object, or lacks one of the seven
+    // fields, refuses with the row's number - a row past the first fails here too, not
+    // somewhere later.
+    for (let i = 0; i < relativeRects.length; i += 1) {
+        const row = relativeRects[i];
+        for (const field of ['name', 'parent', 'x', 'y', 'w', 'h', 'gridPlaced']) {
+            if (row === null || typeof row !== 'object' || !Object.hasOwn(row, field)) {
+                throw badRectTable(`Row ${i + 1} of the rect table has no ${field} field.`);
+            }
         }
     }
 

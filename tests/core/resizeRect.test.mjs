@@ -65,6 +65,39 @@ test('east changes only the width', () => {
     assert.equal(out.h, r.h);
 });
 
+test('north and south never move the width, even by a sideways delta', () => {
+    // The vertical handles are not west or east handles: a pointer's jitter along x must
+    // leave the width byte-identical, exactly as the doc's table promises ('n' grows the
+    // height and never the width).
+    let r = mover();
+    let [out, reason] = resizeRect(r, 'n', [7, 5]);
+    assert.equal(reason, '');
+    assert.equal(out.w, r.w, 'n never moves the width');
+    assert.equal(out.h, 45);
+    assert.equal(out.x, r.x);
+    assert.equal(out.y, r.y);
+
+    r = mover();
+    [out, reason] = resizeRect(r, 's', [-6, 6]);
+    assert.equal(reason, '');
+    assert.equal(out.w, r.w, 's never moves the width');
+    assert.equal(out.x, r.x, 's moves y, never x');
+    assert.equal(out.y, 106);
+    assert.equal(out.h, 34);
+});
+
+test('a row that is not there is refused, not a TypeError', () => {
+    // A null or missing row is a caller mistake like a bad delta or handle: a refusal in
+    // the reason channel, never a throw.
+    let [out, reason] = resizeRect(null, 'n', [0, 5]);
+    assert.notEqual(reason, '', 'a null row answers a refusal');
+    assert.equal(out, null, 'a refused resize returns the input unchanged');
+
+    [out, reason] = resizeRect(undefined, 'se', [5, 5]);
+    assert.notEqual(reason, '');
+    assert.equal(out, undefined);
+});
+
 test('south west and the corners keep their opposites fixed', () => {
     // s drags the bottom edge: y moves, the top edge is fixed
     let r = mover();

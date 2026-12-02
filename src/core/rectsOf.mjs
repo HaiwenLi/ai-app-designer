@@ -303,8 +303,9 @@ function addTabRow(tab, rowByName, rows) {
         parent: tab.parent,
         x: METRICS.tabInset,
         y: METRICS.tabInset,
-        w: group.w - 2 * METRICS.tabInset,
-        h: group.h - (METRICS.tabStrip + METRICS.tabInset),
+        // a group smaller than the inset and the strip clamps to zero: no negative row
+        w: Math.max(0, group.w - 2 * METRICS.tabInset),
+        h: Math.max(0, group.h - (METRICS.tabStrip + METRICS.tabInset)),
         gridPlaced: false,
     };
     rows.push(row);
@@ -338,20 +339,26 @@ function addGridRow(grid, figureName, root, rowByName, rows) {
 // The drawable area of a container in the container's own frame, or null for a leaf.
 function drawableAreaOf(control, row) {
     const border = METRICS.panelBorder;
+    // A degenerate row - a Position of [0 0 0 0], a tiny container - clamps to zero: the
+    // insets, the strips, the borders and the padding never answer a negative drawable area.
     if (control.type === 'uipanel' || control.type === 'uibuttongroup') {
         if (literalOf(control, 'BorderType') === 'none') return [0, 0, row.w, row.h];
         const title = literalOf(control, 'Title');
         if (typeof title === 'string' && title !== '') {
-            return [border, border, row.w - 2 * border,
-                row.h - (METRICS.panelTitleBand + border)];
+            return [border, border, Math.max(0, row.w - 2 * border),
+                Math.max(0, row.h - (METRICS.panelTitleBand + border))];
         }
-        return [border, border, row.w - 2 * border, row.h - 2 * border];
+        return [border, border, Math.max(0, row.w - 2 * border),
+            Math.max(0, row.h - 2 * border)];
     }
-    if (control.type === 'uitabgroup') return [0, 0, row.w, row.h - METRICS.tabStrip];
+    if (control.type === 'uitabgroup') {
+        return [0, 0, row.w, Math.max(0, row.h - METRICS.tabStrip)];
+    }
     if (control.type === 'uitab') return [0, 0, row.w, row.h];
     if (control.type === 'uigridlayout') {
         const padding = paddingOf(control);
-        return [padding, padding, row.w - 2 * padding, row.h - 2 * padding];
+        return [padding, padding, Math.max(0, row.w - 2 * padding),
+            Math.max(0, row.h - 2 * padding)];
     }
     return null;
 }

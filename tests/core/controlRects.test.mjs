@@ -104,6 +104,23 @@ test('an unknown parent adds no offset', () => {
 
 });
 
+test('a row past the first that lacks a field refuses, naming the row', () => {
+    // The schema check reads EVERY row: a second row that lacks one of the seven
+    // fields is a BadRectTable naming that row, not a silent pass that fails
+    // somewhere later.
+
+    const rel = sampleTable();
+    delete rel[1].gridPlaced;      // the second row, Panel: its numbers are sound, the flag is gone
+
+    assert.throws(() => controlRects(rel), (err) => {
+        assert.equal(err.code, 'BadRectTable');
+        assert.match(err.message, /row 2/i);
+        assert.match(err.message, /gridPlaced/);
+        return true;
+    }, 'the refusal names the row and the missing field');
+
+});
+
 test('a titled panel reports its drawable area, and its child is placed from it', async () => {
     const relative = rectsOf(parseComponents(readAppSource(await fixtureBytes('canvas_app.m'), 'canvas_app.m')));
     const panelRelative = relative.find((r) => r.name === 'Panel');
