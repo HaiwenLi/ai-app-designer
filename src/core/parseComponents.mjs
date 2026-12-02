@@ -2,7 +2,7 @@
 // evaluated - no eval, no Function. The text of a value is read by literalInfo, and the size
 // list of a grid row or column by sizeListLiteral.
 import { literalInfo } from './literalInfo.mjs';
-import { sizeListLiteral } from './rectsOf.mjs';
+import { sizeListLiteral, assignedValueText } from './rectsOf.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
 
 /**
@@ -38,6 +38,14 @@ import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
  *                callbacks       array of the callback bindings: prop, method, line.
  *                gridPlaced      boolean. True when the control has a Layout.Row or a
  *                                Layout.Column.
+ *                autoPlaced      boolean. True when the parent of the control names a
+ *                                uigridlayout that the model holds (a synthetic name
+ *                                included) and the file assigns the control no Layout.Row
+ *                                line and no Layout.Column line, literal or not. MATLAB
+ *                                places such a child into the next free cell; the model
+ *                                stores the file fact only, and row and column stay NaN
+ *                                for that control. A partial child (one of the two lines,
+ *                                not both) is not autoPlaced.
  *                row, column     the numbers of the grid placement. A span is an array, for
  *                                example [1, 2]. NaN when the control has no placement.
  *                gridSize        null, or the [m, n] size matrix of a uigridlayout creation -
@@ -271,6 +279,9 @@ export function parseComponents(src) {
         control.column = column;
         // a span is an array, so the test cannot ask for a scalar
         control.gridPlaced = !allNaN([...toFlat(row), ...toFlat(column)]);
+        // every control exists by now, so the parent lookup and the unowned scan see the
+        // whole model
+        control.autoPlaced = autoPlacedOf(controls, unowned, control);
     }
 
     // --- the problems of a property that is assigned more than once --------------
@@ -366,6 +377,33 @@ function gridNumber(prop) {
         v = toGridValue(prop.literal);
     }
     return v;
+}
+
+// ===========================================================================
+// TRUE = autoPlacedOf(CONTROLS, UNOWNED, CONTROL) answers whether MATLAB places the control
+// by itself. Both file facts must hold: the parent of the control names a uigridlayout that
+// the model holds - a synthetic name included - and the file assigns the control no
+// Layout.Row line and no Layout.Column line, literal or not. A prop of either name counts,
+// and so does an unowned entry of kind notLiteral whose text assigns the control the
+// property, read with gridIndexOf's filter: an entry whose control field names another
+// control is skipped. Nothing is evaluated - the value of a non-literal line is never read.
+function autoPlacedOf(controls, unowned, control) {
+    const parent = controls.find((c) => c.name === control.parent);
+    if (parent === undefined || parent.type !== 'uigridlayout') return false;
+    for (const name of ['Layout.Row', 'Layout.Column']) {
+        for (const prop of control.props) {
+            if (prop.name === name) return false;
+        }
+        for (const entry of unowned) {
+            if (entry.kind !== 'notLiteral') continue;
+            // An entry whose control field names another control is that binding's line:
+            // with the variable head, another binding of the same variable would text-match
+            // here. App-bound entries have no control field and stay on the text match.
+            if (typeof entry.control === 'string' && entry.control !== control.name) continue;
+            if (assignedValueText(entry.text, control.name, name) !== null) return false;
+        }
+    }
+    return true;
 }
 
 // ===========================================================================
