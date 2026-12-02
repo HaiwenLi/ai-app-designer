@@ -428,12 +428,24 @@ function textEditor(controlName, row, valueText, session, pv) {
         input.title = '';
         input.classList.remove('err');
     };
-    input.addEventListener('change', commit);
+    // G15a (the review-fixes slice): one Enter commits once. The old Enter path blurred
+    // first, and the blur fired the field's change event, so commit ran once from the
+    // change listener and again from the explicit call - the edit applied twice. The guard
+    // stays up while the commit and the blur run, so a re-entrant change-commit from the
+    // blur is a no-op, and the Enter path commits before it blurs, both behind the guard.
+    let committing = false;
+    const commitOnce = () => {
+        if (committing) return;
+        committing = true;
+        commit();
+        input.blur();
+        committing = false;
+    };
+    input.addEventListener('change', commitOnce);
     input.addEventListener('keydown', (event) => {
         if (event.key === 'Enter') {
             event.preventDefault();
-            input.blur();
-            commit();
+            commitOnce();
         }
     });
     wrap.append(input);
@@ -729,10 +741,16 @@ function colorSwatch(valueText) {
 }
 
 // ===========================================================================
-function matlabTextFor(row, raw) {
+// Exported for the round-trip pin (tests/web/inspectorQuoteRoundTrip.test.mjs), the way
+// stripQuotes and quoteMatlab are: the Node harness has no DOM, so the commit's text rule
+// is pinned at this seam.
+export function matlabTextFor(row, raw) {
     const text = raw.trim();
     if (row.kind === 'number') return text;
-    if (row.kind === 'text') return quoteMatlab(text);
+    // a text row wraps the field text exactly as typed: the spaces the field shows are part
+    // of the literal, and trimming them here would break the round-trip rule (INVARIANTS 5) -
+    // a no-op Enter on ' hello ' must keep ' hello ', not save 'hello'
+    if (row.kind === 'text') return quoteMatlab(raw);
     if (row.kind === 'textlist') return text;
     if (row.kind === 'color') return text;
     // a span is a number or a [row column] vector, both already MATLAB as typed
