@@ -205,3 +205,60 @@ test('what the file sets is drawn on the new kinds', async (t) => {
     assert.equal(got.linkText, '文档', 'the hyperlink draws its Text');
     assert.equal(got.spinText, '0', "the spinner without a Value line shows MATLAB's default 0");
 });
+
+// --- the tree scrolls (the review's G14): .tlist held overflow hidden at a fixed 266 px, so
+// a many-control app's tree was dead past about twelve rows. The wheel over the list must
+// bring the last row into the window, and the row must take a click there.
+
+// A temp app of TWENTY-TWO buttons, one per row of the tree, stacked up the figure so the
+// rows sit past the 266 px window the list shows.
+const MANY_ROWS = 22;
+
+function manyRowsAppText() {
+    const props = [];
+    for (let i = 1; i <= MANY_ROWS; i += 1) {
+        const y = 24 + (i - 1) * 24;
+        props.push(`app.C${i} = uibutton(app.UIFigure);`,
+            `app.C${i}.Position = [20 ${y} 80 22];`);
+    }
+    const names = Array.from({ length: MANY_ROWS }, (_, i) => `C${i + 1}`);
+    return [
+        'classdef ManyRowsApp < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        ...names.map((name) => `        ${name}`),
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.UIFigure.Position = [100 100 640 620];',
+        ...props.map((line) => `            ${line}`),
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+}
+
+test('the last row of a many-control tree scrolls into view and takes the click', async (t) => {
+    const text = manyRowsAppText();
+    const tool = await startTool({ filePath: await writeTempFile('many_rows_app.m', text) });
+    t.after(() => tool.close());
+
+    // UIFigure plus the twenty-two buttons: the last row starts below the list's window.
+    const last = `#tree [data-tree="C${MANY_ROWS}"]`;
+    const list = await tool.page.box('#tree');
+    const before = await tool.page.box(last);
+    assert.ok(before.y >= list.y + list.h, `the last row starts below the window: ${before.y}`);
+
+    // The wheel over the list scrolls it; the list is the page's own scroll of the tree.
+    await tool.page.wheel(list.x + list.w / 2, list.y + list.h / 2, 600);
+    const after = await tool.page.box('#tree');
+    const scrolled = await tool.page.box(last);
+    assert.ok(scrolled.y >= after.y && scrolled.y + scrolled.h <= after.y + after.h,
+        `the last row stands inside the list after the wheel: ${scrolled.y}`);
+
+    // And the row takes the click there: the selection says it.
+    await clickElement(tool, last);
+    assert.deepEqual((await stateOf(tool)).selection, [`C${MANY_ROWS}`]);
+});

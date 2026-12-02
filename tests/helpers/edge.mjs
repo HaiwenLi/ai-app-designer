@@ -225,11 +225,16 @@ export async function launchEdge({ width = 1600, height = 1000, env = process.en
 
     // A trusted wheel event at X, Y, as click's modifiers name them. A deltaY of -120 is one
     // step of the wheel up, 120 one step down, as the page's Ctrl handler reads them. deltaX
-    // goes with it: the protocol refuses a mouseWheel event without both.
+    // goes with it: the protocol refuses a mouseWheel event without both. The compositor
+    // applies a wheel's scroll asynchronously - the dispatch returns first, and a scrollTop
+    // read taken immediately after races it - so the call awaits two animation frames: the
+    // scroll has landed when wheel() returns.
     async function wheel(x, y, deltaY, { modifiers = [] } = {}) {
         await send('Input.dispatchMouseEvent', {
             type: 'mouseWheel', x, y, deltaX: 0, deltaY, modifiers: modifierBits(modifiers),
         });
+        await evaluate('new Promise((resolve) => requestAnimationFrame(() => ' +
+            'requestAnimationFrame(resolve)))');
     }
 
     async function drag(x0, y0, x1, y1, { steps = 8, paceMs = 0 } = {}) {

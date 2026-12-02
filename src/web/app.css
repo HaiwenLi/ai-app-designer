@@ -161,7 +161,7 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 
 /* ---------- 右：组件树 + 属性 ---------- */
 .right{width:324px;flex:none;background:var(--pane);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
-.tlist{height:266px;overflow:hidden;border-bottom:1px solid var(--line)}
+.tlist{height:266px;overflow-y:auto;overflow-x:hidden;border-bottom:1px solid var(--line)}
 .trow{height:22px;display:flex;align-items:center;gap:7px;padding-left:calc(5px + var(--n) * 14px);white-space:nowrap}
 .trow.on{background:var(--selrow);color:#fff}
 .trow.on .mi{border-color:#fff;background:transparent}

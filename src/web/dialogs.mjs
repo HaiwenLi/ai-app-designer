@@ -31,9 +31,34 @@
  */
 let liveDialog = null;
 
-/** True while a save, a reload or a journal dialog is on screen (Task 28 guard). */
+/**
+ * LAYER = dialogLive(doc) answers the page's one live dialog layer in DOC, or null when none
+ * is: the save, the reload, the journal and the import report dialogs, and the empty state.
+ * It is the page's one definition of "a dialog has the keys": the keyboard handlers of
+ * app.mjs, gestures.mjs and palette.mjs read it, so no shortcut of theirs runs behind an
+ * open dialog.
+ */
+export function dialogLive(doc) {
+    return liveDialog !== null && liveDialog.ownerDocument === doc ? liveDialog : null;
+}
+
+/**
+ * RELEASE = claimDialog(LAYER) marks LAYER the page's one live dialog and answers the call
+ * that frees the guard again. A dialog this module does not build - the import report of
+ * app.mjs - claims its layer here, so it takes part in the one-dialog rule and answers
+ * dialogLive with the rest of the page's dialogs.
+ */
+export function claimDialog(layer) {
+    liveDialog = layer;
+    return () => {
+        if (liveDialog === layer) liveDialog = null;
+    };
+}
+
+/** True while a dialog of the page is on screen - a confirm dialog, the import report or
+ * the empty state (Task 28 guard). */
 export function isDialogLive() {
-    return liveDialog !== null;
+    return dialogLive(document) !== null;
 }
 
 /**

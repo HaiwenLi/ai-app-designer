@@ -11,6 +11,7 @@
 import { placeableOf } from '../core/place.mjs';
 import { say, isField } from './gestures.mjs';
 import { showPlaceOutline, removePlaceOutline } from './canvas.mjs';
+import { dialogLive } from './dialogs.mjs';
 
 // The words the status line shows. <词> is the leaf's own word - the text the mock gives it.
 const ARMED_OF = (word) => `在画布上单击放置${word}，Esc 取消`;
@@ -151,7 +152,7 @@ export function bindPalette(palette, { canvas, place, zoom }) {
         if (armed === null) return;
         if (event.ctrlKey || event.altKey || event.metaKey) return;
         if (isField(event.target)) return;
-        if (doc.querySelector('#dlgSave') !== null) return;
+        if (dialogLive(doc) !== null) return;
         if (event.key !== 'Escape') return;
         disarm();
         event.preventDefault();

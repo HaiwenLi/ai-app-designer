@@ -282,10 +282,12 @@ export function autoCellsOf(model, grid, rowCount, columnCount) {
 }
 
 // ===========================================================================
-// A child's Layout.Row or Layout.Column as the solver takes it: a number, a [first, last]
-// pair, 1 when no line of the file assigns it, null when the last assignment that names it
-// is not a literal (the statement stands in the model's unowned list, and its value is a
-// variable or a call).
+// A child's Layout.Row or Layout.Column as the solver takes it: a number - a logical is 1 or
+// 0, a vector of one finite element that element, the double() MATLAB reads the placement by,
+// the parity parseComponents.mjs's toGridValue already answers -, a [first, last] pair, 1
+// when no line of the file assigns it, null when the last assignment that names it is not a
+// literal (the statement stands in the model's unowned list, and its value is a variable or
+// a call).
 function gridIndexOf(model, control, name) {
     let owned = null;                        // the last literal assignment: { line, literal }
     let unownedLine = -1;                    // the last assignment that is not a literal
@@ -309,10 +311,16 @@ function gridIndexOf(model, control, name) {
         // also stand as a cell {1 2}'s array - both flatten to the pair.
         const value = Array.isArray(owned.literal) && owned.literal.length === 1
             && Array.isArray(owned.literal[0]) ? owned.literal[0] : owned.literal;
+        // MATLAB's double() of the placement: a logical is 1 or 0, and a vector of one
+        // finite element is that element - [1] is row 1, the way toGridValue (gridNumber's
+        // reading of these very properties) already answers it. A pair stays the span.
+        if (typeof value === 'boolean') return value ? 1 : 0;
         if (typeof value === 'number' && Number.isFinite(value)) return value;
-        if (Array.isArray(value) && value.length === 2
-                && value.every((number) => Number.isFinite(number))) {
-            return [value[0], value[1]];
+        if (Array.isArray(value)) {
+            if (value.length === 1 && Number.isFinite(value[0])) return value[0];
+            if (value.length === 2 && value.every((number) => Number.isFinite(number))) {
+                return [value[0], value[1]];
+            }
         }
         return null;
     }

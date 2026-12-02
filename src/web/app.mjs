@@ -75,7 +75,8 @@ import { bindGestures, isField } from './gestures.mjs';
 import { bindPalette } from './palette.mjs';
 import { bindCommands } from './commands.mjs';
 import { bindInspector } from './inspector.mjs';
-import { confirmSave, confirmReload, confirmJournal, showEmptyState } from './dialogs.mjs';
+import { confirmSave, confirmReload, confirmJournal, showEmptyState, dialogLive,
+    claimDialog } from './dialogs.mjs';
 import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
 import { bindReload } from './reload.mjs';
 import { journalKey, readJournal, writeJournal, clearJournal } from './journal.mjs';
@@ -705,6 +706,10 @@ const IMPORT_REASONS_ZH = new Map([
     ['data-m-type is not in the contract\'s mapped vocabulary', 'data-m-type 不在映射词表内'],
 ]);
 
+// The report's release: the layer claims the one-dialog guard while it stands, so the page's
+// keyboard guards read the import dialog like any other.
+let releaseImportDialog = null;
+
 function showImportReport(report) {
     if (document.getElementById('dlgImport') !== null) return;
     if (document.getElementById('dlgImportStyle') === null) {
@@ -769,6 +774,7 @@ function showImportReport(report) {
     box.append(head, list, actions);
     layer.appendChild(box);
     document.body.appendChild(layer);
+    releaseImportDialog = claimDialog(layer);
     document.addEventListener('keydown', importReportKeys);
 }
 
@@ -779,6 +785,8 @@ function importReportKeys(event) {
 
 function closeImportReport() {
     document.removeEventListener('keydown', importReportKeys);
+    if (releaseImportDialog !== null) releaseImportDialog();
+    releaseImportDialog = null;
     const layer = document.getElementById('dlgImport');
     if (layer !== null) layer.remove();
 }
@@ -976,10 +984,14 @@ document.addEventListener('keydown', (event) => {
     const key = typeof event.key === 'string' ? event.key.toLowerCase() : '';
     if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
     if (key === 's') {
-        event.preventDefault();
+        event.preventDefault();      // the page keeps its save key, dialog or not
+        if (dialogLive(document) !== null) return;
         void saveFile();
         return;
     }
+    // Behind an open dialog the rest of the shortcuts are the dialog's: no step of the page's
+    // history runs there.
+    if (dialogLive(document) !== null) return;
     // The undo and the redo are the field's own keys when a field of the page has the focus: the
     // field undoes its own text, the way the keyboard of the canvas leaves a key to a field.
     if (isField(event.target)) return;
@@ -997,7 +1009,8 @@ document.addEventListener('keydown', (event) => {
 
 document.addEventListener('keydown', (event) => {
     if (event.key === 'F5') {
-        event.preventDefault();
+        event.preventDefault();      // the page keeps its reload key, dialog or not
+        if (dialogLive(document) !== null) return;
         void reloadCtl.askReload();
     }
 });

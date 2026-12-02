@@ -15,6 +15,7 @@ import { dragDelta } from '../core/snapMove.mjs';
 import { METRICS } from '../core/metrics.mjs';
 import { drawableAreaOf, drawableOriginOf } from '../core/drawable.mjs';
 import { stepFrom } from './zoom.mjs';
+import { dialogLive } from './dialogs.mjs';
 
 export { drawableAreaOf };
 
@@ -90,7 +91,7 @@ const WHEEL_DROP_MS = 500;
  *                  is recorded, and the pointerup that follows finds no gesture. A key with Ctrl,
  *                  Alt or Meta held - the page's shortcuts are Ctrl's - a key whose target is a
  *                  field (an input, a textarea, a select, anything contentEditable), and a key
- *                  that comes while a dialog is open (#dlgSave in the document) are left to the
+ *                  that comes while a dialog is live (dialogs.mjs's guard) are left to the
  *                  page, as is every key the canvas does not use.
  *   - wheel        with Ctrl held, one step of ZOOM_STEPS per gesture of the wheel, taken around
  *                  the pointer: the file point under the pointer is read before the step and put
@@ -119,8 +120,8 @@ const WHEEL_DROP_MS = 500;
  * no band starts - and bindGestures answers placeAt(clientX, clientY) beside destroy(), which
  * the page wires for the palette's press-drag release, whose press never reaches the canvas.
  * Without it the defaults of the page hold - 吸附 on and 网格
- * off. The gesture layer reads no element of the page by its id, save #dlgSave, whose presence
- * in the document tells the keyboard that a dialog has the keys.
+ * off. The gesture layer reads no element of the page by its id: whether a dialog has the
+ * keys it asks dialogs.mjs's guard.
  *
  * While a gesture is live, the events that end it - pointerup, pointercancel and
  * lostpointercapture - are heard on the document, not on ROOT, so a release anywhere in the page
@@ -205,7 +206,9 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
     }
 
     function onPointerDown(event) {
-        if (stopped || event.button !== 0) return;
+        // A second pointer while a gesture is live - a pen during a mouse drag - starts
+        // nothing: the live gesture keeps its press, its rows and its release.
+        if (stopped || event.button !== 0 || gesture !== null) return;
         giveKeysBack();
         // An armed place press (Task 37b): the press itself places, the tool is consumed, and
         // no drag, no resize and no band starts. The strip of a tab group is canvas like the
@@ -597,7 +600,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         if (stopped) return;
         if (event.ctrlKey || event.altKey || event.metaKey) return;
         if (isField(event.target)) return;
-        if (doc.querySelector('#dlgSave') !== null) return;
+        if (dialogLive(doc) !== null) return;
         if (event.key === 'Escape') {
             if (gesture !== null) {
                 onPointerCancel();
@@ -605,6 +608,10 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             }
             return;
         }
+        // A gesture is live - a drag, a resize, a band: Delete and the arrows do nothing,
+        // for they would act on the rows the press caught, and the release would overwrite
+        // the nudge while its history step stood. Cancelling stays Escape's alone.
+        if (gesture !== null) return;
         // THE DELETE KEY (design 7.8): Delete or Backspace on the selection deletes the
         // primary selection; a draft's delete cancels its placement op instead (design 7.2).
         if (event.key === 'Delete' || event.key === 'Backspace') {
