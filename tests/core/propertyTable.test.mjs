@@ -141,6 +141,35 @@ test('grid placing swaps position for read only grid rows', () => {
     assert.equal(tg.filter((row) => row.name === 'Column').length, 1);
 });
 
+test('an auto cell swaps Position for read only rows', () => {
+    // Task 5: the layout computed the cell of an auto-placed child - the file has no
+    // Layout line - so the table swaps Position for the Row / Column pair read-only,
+    // each row carrying the reason the page shows.
+    const auto = propertyTable('uilabel', false, '', [2, 1]);
+    assert.equal(auto.some((row) => row.name === 'Position'), false,
+        'an auto-placed control has no Position row');
+    for (const name of ['Row', 'Column']) {
+        const row = auto.filter((r) => r.name === name);
+        assert.equal(row.length, 1, `the auto table has a ${name} row`);
+        assert.equal(row[0].kind, 'span', 'the auto swap keeps the span kind');
+        assert.equal(row[0].editable, false, 'the computed cell is not editable');
+        assert.equal(row[0].readOnlyReason, 'MATLAB 自动放置，文件中没有 Layout 行');
+    }
+
+    // callers without the fourth argument are unchanged
+    const grid = propertyTable('uilabel', true);
+    for (const name of ['Row', 'Column']) {
+        const row = grid.filter((r) => r.name === name);
+        assert.equal(row.length, 1);
+        assert.equal(row[0].editable, true, 'the explicit span row still edits');
+        assert.equal(row[0].readOnlyReason, '');
+    }
+    const plain = propertyTable('uilabel', false);
+    assert.equal(isEditable(plain, 'Position'), true);
+    assert.equal(plain.some((row) => row.name === 'Row'), false,
+        'a pixel-placed control has no Row to show');
+});
+
 test('every property the real app sets is in the table', () => {
     const mustRows = [
         ['uiaxes', false, ['Position']],

@@ -198,7 +198,12 @@ export function bindInspector(root, session) {
         body.append(bc);
 
         const variant = variantOf(control);
-        const rows = propertyTable(control.type, control.gridPlaced, variant);
+        // The layout entry carries the computed cell of an auto-placed child (Task 4): an
+        // array reaches the table as the read-only auto variant, anything else keeps
+        // today's rows. The entry is read-only here - the cell is never written back.
+        const entry = view.controls.find((item) => item.name === name);
+        const autoCell = Array.isArray(entry?.cell) ? entry.cell : null;
+        const rows = propertyTable(control.type, control.gridPlaced, variant, autoCell);
         const grouped = groupRows(rows);
         for (const group of GROUP_ORDER) {
             if (!grouped.has(group)) continue;
@@ -208,9 +213,9 @@ export function bindInspector(root, session) {
             body.append(sec);
             for (const row of grouped.get(group)) {
                 if (row.name === 'Position' && group === '位置和大小') {
-                    appendPositionRows(body, control, row, model, name, session);
+                    appendPositionRows(body, control, row, model, name, session, autoCell);
                 } else {
-                    appendRow(body, control, row, model, name, session);
+                    appendRow(body, control, row, model, name, session, autoCell);
                 }
             }
         }
@@ -268,9 +273,9 @@ function valueGroupOf(name) {
 }
 
 // ===========================================================================
-function appendPositionRows(parent, control, row, model, controlName, session) {
+function appendPositionRows(parent, control, row, model, controlName, session, autoCell) {
     if (row.name === 'Row' || row.name === 'Column') {
-        appendRow(parent, control, row, model, controlName, session);
+        appendRow(parent, control, row, model, controlName, session, autoCell);
         return;
     }
     const pos = positionOf(control);
@@ -313,7 +318,7 @@ function isDraftOf(session, name) {
 }
 
 // ===========================================================================
-function appendRow(parent, control, row, model, controlName, session) {
+function appendRow(parent, control, row, model, controlName, session, autoCell) {
     const arow = document.createElement('div');
     arow.className = 'arow attr';
     arow.dataset.inspProp = row.name;
@@ -325,7 +330,7 @@ function appendRow(parent, control, row, model, controlName, session) {
     const pv = document.createElement('span');
     pv.className = 'pv';
 
-    const { valueText, assigned, readOnly, reason } = rowState(control, row, model);
+    const { valueText, assigned, readOnly, reason } = rowState(control, row, model, autoCell);
 
     if (row.kind === 'callback') {
         const bound = boundMethod(control, row.name);
@@ -588,12 +593,19 @@ function showFieldError(el, message) {
 }
 
 // ===========================================================================
-function rowState(control, row, model) {
+function rowState(control, row, model, autoCell) {
     if (row.name === 'Style') {
         const v = variantOf(control) || 'push';
         return { valueText: `'${v}'`, assigned: true, readOnly: !row.editable, reason: row.readOnlyReason };
     }
     if (row.name === 'Row' || row.name === 'Column') {
+        // An auto-placed child has no Layout line (design R1): the computed cell the entry
+        // carries is the whole truth, so the pair shows it read-only with the row's reason,
+        // and no Layout line is read or written.
+        if (isAutoCell(autoCell)) {
+            const valueText = row.name === 'Row' ? String(autoCell[0]) : String(autoCell[1]);
+            return { valueText, assigned: true, readOnly: true, reason: row.readOnlyReason };
+        }
         // the span row edits the cell the file writes: the Layout.Row / Layout.Column line
         // when the file assigns one (design 7.1), the value's own text as written
         const layoutProp = commitProp(row);
@@ -616,6 +628,15 @@ function rowState(control, row, model) {
     const valueText = props[props.length - 1].valueText;
     const readOnly = !row.editable;
     return { valueText, assigned: true, readOnly, reason: row.readOnlyReason };
+}
+
+// The auto cell the layout entry carries (Task 5): a [row, column] pair of integers of 1 or
+// more. Mirrors propertyTable's own test - the two must agree, or the read-only swap and
+// the shown values would diverge.
+function isAutoCell(autoCell) {
+    return Array.isArray(autoCell) && autoCell.length === 2
+        && Number.isInteger(autoCell[0]) && autoCell[0] >= 1
+        && Number.isInteger(autoCell[1]) && autoCell[1] >= 1;
 }
 
 function propIsLiteral(control, propName) {

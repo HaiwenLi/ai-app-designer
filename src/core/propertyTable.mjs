@@ -1,10 +1,15 @@
 /**
- * ROWS = propertyTable(CONTROLTYPE, ISGRIDPLACED, VARIANT?) returns one row per property the
+ * ROWS = propertyTable(CONTROLTYPE, ISGRIDPLACED, VARIANT?, AUTOCELL?) returns one row per property the
  * inspector shows for a control of that kind.
  *
  * CONTROLTYPE is the model's spelling (`uifigure`, never `figure`). An unknown kind gives [].
  * When VARIANT is empty for a kind that has variants, the MATLAB default is filled in (`push` for
  * `uibutton`, `text` for `uieditfield`), never a union.
+ *
+ * AUTOCELL is the [row, column] pair the layout computed for an auto-placed child (Task 5),
+ * null when there is none. A pair replaces the Position row with the read-only Row / Column
+ * span pair - the file has no Layout line, so the rows only show the computed cell - and the
+ * pair wins over ISGRIDPLACED (the model never passes both). Callers that omit it are unchanged.
  *
  * Every row is { name, kind, values, editable, readOnlyReason } where kind is one of
  * 'number', 'text', 'textlist', 'bool', 'color', 'enum', 'callback', or - for the Row and
@@ -17,7 +22,7 @@
  *
  * See also makeOp.
  */
-export function propertyTable(controlType, isGridPlaced, variant) {
+export function propertyTable(controlType, isGridPlaced, variant, autoCell) {
     controlType = asChar(controlType);
     if (controlType === '') return [];
 
@@ -35,6 +40,8 @@ export function propertyTable(controlType, isGridPlaced, variant) {
     variant = asChar(variant);
     variant = resolveVariant(controlType, variant);
 
+    if (autoCell === undefined) autoCell = null;
+
     const spec = rowsForKind(controlType, variant);
     if (spec.length === 0) return [];
 
@@ -43,7 +50,7 @@ export function propertyTable(controlType, isGridPlaced, variant) {
     for (const name of cbs) {
         rows.push(makeRow(name, 'callback', [], false, callbackReason()));
     }
-    rows = applyGridFlag(rows, placed);
+    rows = applyGridFlag(rows, placed, autoCell);
     return rows;
 }
 
@@ -101,20 +108,44 @@ function callbacksFor(controlType, variant) {
 }
 
 // ===========================================================================
-function applyGridFlag(rows, isGridPlaced) {
-    if (!isGridPlaced) return rows;
+function applyGridFlag(rows, isGridPlaced, autoCell) {
+    // The auto cell is tested first (Task 5): a computed [row, column] pair wins even when
+    // a caller also passes isGridPlaced - the model never does (the flags are exclusive).
+    const auto = isAutoCell(autoCell);
+    if (!auto && !isGridPlaced) return rows;
     const idx = rows.findIndex((row) => row.name === 'Position');
     if (idx < 0) return rows;
     // The grid owns the control's place, so the row and the column are the cell's: a span
     // row edits Layout.Row / Layout.Column through the lines the file already writes
-    // (design 7.1).
-    const swap = [
-        makeRow('Row', 'span', [], true, ''),
-        makeRow('Column', 'span', [], true, ''),
-    ];
+    // (design 7.1). An auto-placed child has no Layout line at all - MATLAB computed the
+    // cell - so its pair arrives read-only, each row carrying the reason the page shows.
+    const swap = auto
+        ? [
+            makeRow('Row', 'span', [], false, autoPlaceReason()),
+            makeRow('Column', 'span', [], false, autoPlaceReason()),
+        ]
+        : [
+            makeRow('Row', 'span', [], true, ''),
+            makeRow('Column', 'span', [], true, ''),
+        ];
     if (idx === 0) return [...swap, ...rows.slice(idx + 1)];
     if (idx === rows.length - 1) return [...rows.slice(0, idx), ...swap];
     return [...rows.slice(0, idx), ...swap, ...rows.slice(idx + 1)];
+}
+
+// The auto cell the layout entry carries (Task 5): a [row, column] pair of integers of 1 or
+// more. Anything else - omitted, null, a span, a zero or fractional number - keeps today's
+// table. Callers that need the same answer re-derive it locally; the two tests must agree.
+function isAutoCell(autoCell) {
+    return Array.isArray(autoCell) && autoCell.length === 2
+        && Number.isInteger(autoCell[0]) && autoCell[0] >= 1
+        && Number.isInteger(autoCell[1]) && autoCell[1] >= 1;
+}
+
+// The reason the read-only Row / Column pair of an auto-placed child carries: Chinese on
+// purpose, the page shows it as it is (reasonToChinese has no pattern for it).
+function autoPlaceReason() {
+    return 'MATLAB 自动放置，文件中没有 Layout 行';
 }
 
 // ===========================================================================
