@@ -167,20 +167,98 @@ export function emptyLayout() {
 
 // ===========================================================================
 // The children of one grid, as solveGrid takes them: the controls the grid places, each with
-// its Layout.Row and Layout.Column. A property no line of the file assigns defaults to 1 -
-// the first row or column stands in, MATLAB's auto-placement into the first free cell is NOT
-// modelled - and a property whose last assignment is not a literal places nothing, for
-// nothing from the file is evaluated. A span ([1 2]) is carried as it is.
+// its Layout.Row and Layout.Column, plus the auto-placed children's { name, row, column }
+// cells, which autoCellsOf computes in the same creation order. A property no line of the
+// file assigns defaults to 1 - the first row or column stands in - and a property whose last
+// assignment is not a literal places nothing, for nothing from the file is evaluated. A span
+// ([1 2]) is carried as it is.
 function gridChildrenOf(model, grid) {
+    const capacity = gridCapacityOf(model, grid);
+    const scan = autoCellsOf(model, grid, capacity.rows.length, capacity.columns.length);
+    const byName = new Map(scan.cells.map((cell) => [cell.name, cell]));
     const children = [];
     for (const control of model.controls) {
-        if (control.parent !== grid.name || control.gridPlaced !== true) continue;
+        if (control.parent !== grid.name) continue;
+        if (control.autoPlaced === true) {
+            const cell = byName.get(control.name);
+            if (cell !== undefined) children.push(cell);
+            continue;
+        }
         const row = gridIndexOf(model, control, 'Layout.Row');
         const column = gridIndexOf(model, control, 'Layout.Column');
         if (row === null || column === null) continue;
         children.push({ name: control.name, row, column });
     }
     return children;
+}
+
+// ===========================================================================
+// The rows and the columns a grid holds before any growth: the size matrix's base of '1x'
+// lines with the file's RowHeight and ColumnWidth overlaid by index, the same pair
+// gridParamsOf builds its answer from. The lists are never empty - the no-base default is
+// one '1x' - so the pair's lengths are the capacities autoCellsOf is called with. Neither
+// list is shared with another caller's answer.
+function gridCapacityOf(model, grid) {
+    const base = baseSizeList(grid.gridSize);
+    return {
+        rows: overlaidSizeList(base === null ? null : base.rows,
+            sizeList(model, grid, 'RowHeight')),
+        columns: overlaidSizeList(base === null ? null : base.columns,
+            sizeList(model, grid, 'ColumnWidth')),
+    };
+}
+
+// ===========================================================================
+// The cells of a grid's auto-placed children, in the model's creation order: MATLAB adds a
+// child with no Layout.Row and no Layout.Column to the next free cell, left to right, then
+// top to bottom. An explicit child's span is reserved the moment the walk reaches it, and
+// whole only when it lies inside the grid as the walk holds it then - the accept/reject
+// spanBounds makes on each axis, so a span whose last line is past the count occupies
+// nothing and grows nothing; the child keeps its literal place in gridChildrenOf, for the
+// final rows list may still cover it. Two explicit spans may name the same cell - overlap
+// stays legal - and the autos skip the occupied cells. When no cell of the held rows is
+// free the grid grows by one row - never by a column - and the child opens that row at
+// column 1. ROWCOUNT and COLUMNCOUNT are the capacity gridCapacityOf answers; the returned
+// ROWCOUNT is the final row count, the argument when nothing overflowed, greater when a
+// child overflowed.
+export function autoCellsOf(model, grid, rowCount, columnCount) {
+    const cells = [];
+    const occupied = new Set();              // the 0-based row:column cells the walk gave out
+    let rows = rowCount;
+    for (const control of model.controls) {
+        if (control.parent !== grid.name) continue;
+        if (control.autoPlaced !== true) {
+            // An explicit span: occupied only when the whole of it fits.
+            const row = gridIndexOf(model, control, 'Layout.Row');
+            const column = gridIndexOf(model, control, 'Layout.Column');
+            if (row === null || column === null) continue;    // a non-literal places nothing
+            const rowBounds = spanBounds(row, rows);
+            const columnBounds = spanBounds(column, columnCount);
+            if (rowBounds === null || columnBounds === null) continue;
+            for (let r = rowBounds[0]; r <= rowBounds[1]; r += 1) {
+                for (let c = columnBounds[0]; c <= columnBounds[1]; c += 1) {
+                    occupied.add(`${r}:${c}`);
+                }
+            }
+            continue;
+        }
+        // The next free cell: across the row first, then down. The first cell past the held
+        // rows is always free - an out-of-range explicit span occupied nothing - so the
+        // search stops there and that one new row is what the growth adds.
+        let row = 0;
+        let column = 0;
+        while (occupied.has(`${row}:${column}`)) {
+            column += 1;
+            if (column >= columnCount) {
+                row += 1;
+                column = 0;
+            }
+        }
+        if (row >= rows) rows = row + 1;
+        occupied.add(`${row}:${column}`);
+        cells.push({ name: control.name, row: row + 1, column: column + 1 });
+    }
+    return { cells, rowCount: rows };
 }
 
 // ===========================================================================
@@ -228,15 +306,21 @@ function gridIndexOf(model, control, name) {
 // shorter list replaces a prefix, a longer one extends, a sizeList null leaves the base,
 // and a non-literal entry overlays null onto that cell so the grid fails loudly), the
 // grid's outer box from its row, the padding and the spacings through the one literal
-// reading, the defaults METRICS carries. A grid with no size matrix keeps the sizes sizeList
-// reads, and '1x' where the file assigns nothing.
+// reading, the defaults METRICS carries. The rows are the capacity's, and one '1x' is
+// appended for every row an auto child's overflow added - autoCellsOf's row count above the
+// capacity's - so the final rows list is what every child of the grid is placed against;
+// the columns are the capacity's, for columns never grow. The children are gridChildrenOf's,
+// the explicit spans and the auto cells together. A grid with no size matrix keeps the sizes
+// sizeList reads, and '1x' where the file assigns nothing.
 export function gridParamsOf(grid, row, model) {
-    const base = baseSizeList(grid.gridSize);
+    const capacity = gridCapacityOf(model, grid);
+    const rowCount = autoCellsOf(model, grid, capacity.rows.length,
+        capacity.columns.length).rowCount;
+    const rows = capacity.rows.slice();
+    while (rows.length < rowCount) rows.push('1x');
     return {
-        rows: overlaidSizeList(base === null ? null : base.rows,
-            sizeList(model, grid, 'RowHeight')),
-        columns: overlaidSizeList(base === null ? null : base.columns,
-            sizeList(model, grid, 'ColumnWidth')),
+        rows,
+        columns: capacity.columns,
         width: row.w,
         height: row.h,
         padding: numberPropOf(grid, 'Padding', METRICS.gridPadding),

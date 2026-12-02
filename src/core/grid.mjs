@@ -49,8 +49,8 @@
  * Deviations from MATLAB: a missing Padding, RowSpacing or ColumnSpacing is the caller's
  * business (it passes METRICS.gridPadding and METRICS.gridSpacing, the defaults); a size
  * that is none of the three fails the whole grid here, where MATLAB would error or coerce;
- * MATLAB's auto-placement of a child with no Layout.Row and no Layout.Column is not
- * modelled - the caller hands only the children the file places.
+ * the caller hands every child it wants sized, including a cell computed outside this
+ * function; this function still does not choose cells.
  *
  * Errors: none.
  *
