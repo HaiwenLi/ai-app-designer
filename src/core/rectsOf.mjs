@@ -23,7 +23,10 @@ import { fileTokenOf } from './parseComponents.mjs';
  *     drawable area is that less its Padding;
  *   - one row per control a uigridlayout places (a control with a literal Layout.Row or
  *     Layout.Column), with gridPlaced and placed true. Its rectangle belongs to the grid
- *     solver (Task 34), not to the file: CELLS carries it.
+ *     solver (Task 34), not to the file: CELLS carries it. An auto-placed child of a
+ *     uigridlayout (no Layout.Row and no Layout.Column line of any kind) is rowed the
+ *     same way, and this branch stands before the Position branch, so a Position on such
+ *     a child is not a second row.
  *
  * CELLS is a Map from a placed control's name to its solved [x y w h] in the placing grid's
  * drawable frame - what the page's solveGrid run answers for the version. A name CELLS holds
@@ -95,10 +98,12 @@ export function rectsOf(model, cells = null) {
     for (const control of controls) {
         if (control.type === 'uifigure') continue;
 
-        if (control.gridPlaced) {
-            // A control its grid places: the cell is the solver's answer (CELLS), or the
-            // placeholder until the page hands it over. The row exists in both runs, so a
-            // tab group that a grid places is found by name either way.
+        if (control.gridPlaced || control.autoPlaced === true) {
+            // A control its grid places - by its literal Layout, or auto into the next free
+            // cell: the cell is the solver's answer (CELLS), or the placeholder until the
+            // page hands it over. The row exists in both runs, so a tab group that a grid
+            // places is found by name either way. An auto-placed child takes this row
+            // before the Position branch below is consulted.
             const cell = cells === null ? null : cells.get(control.name);
             const row = {
                 name: control.name,

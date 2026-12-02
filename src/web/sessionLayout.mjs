@@ -24,7 +24,9 @@ export function layoutOf(model, shown, solve) {
     const roughRows = rectsOf(model);
     const answers = typeof solve === 'function' ? solve(model, roughRows) : new Map();
     const cells = new Map();
+    const autoCells = new Map();                 // an auto-placed child's [row, column], the scan's integers
     const gridDiagnostics = [];
+    const byControl = new Map(model.controls.map((control) => [control.name, control]));
     for (const grid of model.controls) {
         if (grid.type !== 'uigridlayout') continue;
         const answer = answers.get(grid.name);
@@ -36,9 +38,24 @@ export function layoutOf(model, shown, solve) {
         if (answer.approximate === true) {
             gridDiagnostics.push(`${grid.name}：网格使用 fit 或 1x，大小为近似值`);
         }
+        // The growth says one line, right beside the approximate one: more children than
+        // cells, so the MATLAB runtime would grow the grid by rows of '1x'. The failed-solve
+        // path above has already continued, so a failed grid does not also say it grew.
+        const capacity = gridCapacityOf(model, grid);
+        if (autoCellsOf(model, grid, capacity.rows.length, capacity.columns.length).rowCount
+                > capacity.rows.length) {
+            gridDiagnostics.push(`${grid.name}：子控件多于格子，MATLAB 运行时会使网格增长`);
+        }
         for (const child of gridChildrenOf(model, grid)) {
             const cell = cellIn(answer, child.row, child.column);
-            if (cell !== null) cells.set(child.name, cell);
+            if (cell === null) continue;
+            cells.set(child.name, cell);
+            // An auto-placed child carries its computed cell on the entry - the scan's own
+            // integers - for the inspector's read-only rows. An explicit child's span is
+            // the file's own words, not a computed cell.
+            if (byControl.get(child.name)?.autoPlaced === true) {
+                autoCells.set(child.name, [child.row, child.column]);
+            }
         }
     }
 
@@ -57,7 +74,6 @@ export function layoutOf(model, shown, solve) {
     for (const line of gridDiagnostics) diagnostics.push(line);
 
     const controls = [];
-    const byControl = new Map(model.controls.map((control) => [control.name, control]));
     const entries = new Map();
     for (const control of model.controls) {
         const entry = {
@@ -66,7 +82,8 @@ export function layoutOf(model, shown, solve) {
             parent: control.parent,
             rect: null,
             onCanvas: false,
-            placedByGrid: control.gridPlaced === true,
+            placedByGrid: control.gridPlaced === true || control.autoPlaced === true,
+            cell: autoCells.get(control.name) ?? null,
             visible: isVisible(control),
         };
         entries.set(control.name, entry);
@@ -95,10 +112,11 @@ export function layoutOf(model, shown, solve) {
         const parentIsRoot = control.parent === '' || control.parent === figure.name;
         const parentHasRect = parentIsRoot || hasRect(control.parent);
 
-        if (control.gridPlaced) {
-            // A control its grid places: its cell is the solver's answer, and the grid's own
-            // line - approximate, or not computable - is what Diagnostics says of it. No
-            // per-control line: the grid speaks for its children.
+        if (control.gridPlaced || control.autoPlaced === true) {
+            // A control its grid places - by its literal Layout, or auto into the next free
+            // cell: its cell is the solver's answer, and the grid's own line - approximate,
+            // or not computable - is what Diagnostics says of it. No per-control line: the
+            // grid speaks for its children.
         } else {
             if (!parentHasRect) {
                 diagnostics.push(`${control.name}：父控件 ${control.parent} 没有矩形，无法放置`);
@@ -110,7 +128,9 @@ export function layoutOf(model, shown, solve) {
         }
 
         if (!parentHasRect || !hasRect(control.name)) continue;
-        if (control.gridPlaced && !cells.has(control.name)) continue;    // the grid failed, or the child's indexes do not name a cell
+        if ((control.gridPlaced || control.autoPlaced === true) && !cells.has(control.name)) {
+            continue;    // the grid failed, or the child's indexes do not name a cell
+        }
         const row = rowByName.get(control.name);
         entries.get(control.name).rect = [row.x, row.y, row.w, row.h];
     }

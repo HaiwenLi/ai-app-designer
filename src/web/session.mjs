@@ -227,7 +227,7 @@ import { clockOf, skippedReloadMessage } from './sessionValues.mjs';
  *                   tab a group shows changes (showTab).
  *                   root is the app root as [w, h], [] when the file has no uifigure.
  *                   controls is one entry per control of the model, in file order:
- *                     { name, type, parent, rect, onCanvas, placedByGrid, visible }.
+ *                     { name, type, parent, rect, onCanvas, placedByGrid, cell, visible }.
  *                   rect is the control's absolute rectangle in file pixels ([x y w h], y up
  *                   from the app root's bottom), or null when the control cannot be placed:
  *                   it has no literal Position (a uitab and a uigridlayout are excepted - the
