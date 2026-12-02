@@ -656,3 +656,76 @@ test('InternalError JSON has no message field', async () => {
         'import still forwards OS errors on ImportFailed',
     );
 });
+
+// ===========================================================================
+// Request hardening (review fixes, task 6). At base the URL constructor ran OUTSIDE the
+// handler's try, so a request target it refuses fell to the catch-all as 500 InternalError;
+// the token was compared with !==, a comparison a wrong guess can time; and the import's
+// write target was path.join of the plan's className with no containment check.
+// ---------------------------------------------------------------------------
+// http.request sends PATH verbatim in the request line, so 'http://' - a special-scheme URL
+// with an empty host, which the URL constructor refuses - reaches the handler whole, the way
+// a forged request would. fetch cannot send it: it validates the URL itself.
+test('a request target the URL constructor refuses is answered 400 BadRequest, and the handler lives on', async (t) => {
+    const server = await serverOn(t);
+
+    const bad = await getWithHost(server, 'http://', `127.0.0.1:${server.port}`);
+    assert.equal(bad.status, 400);
+    assert.deepEqual(bad.body, { code: 'BadRequest' });
+
+    const after = await get(server, '/api/health', null);
+    assert.equal(after.status, 200);
+});
+
+// ---------------------------------------------------------------------------
+test('a wrong-length token and a missing token answer 403 NoToken, a right one is let through', async (t) => {
+    const folder = await tempFolder(t);
+    const server = await serverOn(t);
+    const app = await appIn(folder);
+
+    // The route's contract through the comparison: every wrong value - wrong text, wrong
+    // length on either side, header absent - is the same 403, and the right one passes.
+    const short = await post(server, '/api/open', { path: app.path }, { token: server.token.slice(0, -2) });
+    assert.equal(short.status, 403);
+    assert.deepEqual(await short.json(), { code: 'NoToken' });
+
+    const long = await post(server, '/api/open', { path: app.path }, { token: `${server.token}00` });
+    assert.equal(long.status, 403);
+    assert.deepEqual(await long.json(), { code: 'NoToken' });
+
+    const absent = await post(server, '/api/open', { path: app.path }, { token: null });
+    assert.equal(absent.status, 403);
+    assert.deepEqual(await absent.json(), { code: 'NoToken' });
+
+    const right = await post(server, '/api/open', { path: app.path });
+    assert.equal(right.status, 200);
+    assert.match((await right.json()).id, /^f\d+$/);
+});
+
+// ---------------------------------------------------------------------------
+test('the token is compared in constant time, not with !==', async () => {
+    const src = await fs.readFile(path.join(repo, 'src', 'server', 'server.mjs'), 'utf8');
+    assert.match(src, /!tokenMatches\(req\.headers\['x-designer-token'\]/);
+    assert.match(src, /crypto\.timingSafeEqual\(/);
+});
+
+// ---------------------------------------------------------------------------
+// planFromRects builds its className with classNameFromStem, which keeps only [A-Za-z0-9_]:
+// no plan can honestly carry a className that escapes the mock folder, and a fake one must
+// not be forced through the planner. The containment decision is therefore extracted as
+// importTarget and pinned directly with the escaping names.
+test('importTarget refuses an escaping className and keeps a plain one beside the mock', async (t) => {
+    const { importTarget } = await import('../../src/server/server.mjs');
+    const folder = await tempFolder(t);
+    const mockPath = path.join(folder, 'mock.html');
+
+    for (const className of [
+        `..${path.sep}evil`,
+        `sub${path.sep}evil`,
+        `..${path.sep}..${path.sep}evil`,
+    ]) {
+        assert.equal(importTarget(mockPath, className), null, className);
+    }
+
+    assert.equal(importTarget(mockPath, 'ImportedApp'), path.join(folder, 'ImportedApp.m'));
+});

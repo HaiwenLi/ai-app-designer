@@ -248,10 +248,11 @@ export async function startServer({
     // --- one request ------------------------------------------------------------
     async function handle(req, res) {
         if (!hostIsLoopback(req)) return sendJson(res, 403, { code: 'BadHost' });
-        const url = new URL(req.url, 'http://127.0.0.1');
         let pathname;
         try {
-            pathname = decodeURIComponent(url.pathname);
+            // The URL constructor inside the try: a request target it refuses is a bad
+            // request, the same answer as a target decodeURIComponent refuses.
+            pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
         } catch {
             return sendJson(res, 400, { code: 'BadRequest' });
         }
@@ -260,7 +261,7 @@ export async function startServer({
         // --- the token ----------------------------------------------------------
         const isApi = seg[0] === 'api';
         const isHealth = isApi && seg.length === 2 && seg[1] === 'health';
-        if (isApi && !isHealth && req.headers['x-designer-token'] !== token) {
+        if (isApi && !isHealth && !tokenMatches(req.headers['x-designer-token'], token)) {
             return sendJson(res, 403, { code: 'NoToken' });
         }
 
@@ -506,7 +507,8 @@ export async function startServer({
             console.error(`import plan failed: ${messageOf(err)}`);
             return refuse('the mock could not be planned');
         }
-        const target = path.join(path.dirname(mockPath), `${plan.className}.m`);
+        const target = importTarget(mockPath, plan.className);
+        if (target === null) throw badRequest();
         const content = Buffer.from(generateApp(plan), 'utf8');
         let src;
         try {
@@ -639,6 +641,19 @@ export async function refreshEntry(entry, opened, fingerprintFn = fingerprint) {
 }
 
 // ===========================================================================
+// The import's write target (review fixes, task 6): the generated app's own name beside the
+// mock, or null when the plan's className would carry the write outside the mock's own
+// directory - a separator or a .. in it, refused by comparing the target's directory with
+// the mock's. planFromRects sanitizes the stem today, so the planner cannot produce such a
+// name; the decision lives in this helper so a future planner change cannot turn the
+// import's one write into a path traversal. Exported for its test alone.
+export function importTarget(mockPath, className) {
+    const target = path.join(path.dirname(mockPath), `${className}.m`);
+    if (path.dirname(target) !== path.dirname(mockPath)) return null;
+    return target;
+}
+
+// ===========================================================================
 // Restrict STATEFILE so only the owner can read and write it. On Windows, grant the current
 // user, drop inherited ACEs, and remove the well-known Everyone / Users / Authenticated Users
 // SIDs. Elsewhere chmod 0600.
@@ -679,6 +694,19 @@ function staticFileFor(seg) {
     }
     if (seg.length !== 1) return null;
     return safeJoin(webFolder, seg[0]);
+}
+
+// ===========================================================================
+// True when the header's value is the server's token: the two utf8 buffers are compared in
+// constant time, so a wrong guess cannot read the true token's length or prefix off the
+// comparison's duration. Unequal lengths answer false here before the compare - the compare
+// itself throws on unequal lengths - and the route answers them the same NoToken as any
+// wrong value. A repeated header arrives as an array; String flattens it, and any value but
+// the token misses.
+function tokenMatches(headerValue, token) {
+    const given = Buffer.from(String(headerValue ?? ''), 'utf8');
+    const expected = Buffer.from(token, 'utf8');
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
 // True when REQ arrived with Host naming this loopback listener. DNS rebinding sends a

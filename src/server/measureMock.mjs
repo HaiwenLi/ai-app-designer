@@ -41,7 +41,8 @@
 // data-m-checked, when either is declared. data-m-box="root" and data-m-join are honored because
 // they shape the rect itself, as the contract declares: a data-m-box="root" element's rect is the
 // root's content box, and a data-m-join element's rect is its rect unioned with every listed
-// selector's rendered rect (the spike's label-joining rule; zero-size parts are skipped).
+// selector's rendered rect (the spike's label-joining rule; zero-size parts are skipped, and a
+// part whose selector does not parse is skipped too).
 //
 // THE STATES: each state is one navigation, addressed by the mock's own URL-hash convention - the
 // first state is a full load of file://<mock>#<state>, the later ones fragment navigations of the
@@ -125,7 +126,12 @@ const READER = `(async () => {
                     round3(Math.max(a[1] + a[3], b[1] + b[3]) - top)];
             };
             for (const part of join.split(',')) {
-                const other = document.querySelector(part.trim());
+                let other = null;
+                try {
+                    other = document.querySelector(part.trim());
+                } catch {
+                    other = null;      // a part whose selector does not parse is skipped, not fatal
+                }
                 if (other === null) { continue; }
                 const otherBox = rectOf(other);
                 if (otherBox[2] === 0 && otherBox[3] === 0) { continue; }
@@ -343,7 +349,9 @@ export async function measureMock(mockPath, states, options = {}) {
         child = spawn(findEdge(options.env ?? process.env),
             flags(folder, width + CHROME.width, height + CHROME.height), {
                 windowsHide: true,
-                stdio: ['ignore', 'ignore', 'pipe'],
+                // All three stdio ignored: nothing here reads Edge's output, and a piped
+                // stderr nobody drains would block the child once its own pipe filled.
+                stdio: 'ignore',
             });
         const port = await readDebuggingPort(path.join(folder, 'DevToolsActivePort'), child);
         socket = await openSocket(await findPageSocket(port));
