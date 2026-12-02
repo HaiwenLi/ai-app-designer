@@ -48,10 +48,19 @@ named `$` plus that variable, and `$2`, `$3`, and so on after the variable when 
 variable is assigned again. A parent may be that synthetic name.
 The parse never answers '$root'.
 
+`autoPlaced` is a derived flag on a control, in the same family as the synthetic
+parent name. `parseComponents` sets it true only when both file facts hold: the
+control's parent is a `uigridlayout` that the model contains, a synthetic name
+included, and the file assigns that control no `Layout.Row` line and no
+`Layout.Column` line, literal or not. The model does not store the cell.
+`autoCellsOf` computes the cell when a layout is built, and nothing writes it
+back onto the control.
+
 - Sites: `parseComponents` (src/core/parseComponents.mjs); the normalizers that rely on
   it: `endDrag` and `pixelAbove` (src/web/gestures.mjs), `parentUnderPointer`
   (src/core/place.mjs), `rebasedPosition`'s isRoot (src/core/place.mjs), the reorder and
-  reparent cases of `applyOps` (src/core/applyOps.mjs).
+  reparent cases of `applyOps` (src/core/applyOps.mjs), and `autoCellsOf`
+  (src/web/sessionLayout.mjs).
 - Pin: tests/core/parentVocabulary.test.mjs.
 
 ## 4. The planning-model rule

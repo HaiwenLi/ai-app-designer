@@ -87,3 +87,32 @@ test('the registry names the synthetic parent', async () => {
     assert.ok(rule4.includes('A synthetic name cannot be renamed'),
         'rule 4 carries the re-read note that a synthetic name cannot be renamed');
 });
+
+test('the registry records autoPlaced as a derived flag', async () => {
+    // Task 7's registry edits, read back as text: rule 3's section names the derived
+    // flag autoPlaced, says the model does not store the cell, and names autoCellsOf;
+    // it keeps the never-'$root' sentence; the registry gains no rule 11. Sentences
+    // only - the registry keeps no line numbers.
+    const registry = await readFile(new URL('../../INVARIANTS.md', import.meta.url), 'utf8');
+    const section = (n) => {
+        const start = registry.indexOf(`## ${n}. `);
+        assert.notEqual(start, -1, `rule ${n} exists in the registry`);
+        const next = registry.indexOf('\n## ', start + 1);
+        // the sentences are read across the file's line wraps: whitespace collapses,
+        // the words themselves are asserted exactly
+        return registry.slice(start, next === -1 ? registry.length : next)
+            .replace(/\s+/g, ' ');
+    };
+
+    const rule3 = section(3);
+    assert.ok(rule3.includes('autoPlaced'),
+        'rule 3 names the derived flag autoPlaced');
+    assert.ok(rule3.includes('does not store the cell'),
+        'rule 3 says the model does not store the cell');
+    assert.ok(rule3.includes('autoCellsOf'),
+        'rule 3 names autoCellsOf as the cell computation site');
+    assert.ok(rule3.includes("never answers '$root'"),
+        "rule 3 still says the parse never answers '$root'");
+
+    assert.ok(!registry.includes('## 11'), 'the registry gains no rule 11');
+});
