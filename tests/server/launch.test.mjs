@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch } from '../../src/launch.mjs';
+import { launch, escapeForCmd } from '../../src/launch.mjs';
 import { startServer } from '../../src/server/server.mjs';
 import { makeTempFolder } from '../helpers/tmp.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
@@ -207,6 +207,29 @@ test('a file that does not exist is an error, and no browser is opened', async (
         });
 
     assert.deepEqual(browser.urls, []);
+});
+
+// ===========================================================================
+// The argument cmd.exe takes (G1): the fragment's & would split the `cmd /c start` command line
+// - the browser would open without the file part and `file=<id>` would run as a command (G1) -
+// so the URL goes through escapeForCmd, which puts cmd's own escape (^) in front of every cmd
+// command-line metacharacter (& | < > ^): cmd undoes it, and `start` receives the URL whole.
+// defaultOpenBrowser itself stays untested - its own doc comment says a test never calls it.
+test('the browser argument survives cmd.exe: the & cannot split, the rest passes through', () => {
+    const url = 'http://127.0.0.1:3000/#token=abc123&file=f1';
+    const escaped = escapeForCmd(url);
+    // No bare & may reach the cmd.exe line: every & stands right behind cmd's escape caret.
+    assert.ok(!/(^|[^^])&/.test(escaped), `a bare & must not reach the cmd.exe line: ${escaped}`);
+    // cmd.exe puts every escaped character back, so the browser's URL is the one launch built.
+    assert.equal(escaped.replaceAll('^', ''), url);
+
+    // A URL without any cmd metacharacter - a no-file launch's fragment - passes unchanged.
+    const plain = 'http://127.0.0.1:3000/#token=abc123';
+    assert.equal(escapeForCmd(plain), plain);
+
+    // The whole set escapeForCmd covers, one escape each, ^ escaped too so it cannot eat the
+    // character that follows it.
+    assert.equal(escapeForCmd('a&b|c<d>e^f'), 'a^&b^|c^<d^>e^^f');
 });
 
 // ===========================================================================

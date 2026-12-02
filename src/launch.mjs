@@ -108,15 +108,31 @@ export function detachedServer({ stateFile }) {
 /**
  * defaultOpenBrowser(url) hands URL to the default browser through `cmd.exe /d /c start "" <url>`,
  * detached with `windowsHide: true`, and does not wait: the browser's tab is the only window the
- * tool ever opens, and the owner opened it. A test never calls this.
+ * tool ever opens, and the owner opened it. The URL goes through escapeForCmd first, so cmd.exe
+ * cannot split the command line at the & the fragment builds. A test never calls this.
  */
 export function defaultOpenBrowser(url) {
-    const child = spawn('cmd.exe', ['/d', '/c', 'start', '', url], {
+    const child = spawn('cmd.exe', ['/d', '/c', 'start', '', escapeForCmd(url)], {
         detached: true,
         windowsHide: true,
         stdio: 'ignore',
     });
     child.unref();
+}
+
+/**
+ * escapeForCmd(arg) answers arg in the form cmd.exe does not split: every one of cmd's
+ * command-line metacharacters (& | < > ^) gets cmd's own escape (^) in front, and cmd.exe puts
+ * the character back before `start` sees it - without one, `start "" <url>` with the fragment's
+ * `&file=<id>` splits at the &, the browser opens without the file part, and `file=<id>` runs as
+ * a command. ^ escapes itself, so a literal caret cannot eat the character that follows it.
+ * The rest of cmd's special characters cannot occur in the URL: " and space are percent-encoded
+ * by URLSearchParams and the origin is `http://127.0.0.1:<port>`; a % occurs only inside the
+ * `%XX` hex pairs URLSearchParams builds, whose two letters never spell a variable name, and %
+ * has no caret form anyway - cmd's percent expansion runs before its caret phase.
+ */
+export function escapeForCmd(arg) {
+    return arg.replace(/[&|<>^]/g, (ch) => `^${ch}`);
 }
 
 // ===========================================================================

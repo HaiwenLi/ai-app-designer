@@ -79,6 +79,7 @@ import { confirmSave, confirmReload, confirmJournal, showEmptyState } from './di
 import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
 import { bindReload } from './reload.mjs';
 import { journalKey, readJournal, writeJournal, clearJournal } from './journal.mjs';
+import { bootState } from './bootState.mjs';
 import { positionOf, canMove } from '../core/rectsOf.mjs';
 import { blankAppBytes, classNameIsLegal } from '../core/blankTemplate.mjs';
 
@@ -90,23 +91,37 @@ const NO_APP = '没有找到 createComponents 里的 uifigure：这不是 App De
 // screenshot and a saved state file would each carry the token (the two windows-cursor
 // reviews' P1 residual). So the first boot moves the hand-off into this tab's session storage
 // and strips the fragment from the address bar and the history row with replaceState; a later
-// load of the same tab reads the pair back from there. A storage that refuses the write keeps
-// the old behaviour: the fragment stays, because a reload could not restore what was stripped.
-// The launcher's printed URL, fragment and all, is unchanged.
+// load of the same tab reads the pair back from there. What the move holds is bootState's
+// decision (S3): a fragment that carries the token but no file - the launcher's no-file launch
+// - clears the stored file id as well, so a new launch in the same tab never reopens the tab's
+// previous file under the new token, where a later save would write that file. A storage that
+// refuses the write keeps the old behaviour: the fragment stays, because a reload could not
+// restore what was stripped. The launcher's printed URL, fragment and all, is unchanged.
 const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
-let token = hashParams.get('token') ?? '';
-let fileId = hashParams.get('file');
-if (hashParams.has('token')) {
+// A storage that refuses even the read answers nothing stored: the fragment decides this load,
+// and the write below fails into the same catch it always did.
+let stored = { token: null, fileId: null };
+try {
+    stored = {
+        token: sessionStorage.getItem('designer-token'),
+        fileId: sessionStorage.getItem('designer-file'),
+    };
+} catch {
+    // the storage stays closed; the fragment answers this load
+}
+const handoff = bootState(hashParams, stored);
+if (handoff.store !== null) {
     try {
-        sessionStorage.setItem('designer-token', token);
-        if (fileId !== null) sessionStorage.setItem('designer-file', fileId);
+        sessionStorage.setItem('designer-token', handoff.store.token);
+        if (handoff.store.fileId === null) sessionStorage.removeItem('designer-file');
+        else sessionStorage.setItem('designer-file', handoff.store.fileId);
         history.replaceState(null, '', location.pathname + location.search);
     } catch {
-        // The fragment stays; this load already answered from the hash read above.
+        // The fragment stays; this load already answered from the decision above.
     }
 }
-if (!hashParams.has('token')) token = sessionStorage.getItem('designer-token') ?? '';
-if (!hashParams.has('file')) fileId = sessionStorage.getItem('designer-file');
+let token = handoff.token;
+let fileId = handoff.fileId;
 
 // The page's fetch is read at call time, not kept from the load of the module: 打开's call of
 // /api/dialog then goes through whatever window.fetch stands there when the click comes, which
@@ -479,6 +494,11 @@ async function boot() {
 async function openFileAnswer(file) {
     const records = journalOfOpen(file);
     if (records !== null) journalOfferLive = true;
+    // The new file's open starts with no diagnostics (G17b): the previous file's load, save and
+    // reload notes must not sit over it.
+    fileDiagnostics = [];
+    saveDiagnostics = [];
+    reloadDiagnostics = [];
     session.open(file, viewOf());
     const controls = session.opened.model.controls;
     if (!controls.some((control) => control.type === 'uifigure')) {

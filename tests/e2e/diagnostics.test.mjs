@@ -3,6 +3,8 @@
 // texts with a 还有 N 条 row for the rest, while the caption keeps the raw count.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { startTool } from '../helpers/tool.mjs';
 import { stateOf, clickElement } from '../helpers/page.mjs';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
@@ -75,4 +77,46 @@ test('the tree header shows the control count', async (t) => {
     const state = await stateOf(tool);
     const n = state.controls.length;
     assert.equal(await tool.page.text('#cmpCount'), `${n} 个`);
+});
+
+// The open path resets what the previous file's open left (G17b): a file whose open produces
+// diagnostics, then a clean one - the second file's diagnostics area is empty, not the first
+// file's notes sitting over it. The clean file reaches the page's one open path
+// (openFileAnswer) the way a boot open does: a second launch record navigated in the same
+// tab, the reopen technique of open.test.mjs - a fresh query marker goes into the QUERY, not
+// the hash (a hash-only change is a same-document navigation that never reopens the page),
+// the fragment carries the token and the file id, and the handshake stores and strips it.
+test('a clean file opened after a file with diagnostics leaves the diagnostics area empty', async (t) => {
+    const tool = await startTool({ fixture: 'mini_app.m' });
+    t.after(() => tool.close());
+
+    // The first file's open produces diagnostics - the count test above proves mini_app.m does.
+    const first = await stateOf(tool);
+    assert.ok(first.diagnostics.length > 0, first.diagnostics.join(' / '));
+
+    // The clean file registers on the same server, the way startTool registers its fixture.
+    const target = path.join(tool.folder, 'canvas_app.m');
+    await fs.writeFile(target, await fixtureBytes('canvas_app.m'));
+    const answer = await fetch(`${tool.origin}/api/open`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-designer-token': tool.token },
+        body: JSON.stringify({ path: target }),
+    });
+    assert.equal(answer.status, 200);
+    const opened = await answer.json();
+    assert.equal(typeof opened.id, 'string');
+
+    // The same tab navigates to the second launch record: the marker in the query, the pair
+    // in the fragment.
+    const url = `${tool.origin}/?clean=1#token=${tool.token}&file=${opened.id}`;
+    await tool.page.evaluate('window.__bootMark = 1');
+    await tool.page.evaluate(`location.href = ${JSON.stringify(url)}`);
+    await tool.page.waitFor("typeof window.designer !== 'undefined' && window.__bootMark === undefined");
+    await tool.page.evaluate('window.designer.ready');
+
+    // The clean file stands open, and the diagnostics area is empty.
+    const second = await stateOf(tool);
+    assert.equal(second.name, 'canvas_app.m');
+    assert.deepEqual(second.diagnostics, []);
+    assert.equal(await tool.page.evaluate("document.getElementById('diag').children.length"), 0);
 });
