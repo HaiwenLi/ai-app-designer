@@ -788,11 +788,15 @@ export function applyReorderControl(ctx, edit) {
 // ===========================================================================
 // The Position record a pending reparent folds a drag into: the record anchors on the
 // line THE OP WRITES (the opened Position line carrying the rebase's numbers), and its
-// text writes VALUE - the dragged position in the OLD parent's frame, the frame every
-// drag produces and every undo writes back - re-expressed into the new parent's frame.
-// The replay order [op, record] then lands the drag rebased, whichever of the two was
-// pressed first.
-function buildReparentFoldRecord(ctx, op, value) {
+// text writes VALUE. ALREADY_IN_NEW_FRAME marks the fold of an edit pressed while the
+// reparent is pending - filePositionOf converted it through the current layout, so the
+// value stands in the NEW parent's frame and lands as it is (review-fixes ruling 2).
+// Without it - a Position record that predates the reparent, migrating behind the op -
+// the value stands in the OLD parent's frame, the frame every drag produced and every
+// undo wrote back there, and it re-expresses through the old parent's drawable origin.
+// The replay order [op, record] then lands the drag, whichever of the two was pressed
+// first.
+function buildReparentFoldRecord(ctx, op, value, alreadyInNewFrame) {
     if (!Array.isArray(value) || value.length !== 4
             || !value.every((number) => typeof number === 'number' && Number.isFinite(number))) {
         return { ok: false, why: 'a position must be four numbers in the parent\'s frame' };
@@ -811,16 +815,21 @@ function buildReparentFoldRecord(ctx, op, value) {
         return { ok: false, why: `the control ${op.name} has no Position line` };
     }
 
-    // the drag's value, through the old parent's drawable origin, into the new frame
-    const ownParent = control.parent === '$root' ? '' : control.parent;
-    const [oldX, oldY] = originOfParent(ctx.opened().model, ownParent);
-    const [newX, newY] = originOfParent(ctx.opened().model, op.parent);
-    const moved = [
-        (oldX + value[0]) - newX,
-        (oldY + value[1]) - newY,
-        value[2],
-        value[3],
-    ];
+    let moved;
+    if (alreadyInNewFrame) {
+        moved = value.slice();
+    } else {
+        // the record's value, through the old parent's drawable origin, into the new frame
+        const ownParent = control.parent === '$root' ? '' : control.parent;
+        const [oldX, oldY] = originOfParent(ctx.opened().model, ownParent);
+        const [newX, newY] = originOfParent(ctx.opened().model, op.parent);
+        moved = [
+            (oldX + value[0]) - newX,
+            (oldY + value[1]) - newY,
+            value[2],
+            value[3],
+        ];
+    }
     return {
         ok: true,
         record: {
@@ -835,16 +844,18 @@ function buildReparentFoldRecord(ctx, op, value) {
 }
 
 // One Position edit on a control a pending reparent holds (design 7.6's fold): the
-// record folds into the op - re-anchored on the line the op writes, the dragged value
-// kept in the old parent's frame - so the replay lands the drag rebased. A drag back
-// onto the opened position removes the record: the reparent alone stands. The record
-// joins at the end of the pending order, behind the op it folds into.
+// record folds into the op - re-anchored on the line the op writes, the edit's value
+// kept as it stands, already in the new parent's frame (filePositionOf converted it
+// through the current layout; review-fixes ruling 2) - so the replay lands the drag
+// there. A drag back onto the opened position removes the record: the reparent alone
+// stands - and the edit still answers the change it made, so the step stays undoable.
+// The record joins at the end of the pending order, behind the op it folds into.
 function foldIntoReparent(ctx, op, edit, prop) {
     const key = `${op.name}:Position`;
     const value = ctx.recordValues.has(key)
         ? ctx.recordValues.get(key)
         : openedValue(ctx.opened().model, { control: edit.control }, prop);
-    const built = buildReparentFoldRecord(ctx, op, edit.value);
+    const built = buildReparentFoldRecord(ctx, op, edit.value, true);
     if (built.ok !== true) return { ok: false, why: built.why, change: null };
 
     const trial = [...ctx.pending.entries()]
@@ -863,16 +874,16 @@ function foldIntoReparent(ctx, op, edit, prop) {
 
     const before = valueBefore(ctx, key, edit, prop);
     const after = valueWritten(edit, prop);
-    ctx.pending.delete(key);
-    if (leavesPropertyAsOpened(ctx.opened().model, edit, prop)) {
-        ctx.recordValues.delete(key);
-        return { ok: true, why: '', change: null };
-    }
-    ctx.pending.set(key, built.record);
-    ctx.recordValues.set(key, after);
     const change = sameValue(before, after)
         ? null
         : { key, kind: 'setPosition', control: edit.control, prop, before, after };
+    ctx.pending.delete(key);
+    if (leavesPropertyAsOpened(ctx.opened().model, edit, prop)) {
+        ctx.recordValues.delete(key);
+        return { ok: true, why: '', change };
+    }
+    ctx.pending.set(key, built.record);
+    ctx.recordValues.set(key, after);
     return { ok: true, why: '', change };
 }
 

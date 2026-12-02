@@ -413,29 +413,102 @@ test('deleting a draft cancels its placement op', () => {
 
 test('a drag and a pending reparent fold into one another', () => {
     const bytes = encode(TWO_PANEL_LINES);
-    const drag = { kind: 'setPosition', control: 'Btn', value: [40, 60, 100, 22] };
+    const model = openedSession(bytes).opened.model;
+    const [ax, ay] = drawOriginOf(model, 'PanelA');
+    const [bx, by] = drawOriginOf(model, 'PanelB');
+
+    // Ruling 2 of the review-fixes design: a drag BEFORE the drop speaks the OLD parent's
+    // frame - the layout still holds Btn in PanelA - and the reparent's migration rebases
+    // the record behind the op. A drag AFTER the drop speaks the NEW parent's frame
+    // already (filePositionOf converts through the current layout, whose press-time rows
+    // sit under the new parent), so the fold writes it as it stands. Each drag is chosen
+    // to land Position [40 60 100 22] in PanelB's drawable frame.
+    const dragOldFrame = {
+        kind: 'setPosition',
+        control: 'Btn',
+        value: [40 + bx - ax, 60 + by - ay, 100, 22],
+    };
+    const dragNewFrame = { kind: 'setPosition', control: 'Btn', value: [40, 60, 100, 22] };
 
     // the drag first, the reparent second: the record migrates behind the op
     const draggedFirst = openedSession(bytes);
-    assert.deepEqual(draggedFirst.applyEdit(drag), { ok: true });
+    assert.deepEqual(draggedFirst.applyEdit(dragOldFrame), { ok: true });
     assert.deepEqual(draggedFirst.reparentControl('Btn', 'PanelB'), { ok: true });
     assert.deepEqual([...draggedFirst.pending.keys()], ['reparent:Btn', 'Btn:Position']);
 
-    // the reparent first, the drag second: the drag folds into the op
+    // the reparent first, the drag second: the drag folds into the op, no second conversion
     const reparentedFirst = openedSession(bytes);
     assert.deepEqual(reparentedFirst.reparentControl('Btn', 'PanelB'), { ok: true });
-    assert.deepEqual(reparentedFirst.applyEdit(drag), { ok: true });
+    assert.deepEqual(reparentedFirst.applyEdit(dragNewFrame), { ok: true });
     assert.deepEqual([...reparentedFirst.pending.keys()], ['reparent:Btn', 'Btn:Position']);
 
-    // both orders land the dragged Position re-expressed in PanelB's drawable frame
+    // both orders land the dragged Position [40 60 100 22] in PanelB's drawable frame
     const textA = textOf(draggedFirst, [...draggedFirst.pending.values()]);
     const textB = textOf(reparentedFirst, [...reparentedFirst.pending.values()]);
     assert.equal(textB, textA, 'the two orders land the same file');
-    const model = reparentedFirst.opened.model;
-    const [ax, ay] = drawOriginOf(model, 'PanelA');
-    const [bx, by] = drawOriginOf(model, 'PanelB');
-    const expected = [(ax + 40) - bx, (ay + 60) - by, 100, 22];
-    assert.ok(textB.includes(`app.Btn.Position = [${expected.join(' ')}];`), textB);
+    assert.ok(textB.includes('app.Btn.Position = [40 60 100 22];'), textB);
+});
+
+test('a drag after a pending reparent folds without a second conversion', () => {
+    // Review P1: filePositionOf converts the drag through the CURRENT layout, and while
+    // the reparent is pending the press-time rows already sit under the new parent - the
+    // value the edit carries is PanelB's frame. The fold must write it as it stands; a
+    // second rebase would subtract PanelB's drawable origin once more (the 21 px
+    // title-inset class: [50 60] would land [-170 60] at base, since PanelA's drawable
+    // origin is [21 21] and PanelB's is [241 21]).
+    const bytes = encode(TWO_PANEL_LINES);
+    const session = openedSession(bytes);
+    assert.deepEqual(session.reparentControl('Btn', 'PanelB'), { ok: true });
+
+    // [50 60] is expressed in PanelB's drawable frame - what filePositionOf would send
+    assert.deepEqual(session.applyEdits([
+        { kind: 'setPosition', control: 'Btn', value: [50, 60, 100, 22] },
+    ]), { ok: true });
+
+    // the pending record's position IS the dragged value, on the line the op writes
+    const record = session.pending.get('Btn:Position');
+    assert.ok(record !== undefined, 'the drag folded into the pending reparent');
+    assert.ok(record.text.includes('app.Btn.Position = [50 60 100 22];'), record.text);
+
+    // the trial replay lands exactly there: the op first, the folded record behind it
+    const text = textOf(session, [...session.pending.values()]);
+    assert.ok(text.includes('app.Btn = uibutton(app.PanelB);'), text);
+    assert.ok(text.includes('app.Btn.Position = [50 60 100 22];'), text);
+});
+
+test('a snap-back to the opened position keeps a history step, and its undo restores the record', () => {
+    // Review P2: the snap-back removes the folded record and the property returns to the
+    // opened value - and the edit still answers the change it made, so a step exists and
+    // the move is undoable. At base it answers change null: no step, and the folded
+    // drag's own undo step becomes a no-op.
+    const bytes = encode(TWO_PANEL_LINES);
+    const session = openedSession(bytes);
+    assert.deepEqual(session.reparentControl('Btn', 'PanelB'), { ok: true });
+
+    // a folded drag in PanelB's frame
+    assert.deepEqual(
+        session.applyEdit({ kind: 'setPosition', control: 'Btn', value: [50, 60, 100, 22] }),
+        { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn', 'Btn:Position']);
+
+    // the snap-back: the four numbers the file had when opened
+    assert.deepEqual(
+        session.applyEdit({ kind: 'setPosition', control: 'Btn', value: [30, 30, 100, 22] }),
+        { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn'],
+        'the snap-back removes the folded record');
+    assert.equal(session.state().canUndo, true, 'the snap-back took a step of its own');
+
+    // its undo restores the folded record with the dragged value, its redo makes the
+    // snap-back again
+    assert.deepEqual(session.undo(), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn', 'Btn:Position'],
+        'the undo restores the folded record');
+    const record = session.pending.get('Btn:Position');
+    assert.ok(record.text.includes('app.Btn.Position = [50 60 100 22];'), record.text);
+    assert.deepEqual(session.redo(), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn'],
+        'the redo makes the snap-back again');
 });
 
 test('a reload replays records and structural entries in order, equal to a no-reload apply', async () => {

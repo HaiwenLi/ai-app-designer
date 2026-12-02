@@ -64,3 +64,59 @@ test('a drop onto a different pixel container is still the reparent', async (t) 
     const state = await stateOf(tool);
     assert.equal(state.controls.find((control) => control.name === 'A').parent, 'Panel');
 });
+
+test('a drag after the drop adds its delta exactly - no double inset', async (t) => {
+    // Review P1: while the reparent is pending the press-time rows already sit under the
+    // new parent, so the second drag's value arrives in Panel's frame and the fold must
+    // write it as it stands. At base foldIntoReparent rebases it again - the titled
+    // panel's 21 px inset applied a second time. Written by the Task 8 implementer; its
+    // execution is the coordinator's gate.
+    //
+    // Frames and the drag's shape, derived from canvas_app.m (the arithmetic is in the
+    // task report): state().controls[].rect - what rectOf reads - is the ABSOLUTE rect
+    // table row in app-root pixels (sessionLayout's placement), while the FILE stores a
+    // child's Position from its parent's drawable origin. The root's drawable origin is
+    // [0 0]; titled Panel [20 20 300 200] holds [1 1] in its own frame (the 1 px border;
+    // the 20 px title band comes off the height) - [21 21] absolute, spanning x [21 319],
+    // y [21 200]. A opens at [350 300 80 22], absolute = file at the root, so the drop's
+    // re-expressed file Position [329 279 80 22] keeps the absolute spot [350 300 80 22]:
+    // A now sits OUTSIDE its new parent's drawable area, the shape the Cursor report's
+    // scenario has. The drag clamp (clampDelta) zeroes a delta that takes a control
+    // FURTHER OUT - a +10 in x would clamp to 0 and endDrag returns at its zero-delta
+    // guard - while a delta BACK IN is allowed, and no snap target stands within the
+    // 4 px tolerance of this drag's features. So the second drag is -30 in x: the raw
+    // delta survives snap and clamp as [-30 0].
+    const tool = await startTool({ fixture: 'canvas_app.m' });
+    t.after(() => tool.close());
+    const box = await tool.page.box('[data-name="A"]');
+    const panel = await tool.page.box('[data-name="Panel"]');
+    const x = box.x + box.w / 2, y = box.y + box.h / 2;
+    const px = panel.x + panel.w / 2, py = panel.y + panel.h / 2;
+
+    // the drop: A joins Panel, the file Position re-expressed ([350-21, 300-21]),
+    // the absolute spot kept - endDrag's reparent branch returns before any edit
+    await pointerEvent(tool, '[data-name="A"]', 'pointerdown', x, y);
+    await pointerEvent(tool, '[data-name="A"]', 'pointermove', px, py);
+    await pointerEvent(tool, 'body', 'pointerup', px, py);
+    const dropped = await stateOf(tool);
+    assert.equal(dropped.controls.find((control) => control.name === 'A').parent, 'Panel');
+    assert.deepEqual(rectOf(dropped, 'A'), [350, 300, 80, 22]);
+
+    // a second drag of -30 in x, released over A itself (its own pixel container holds):
+    // the move folds into the pending reparent. filePositionOf through the CURRENT
+    // layout gives the FILE [299 279 80 22] = [350-30-21, 300-21] - the dropped
+    // [329 279] plus the delta, EXACTLY, no second inset (at base the fold rebases it
+    // again and the file lands [278 258 80 22])
+    const moved = await tool.page.box('[data-name="A"]');
+    const mx = moved.x + moved.w / 2, my = moved.y + moved.h / 2;
+    await pointerEvent(tool, '[data-name="A"]', 'pointerdown', mx, my);
+    await pointerEvent(tool, '[data-name="A"]', 'pointermove', mx - 30, my);
+    await pointerEvent(tool, 'body', 'pointerup', mx - 30, my);
+
+    // the absolute twin: [299+21, 279+21] = [320 300 80 22] - the dropped [350 300]
+    // plus the delta (at base the inset strikes twice and the spot lands [299 279 80 22])
+    const state = await stateOf(tool);
+    assert.deepEqual(rectOf(state, 'A'), [320, 300, 80, 22]);
+    assert.equal(state.controls.find((control) => control.name === 'A').parent,
+        'Panel', 'the second drag moved within Panel, it did not reparent again');
+});
