@@ -12,9 +12,10 @@ import { parseComponents } from '../../src/core/parseComponents.mjs';
 import { serializeModel } from '../../src/core/serializeModel.mjs';
 import { applyOps } from '../../src/core/applyOps.mjs';
 import { validateSave } from '../../src/core/validateSave.mjs';
-import { makeReparentControl } from '../../src/core/makeOp.mjs';
+import { makeReparentControl, positionText } from '../../src/core/makeOp.mjs';
 import { rectsOf } from '../../src/core/rectsOf.mjs';
 import { controlRects } from '../../src/core/controlRects.mjs';
+import { rebasedPosition } from '../../src/core/place.mjs';
 
 // Button sits in PanelA; the move under test carries it into PanelB, which overlaps PanelA so
 // the rebased numbers stay positive. TabGroup holds TabOne (a tab is a pixel parent the move
@@ -154,6 +155,13 @@ test('a move to the app root re-expresses the Position in the root frame', () =>
         'the parent argument takes the figure name');
     assert.equal(m2.lines[51], '            app.Button.Position = [51 61 100 22];',
         'the root frame Position');
+
+    // the save gate takes the root move too (H1): the intended parent of '' is the figure's
+    // name, the same resolution the addControl case of the gate makes, so the rewritten
+    // creation line re-parses to the intended parent
+    const gate = validateSave(m, [op], m.src.bytes);
+    assert.deepEqual(gate.problems, []);
+    assert.equal(gate.ok, true);
 });
 
 test('a move onto a tab is accepted and re-expresses the Position in the tab frame', () => {
@@ -279,4 +287,73 @@ test('a CRLF file with no final newline keeps its EOLs and final-newline state',
     }
     assert.equal(m2.src.terminators[m2.src.terminators.length - 1], '',
         'the last line still carries the empty terminator');
+});
+
+test('a rebased Position that is a dirty binary fraction saves through the gate', () => {
+    // Button Position [30.1 40 100 22] in PanelA: the rebase (21 + 30.1) - 41 lands on the
+    // dirty binary fraction 10.100000000000001, the way 0.1 + 0.2 lands beside 0.3. The
+    // apply writes the line with positionText's compact form, so the gate's intended
+    // Position text must be positionText too - not the raw join with every binary digit.
+    const lines = APP_LINES.slice();
+    lines[51] = '            app.Button.Position = [30.1 40 100 22];';
+    const m = modelOf(lines.join('\n'));
+
+    // the same frames the panel-move test pins
+    const frames = controlRects(rectsOf(m));
+    const drawOf = (name) => {
+        const row = frames.find((entry) => entry.name === name);
+        return [row.drawX, row.drawY];
+    };
+    assert.deepEqual(drawOf('PanelA'), [21, 21], 'PanelA drawable origin, the test frame');
+    assert.deepEqual(drawOf('PanelB'), [41, 31], 'PanelB drawable origin, the test frame');
+
+    // the fixture is the case itself: the raw join and positionText spell the rebased
+    // rectangle differently
+    const [position] = rebasedPosition(m, 'Button', 'PanelB');
+    assert.deepEqual(position, [10.100000000000001, 30, 100, 22],
+        'the rebased rectangle carries the dirty binary fraction');
+    assert.notEqual(`[${position.join(' ')}]`, positionText(position),
+        'the raw join and positionText differ, the spelling the gate got wrong');
+
+    const [op] = makeReparentControl(m, 'Button', 'PanelB');
+    const [m2, report] = applyOps(m, op);
+    assert.deepEqual(report.applied, [true]);
+    assert.equal(m2.lines[51], '            app.Button.Position = [10.1 30 100 22];',
+        'the written line is positionText of the rebased rectangle');
+
+    // the gate answers ok: its intended Position text is what the line was written with
+    const gate = validateSave(m, [op], m.src.bytes);
+    assert.deepEqual(gate.problems, []);
+    assert.equal(gate.ok, true);
+});
+
+test('a Position written across continuation lines refuses at the press', () => {
+    // The reader joins a `...` continuation into one statement, so it stores the Position
+    // and the rebase is computable - but no single physical line carries it, and the apply
+    // rewrites ONE line (the re-rule of the review round). The planner refuses here, with
+    // the honest words, so nothing is planned and nothing is applied.
+    const lines = APP_LINES.slice();
+    lines[51] = '            app.Button.Position = [30 40 ...';
+    lines.splice(52, 0, '                100 22];');
+    const m = modelOf(lines.join('\n'));
+
+    // the reader stored the multi-line statement as one Position prop: this is the case
+    // the refusal is for, not a control the reader never read
+    const stored = m.controls.find((entry) => entry.name === 'Button')
+        .props.find((prop) => prop.name === 'Position');
+    assert.deepEqual(stored.literal.flat(), [30, 40, 100, 22],
+        'the reader stores the continuation Position');
+
+    const [op, reason] = makeReparentControl(m, 'Button', 'PanelB');
+    assert.equal(op, null);
+    assert.equal(reason,
+        'the Position of Button is written across continuation lines, so it must '
+            + 'stand on one line before it can be reparented');
+
+    // the refusal is the continuation's alone: the same move from the single-line
+    // Position fixture still plans
+    const single = modelOf(APP_LINES.join('\n'));
+    const [plainOp, plainReason] = makeReparentControl(single, 'Button', 'PanelB');
+    assert.equal(plainReason, '');
+    assert.deepEqual(plainOp, { kind: 'reparentControl', name: 'Button', parent: 'PanelB' });
 });

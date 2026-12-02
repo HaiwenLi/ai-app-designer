@@ -509,7 +509,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             });
         }
         const answer = session.applyEdits(edits);
-        if (answer.ok !== true) say(root, answer.why);
+        if (answer.ok !== true) say(root, structuralRefusalZh(answer.why));
     }
 
     // The end of a resize: the delta is taken from the place of the release against the place of
@@ -537,7 +537,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             control: ended.name,
             value: fileRectOf(ended.row, out, ended.absolute),
         }]);
-        if (answer.ok !== true) say(root, answer.why);
+        if (answer.ok !== true) say(root, structuralRefusalZh(answer.why));
     }
 
     // The end of a band: the band goes off the screen, and the rectangle from the press to the
@@ -652,7 +652,7 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
             });
         }
         const answer = session.applyEdits(edits);
-        if (answer.ok !== true) say(root, answer.why);
+        if (answer.ok !== true) say(root, structuralRefusalZh(answer.why));
     }
 
     // One press of Delete or Backspace: the primary selection - the last name picked - goes
@@ -1011,6 +1011,13 @@ export function structuralRefusalZh(reason) {
     if (hit !== null) return `文件里没有控件 ${hit[1]}`;
     hit = reason.match(/a later statement \(line (\d+)\) assigns (\S+)\.Position a value that is not a literal/);
     if (hit !== null) return `第 ${hit[1]} 行的语句会在运行时由别的语句覆盖`;
+    // the continuation-line Position refusals (the review round's re-rule), split by the
+    // final verb the sentence was built with: the structural move re-parents, the value
+    // and position edits modify
+    hit = reason.match(/the Position of (\S+) is written across continuation lines, so it must stand on one line before it can be reparented/);
+    if (hit !== null) return `控件 ${hit[1]} 的 Position 跨行书写，须写成一行后才能重挂`;
+    hit = reason.match(/the Position of (\S+) is written across continuation lines, so it must stand on one line before it can be edited/);
+    if (hit !== null) return `控件 ${hit[1]} 的 Position 跨行书写，须写成一行后才能修改`;
     hit = reason.match(/the parent (\S+) is the control (\S+) itself or one of its descendants/);
     if (hit !== null) return `不能把 ${hit[2]} 移入它自己或它的子控件 ${hit[1]} 中`;
     hit = reason.match(/the control (\S+) is placed by a grid/);

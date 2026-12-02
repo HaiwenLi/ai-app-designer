@@ -32,6 +32,10 @@ test('the inspector maps the makeOp refusal sentences whole', () => {
         '方法名不是合法的 MATLAB 标识符');
     assert.equal(inspectorZh('the method name is empty'), '方法名为空');
     assert.equal(
+        inspectorZh('the Position of One is written across continuation lines, '
+            + 'so it must stand on one line before it can be edited'),
+        '控件 One 的 Position 跨行书写，须写成一行后才能修改');
+    assert.equal(
         inspectorZh('another pending edit splices the same creation line; apply or revert it first'),
         '同一创建行已有待应用的编辑，先应用或放弃后再修改');
 });
@@ -96,6 +100,12 @@ test('the status bar maps the later-override sentence and keeps its refusals', (
     assert.equal(statusbarZh('the position must be four finite numbers'), '不是有效数字');
     assert.equal(statusbarZh('the width would be under the minimum of 10 by 10 pixels'),
         '控件不能小于 10×10 像素');
+    // the continuation-line Position refusal (the horizontal review's finding): the X/Y/W/H
+    // commit can reach it on a control whose Position spans `...` continuation lines
+    assert.equal(
+        statusbarZh('the Position of One is written across continuation lines, '
+            + 'so it must stand on one line before it can be edited'),
+        '控件 One 的 Position 跨行书写，须写成一行后才能修改');
     assert.equal(statusbarZh(''), '');
     // The unreachable pass through as documented: grid-placed and no-Position-line cannot
     // reach a field the canMove and positionOf checks gate.

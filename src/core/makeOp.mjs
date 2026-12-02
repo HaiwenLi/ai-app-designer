@@ -183,6 +183,16 @@ function makeSetProperty(model, control, propName, valueText) {
         }
         op = spliced;
     } else {
+        // the same continuation check the reparent planner makes (the review round's
+        // re-rule): the apply replaces one physical line, so a Position written across
+        // `...` continuation lines would keep its old fragments behind the rewritten line
+        if (propName === 'Position') {
+            const anchorProp = props.find((prop) => prop.line === line);
+            if (positionSpansContinuationLines(model, control.name, anchorProp)) {
+                reason = continuationRefusal(control.name, 'edited');
+                return [op, reason];
+            }
+        }
         const expect = model.lines[line - 1];
         op = {
             kind: 'setProperty',
@@ -415,6 +425,15 @@ function makeSetPosition(model, control, pos) {
     }
 
     const line = Math.max(...props.map((prop) => prop.line));
+    // the same continuation check the reparent and setProperty planners make (the review
+    // round's re-rule): the drag, the resize, the nudge and the typed position all land
+    // here, and the apply replaces one physical line - a Position the reader joined across
+    // `...` continuation lines refuses here at the plan
+    const anchorProp = props.find((prop) => prop.line === line);
+    if (positionSpansContinuationLines(model, control.name, anchorProp)) {
+        reason = continuationRefusal(control.name, 'edited');
+        return [op, reason];
+    }
     const later = laterUnownedAssignment(model, control.name, 'Position', line);
     if (later !== 0) {
         reason = `a later statement (line ${later}) assigns ${control.name}.Position a value that is not a literal, so this edit could be overridden at run time`;
@@ -830,6 +849,16 @@ export function makeReparentControl(model, name, parent) {
             return [op, reason];
         }
         const line = Math.max(...positionProps.map((prop) => prop.line));
+        // the statement the reader stored must stand on one physical line in the shape the
+        // applyOps arm rewrites (the review round's re-rule): a Position the reader joined
+        // across `...` continuation lines has no line the apply can splice, so the honest
+        // refusal is here at the press and the apply's no-Position-line skip never fires
+        // for one
+        const anchorProp = positionProps.find((prop) => prop.line === line);
+        if (positionSpansContinuationLines(model, name, anchorProp)) {
+            reason = continuationRefusal(name, 'reparented');
+            return [op, reason];
+        }
         const later = laterUnownedAssignment(model, name, 'Position', line);
         if (later !== 0) {
             reason = `a later statement (line ${later}) assigns ${name}.Position a value that is `
@@ -1203,4 +1232,36 @@ function asChar(text) {
 // regexptranslate('escape').
 function escapeRegExpText(text) {
     return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// ===========================================================================
+// TRUE = positionSpansContinuationLines(MODEL, NAME, PROP) answers whether the Position
+// statement the reader stored at PROP spans `...` continuation lines. The planners anchor on
+// PROP's line - the LAST assignment, the line the applyOps arms rewrite - and the reparent
+// arm rewrites one physical line of the shape
+//
+//     app.<name>.Position = [...];
+//
+// (its positionPattern, applyOps's reparentControl case, here with the same bytes). When the
+// statement continues, the close bracket sits on a later physical line: the anchor fails that
+// one-line shape while the reader's own value text carries the whole bracketed matrix it read
+// from the joined statement. A single line that merely omits the semicolon, or spells a value
+// that is not a bracketed literal, does not answer true - the arms' standing skip behavior
+// keeps those, so the continuation refusal below stays honest.
+function positionSpansContinuationLines(model, name, prop) {
+    const anchor = model.lines[prop.line - 1];
+    const oneLine = new RegExp(
+        `^[ \\t]*app\\.${escapeRegExpText(name)}\\.Position[ \\t]*=[ \\t]*`
+            + '\\[[^\\]]*\\][ \\t]*;.*$');
+    if (oneLine.test(anchor)) return false;
+    return new RegExp('^\\[[^\\]]*\\]$').test(prop.valueText) && !anchor.includes(']');
+}
+
+// ===========================================================================
+// The continuation refusal's sentences, built here once - the fact is common to all three
+// planners, and the final verb is the only difference: reparented for the structural move,
+// edited for the value and the position edits. The zh tables key on the same two tails.
+function continuationRefusal(name, verb) {
+    return `the Position of ${name} is written across continuation lines, so it must `
+        + `stand on one line before it can be ${verb}`;
 }

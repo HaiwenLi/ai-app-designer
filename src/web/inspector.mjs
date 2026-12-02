@@ -110,6 +110,10 @@ const SENTENCES_ZH = [
         '控件 $1 由 MATLAB 自动放置，没有可编辑的 Layout 行'],
     [/^the control (\S+) is auto-placed by MATLAB, so its Position cannot be edited$/,
         '控件 $1 由 MATLAB 自动放置，位置不能在此修改'],
+    // the continuation-line Position refusal (the review round's re-rule), the same words
+    // the drag path maps: the planner refuses at the press what no single line can carry
+    [/^the Position of (\S+) is written across continuation lines, so it must stand on one line before it can be edited$/,
+        '控件 $1 的 Position 跨行书写，须写成一行后才能修改'],
 ];
 
 // The tails of `the value is not a literal: <tail>` - literalInfo's own words, which the

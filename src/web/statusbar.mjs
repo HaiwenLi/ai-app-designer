@@ -211,9 +211,10 @@ export function clearFieldError(input) {
 
 // The reasons the four fields' commit can receive, in Chinese. The commit pre-validates the
 // number and the parent's box, and canMove and positionOf gate the grid-placed and the
-// no-Position-line refusals away, so the one sentence the core can still answer beyond the
-// two checks below is the later unowned assignment that is not a literal (makeSetPosition) -
-// the same sentence the inspector maps, the same words. What cannot reach here - the draft
+// no-Position-line refusals away, so the sentences the core can still answer beyond the
+// checks below are the later unowned assignment that is not a literal and the
+// continuation-line Position refusal (both makeSetPosition's) - the same sentences the
+// inspector maps, the same words. What cannot reach here - the draft
 // fold's shape refusal, the replay's skip reasons, the grid and no-line refusals - passes
 // through as it is. Exported for the Node test that pins the mappings
 // (tests/web/refusals.test.mjs).
@@ -230,6 +231,11 @@ export function reasonToChinese(reason) {
     // refusal says, mapped the way the local container's Position refusal above is
     const autoPosition = reason.match(/^the control (\S+) is auto-placed by MATLAB, so its Position cannot be edited$/);
     if (autoPosition !== null) return `控件 ${autoPosition[1]} 由 MATLAB 自动放置，位置不能在此修改`;
+    // the continuation-line Position refusal (the review round's re-rule): the fields'
+    // commit reaches it on a control whose Position spans `...` continuation lines - the
+    // edited tail of the two-sentence family, the same words the inspector maps
+    const continuation = reason.match(/^the Position of (\S+) is written across continuation lines, so it must stand on one line before it can be edited$/);
+    if (continuation !== null) return `控件 ${continuation[1]} 的 Position 跨行书写，须写成一行后才能修改`;
     if (reason.includes('not a finite number') || reason.includes('four finite numbers')) {
         return REFUSAL_NUMBER;
     }

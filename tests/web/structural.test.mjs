@@ -553,10 +553,56 @@ test('the structural refusals say the page\'s Chinese', () => {
         + 'so this edit could be overridden at run time'),
         '第 12 行的语句会在运行时由别的语句覆盖');
     assert.equal(structuralRefusalZh(
+        'the Position of A is written across continuation lines, so it must stand on '
+        + 'one line before it can be reparented'),
+        '控件 A 的 Position 跨行书写，须写成一行后才能重挂');
+    assert.equal(structuralRefusalZh(
+        'the Position of A is written across continuation lines, so it must stand on '
+        + 'one line before it can be edited'),
+        '控件 A 的 Position 跨行书写，须写成一行后才能修改');
+    assert.equal(structuralRefusalZh(
         'the file has no control DraftPanel to place the control in, so the reparent is refused'),
         '文件里没有控件 DraftPanel');
     assert.equal(structuralRefusalZh('该控件在待定的删除中'), '该控件在待定的删除中',
         'the session\'s own fold words pass through');
+});
+
+// The drag / resize / nudge legs: their setPosition refusals come from the session's
+// applyEdits, and the three say sites (gestures' endDrag, endResize, nudgeSelection) map
+// the why through structuralRefusalZh before it is said - the mapping this file pins above.
+// The say calls themselves are DOM-bound (ruling 6): this pins the seam they sit on.
+const CONTINUATION_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        Button',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    '            app.Button = uibutton(app.UIFigure);',
+    "            app.Button.Text = 'Run';",
+    '            app.Button.Position = [30 40 ...',
+    '                100 22];',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a position edit on a continuation-line Position refuses with the mapped words', () => {
+    const session = openedSession(encode(CONTINUATION_LINES));
+
+    const answer = session.applyEdits([
+        { kind: 'setPosition', control: 'Button', value: [10, 30, 100, 22] },
+    ]);
+    assert.equal(answer.ok, false);
+    assert.equal(answer.why,
+        'the Position of Button is written across continuation lines, so it must '
+            + 'stand on one line before it can be edited');
+    assert.equal(structuralRefusalZh(answer.why),
+        '控件 Button 的 Position 跨行书写，须写成一行后才能修改');
 });
 
 // ===========================================================================

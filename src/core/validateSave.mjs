@@ -6,6 +6,7 @@ import { parseComponents } from './parseComponents.mjs';
 import { syntaxCheck } from './syntaxCheck.mjs';
 import { solelyBoundMethods, groupMembers } from './opsSpans.mjs';
 import { rebasedPosition } from './place.mjs';
+import { positionText } from './makeOp.mjs';
 
 /**
  * REPORT = validateSave(MODEL, PENDING, DISKBYTES) checks the save of the app file that MODEL
@@ -353,12 +354,23 @@ function intendedModel(model, pending, applyReport) {
                 // the apply's own computation (place.rebasedPosition, from the opened model's
                 // frames)
                 const [position] = rebasedPosition(model, op.name, op.parent);
+                // the parent the rewritten creation line names: the figure's NAME for '' and
+                // '$root' (the op carries '' for the root), the way the applyOps arm and the
+                // addControl case of this function both resolve it - '' itself is the
+                // FIGURE'S parent, never a child's
+                const figure = model.controls.find((control) => control.type === 'uifigure');
+                const parentName = op.parent === '' || op.parent === '$root'
+                    ? (figure === undefined ? '' : figure.name)
+                    : op.parent;
                 for (const control of expected.controls) {
                     if (control.name !== op.name) continue;
-                    control.parent = op.parent === '' || op.parent === '$root' ? '' : op.parent;
+                    control.parent = parentName;
                     if (position !== null) {
                         const idx = findLastProp(control.props, 'Position');
-                        if (idx !== -1) control.props[idx].valueText = `[${position.join(' ')}]`;
+                        // positionText, the way the applyOps arm writes the line: the compact
+                        // spelling of a dirty binary fraction is what the new text carries,
+                        // so it is what the intended record must hold too
+                        if (idx !== -1) control.props[idx].valueText = positionText(position);
                     }
                     break;
                 }

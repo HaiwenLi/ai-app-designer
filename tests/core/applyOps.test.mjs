@@ -551,6 +551,62 @@ test('a shifted expect-carrying operation falls back to its recorded line', () =
     assert.ok(appliedAt + 1 < op.line, 'the line the operation lands on shifted up by the delete');
 });
 
+// The continuation fixture both continuation pins use: Button's Position spans a `...`
+// continuation, the reader joins it into one statement and stores it.
+const CONTINUATION_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        Button',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    '            app.Button = uibutton(app.UIFigure);',
+    "            app.Button.Text = 'Run';",
+    '            app.Button.Position = [30 40 ...',
+    '                100 22];',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a Position written across continuation lines refuses the value edit', () => {
+    // The review round's re-rule, the same honest refusal the reparent planner makes: the
+    // apply replaces ONE physical line, so a Position statement the reader joined across
+    // `...` continuation lines would keep its old fragments behind the rewritten line -
+    // the planner refuses instead of planning that corruption. The scope is the
+    // continuation case alone: every other property of the same control still edits, and
+    // a single-line Position still plans (the real-fixture tests pin that).
+    const m = parseComponents(sourceOf(CONTINUATION_LINES.join('\n')));
+
+    const [op, reason] = makeOp(m, 'setProperty', 'Button', 'Position', '[10 30 100 22]');
+    assert.equal(op.length, 0);
+    assert.equal(reason,
+        'the Position of Button is written across continuation lines, so it must '
+            + 'stand on one line before it can be edited');
+
+    const [textOp, textReason] = makeOp(m, 'setProperty', 'Button', 'Text', "'Go'");
+    assert.notEqual(textOp.length, 0);
+    assert.equal(textReason, '');
+});
+
+test('a Position written across continuation lines refuses the position edit', () => {
+    // The same re-rule at makeSetPosition (the horizontal review's finding): the drag, the
+    // resize, the nudge and the typed position all land here, and the apply replaces ONE
+    // physical line - the corruption the setProperty check above refuses, from this
+    // planner too. The sentence is the edited tail of the same two-sentence family.
+    const m = parseComponents(sourceOf(CONTINUATION_LINES.join('\n')));
+
+    const [op, reason] = makeOp(m, 'setPosition', 'Button', [10, 30, 100, 22]);
+    assert.equal(op.length, 0);
+    assert.equal(reason,
+        'the Position of Button is written across continuation lines, so it must '
+            + 'stand on one line before it can be edited');
+});
+
 // v1's readFixtureModel: the model of the fixture app. The bytes come from the committed fixture;
 // a run that reads them is asynchronous.
 async function readFixtureModel() {
