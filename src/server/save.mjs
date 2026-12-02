@@ -15,8 +15,8 @@ import { fingerprint } from '../core/fingerprint.mjs';
  *
  * RESULT is a plain object with OK (boolean), CODE ('' on success), MESSAGE ('' on success), STEP
  * ('' on success), BACKUPPATH ('' when no backup is named: none was made, or the one made was
- * removed after a failed replace) and SHA256 (the lowercase hex fingerprint of NEWBYTES on success,
- * '' otherwise). A refusal is OK false with CODE:
+ * removed after a failed replace or after the re-read before the rename refused) and SHA256 (the
+ * lowercase hex fingerprint of NEWBYTES on success, '' otherwise). A refusal is OK false with CODE:
  *
  *   FileChanged   one of the three checks of step 1 refused: the file on disk cannot be read or is
  *                 empty, its bytes are no longer SRC.BYTES, or it is not UTF-8 that decodes and
@@ -41,7 +41,9 @@ import { fingerprint } from '../core/fingerprint.mjs';
  *      suffix, so two saves inside one second do not destroy the first backup.
  *   5. The temporary file is moved over the original. The original is never deleted first:
  *      delete-then-move can lose the original, and an overwrite puts only a complete, verified file
- *      in its place. fs.rename replaces a file that exists.
+ *      in its place. fs.rename replaces a file that exists. Immediately before the move the
+ *      destination is read once more; if it no longer holds the opened bytes, the backup made in
+ *      step 4 is removed and the save is refused as in step 1.
  *
  * The temporary file is removed on every way out of this function, including errors and refusals.
  * After a successful move it no longer exists, and the cleanup is a no-op. When the rename fails
@@ -173,6 +175,22 @@ export async function saveAppFile(src, newBytes, options = {}) {
         // The hash of the bytes that will be in the file is taken before the rename, so a
         // throw here cannot leave a finished save and a rejected call.
         const sha256 = await fingerprint(newBytes);
+        // The destination is read once more, immediately before the rename (Cursor S4): an
+        // external edit that landed after step 1's compare would otherwise be overwritten,
+        // its bytes in neither the live file nor the backup. On a mismatch the backup just
+        // made is removed too, and the refusal is the one step 1 speaks.
+        const diskNow = await readBytes(io, src.path);
+        if (diskNow === null || !sameBytes(diskNow, src.bytes)) {
+            result.code = 'FileChanged';
+            result.message = 'the file changed on disk since it was opened, so nothing was written; reload it first';
+            const leftover = await deleteIfThere(io, backupPath);
+            if (leftover === null) {
+                result.backupPath = '';
+            } else {
+                result.message += `; the backup "${backupPath}" could not be removed: ${messageOf(leftover)}`;
+            }
+            return result;
+        }
         try {
             await io.rename(tempPath, src.path);
         } catch (err) {

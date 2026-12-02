@@ -93,6 +93,52 @@ test('two tabs on the same path (two ids, one file): the loser answers FileChang
     assert.equal((await okRes.json()).ok, true);
 });
 
+// ===========================================================================
+// Cursor S1: the save queue was keyed by entry.path, and path.resolve keeps the caller's
+// spelling, so two opens of one file under two casings made two queues and two overlapping
+// saves both answered ok, one payload lost. One real temp file, opened twice: the two opens
+// still make two ids, but their saves must take turns through the one queue the file's
+// realpath names - of the two exactly one answers ok, and the disk holds its bytes. The pin
+// drives BOTH issue orders, which tab's save is issued first included: a tail parked under
+// the caller-cased spelling while the lookup reads the realpath serializes one order and
+// races the other.
+
+test('two opens of one file under two casings save through one queue, in both issue orders', async (t) => {
+    for (const [order, firstTabOf, secondTabOf] of [
+        ['the disk-cased tab first', (tabs) => tabs.diskCased, (tabs) => tabs.otherCased],
+        ['the other-cased tab first', (tabs) => tabs.otherCased, (tabs) => tabs.diskCased],
+    ]) {
+        const { server, target } = await setup(t);
+        const otherCasing = path.join(path.dirname(target), 'MINI_APP.M');
+        const diskCased = await (await post(server, '/api/open', { path: target })).json();
+        const otherCased = await (await post(server, '/api/open', { path: otherCasing })).json();
+        const tabs = { diskCased, otherCased };
+        assert.equal(diskCased.sha256, otherCased.sha256, `${order}: the two spellings name one file`);
+        assert.notEqual(diskCased.id, otherCased.id, order);
+        const original = await fs.readFile(target);
+
+        const a = editedBytes(original, 'StartButton.FontSize = 13', 'StartButton.FontSize = 14');
+        const b = editedBytes(original, 'StartButton.FontSize = 13', 'StartButton.FontSize = 15');
+        // the two saves are issued back-to-back; which tab is named first is the issue order,
+        // and a stagger would let the disk-compare backstop refuse the second save and mask
+        // the race this pin exists to catch
+        const [ra, rb] = await Promise.all([
+            post(server, `/api/file/${firstTabOf(tabs).id}/save`,
+                { bytes: a.toString('base64'), expectedSha256: firstTabOf(tabs).sha256 }),
+            post(server, `/api/file/${secondTabOf(tabs).id}/save`,
+                { bytes: b.toString('base64'), expectedSha256: secondTabOf(tabs).sha256 }),
+        ]);
+
+        const statuses = [ra.status, rb.status].sort();
+        assert.deepEqual(statuses, [200, 409], `${order}: expected one ok and one FileChanged, got ${statuses}`);
+        const loser = ra.status === 200 ? rb : ra;
+        assert.deepEqual(await loser.json(), { code: 'FileChanged' }, order);
+        const okBytes = ra.status === 200 ? a : b;
+        assert.deepEqual([...await fs.readFile(target)], [...okBytes],
+            `${order}: disk holds the winner's bytes`);
+    }
+});
+
 test('a second save after a first completed with stale sha is FileChanged', async (t) => {
     const { server, target } = await setup(t);
     const opened = await (await post(server, '/api/open', { path: target })).json();

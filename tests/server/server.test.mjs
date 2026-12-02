@@ -11,6 +11,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer } from '../../src/server/server.mjs';
+import { saveAppFile } from '../../src/server/save.mjs';
 import { blankAppBytes } from '../../src/core/blankTemplate.mjs';
 import { makeTempFolder } from '../helpers/tmp.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
@@ -337,6 +338,49 @@ test('the file is read again by the id it was opened under', async (t) => {
     assert.equal(body.size, app.bytes.length);
     assert.equal(body.sha256, opened.sha256);
     assert.deepEqual([...Buffer.from(body.bytes, 'base64')], [...app.bytes]);
+});
+
+// ===========================================================================
+// Cursor S2: routeFileGet assigned entry.bytes BEFORE it awaited the entry's fingerprint, so
+// a save that ran inside that gap carrying the OLD hash passed the hash check, and its disk
+// compare then matched the external bytes already published on entry.bytes - the stale
+// payload silently replaced the external edit and the save answered ok. The fingerprint is
+// now awaited before either assignment; the seam is refreshEntry, the extracted update the
+// route calls, whose fingerprint a test can hang to cross the gap deterministically. (The
+// save below is made exactly as routeFileSave makes it: the entry's bytes as opened, and the
+// hash the page still carries.)
+test('a save crossing the refresh with the old hash is refused, never ok with stale bytes', async (t) => {
+    const { refreshEntry: seam } = await import('../../src/server/server.mjs');
+    assert.equal(typeof seam, 'function', 'refreshEntry: the extracted refresh update is exported');
+
+    const folder = await tempFolder(t);
+    const app = await appIn(folder);
+    const openedSha = hashOf(app.bytes);
+    const externalBytes = Buffer.from(                  // the agent's edit, on disk since open
+        `${app.bytes.toString('utf8')}% the agent was here\n`, 'utf8');
+    await fs.writeFile(app.path, externalBytes);
+
+    // the entry while its refresh sits inside the fingerprint await
+    const entry = { path: app.path, bytes: app.bytes, sha256: openedSha };
+    let wakeTheFingerprint;
+    const gate = new Promise((resolve) => { wakeTheFingerprint = resolve; });
+    const pending = seam(entry, { bytes: externalBytes }, () => gate);
+
+    // the page saves here: it carries the hash the server handed out at open, and the stale
+    // payload it built against the bytes the server handed out at open
+    const pagePayload = Buffer.from(
+        app.bytes.toString('utf8').replace('StartButton.FontSize = 13', 'StartButton.FontSize = 14'),
+        'utf8');
+    assert.equal(entry.sha256, openedSha, 'the entry still carries the hash the page was given');
+    const result = await saveAppFile({ path: entry.path, bytes: entry.bytes }, pagePayload);
+
+    assert.equal(result.ok, false, 'the stale save is refused, never ok');
+    assert.equal(result.code, 'FileChanged');
+
+    wakeTheFingerprint(hashOf(externalBytes));
+    await pending;
+    assert.equal(entry.sha256, hashOf(externalBytes), 'the refresh still completes with the disk bytes');
+    assert.deepEqual([...await fs.readFile(app.path)], [...externalBytes], 'the external edit survives');
 });
 
 // ===========================================================================

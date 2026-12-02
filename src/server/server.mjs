@@ -210,9 +210,20 @@ export async function startServer({
         return { path: resolved, bytes };
     }
 
-    // Register an opened file under the next id and answer both.
+    // Register an opened file under the next id and answer both. The entry also carries the
+    // key its saves serialize through: the file's realpath, not the caller's spelling. Two
+    // opens of one file under two casings (or two drive-letter spellings) resolve to one
+    // file, and their overlapping saves must take turns through one queue - path.resolve
+    // keeps the casing the caller used, so it cannot be the key. A realpath failure is
+    // exotic for a file that was just opened and read; its resolved spelling stands in.
     async function register(opened) {
-        const entry = { path: opened.path, bytes: opened.bytes, sha256: await fingerprint(opened.bytes) };
+        let queueKey;
+        try {
+            queueKey = await fs.realpath(opened.path);
+        } catch {
+            queueKey = opened.path;
+        }
+        const entry = { path: opened.path, queueKey, bytes: opened.bytes, sha256: await fingerprint(opened.bytes) };
         const id = `f${nextId}`;
         nextId += 1;
         files.set(id, entry);
@@ -293,8 +304,7 @@ export async function startServer({
             if (opened.error.body.code === 'NotAFile') return notFound(res);
             return sendJson(res, opened.error.status, opened.error.body);
         }
-        entry.bytes = opened.bytes;
-        entry.sha256 = await fingerprint(opened.bytes);
+        await refreshEntry(entry, opened);
         return sendJson(res, 200, openAnswer(seg[2], entry));
     }
 
@@ -328,7 +338,7 @@ export async function startServer({
     // pre-existing shape): the disk compare inside every save stays the backstop, so the
     // worst interleave leaves an entry stale against the disk and the next save answers
     // FileChanged until the page reloads - never a wrong write.
-    const saveQueues = new Map();    // a path -> the tail promise of its saves in flight
+    const saveQueues = new Map();    // a file's realpath -> the tail promise of its saves in flight
     async function routeFileSave(req, res, seg) {
         const entry = files.get(seg[2]);
         if (!entry) return notFound(res);
@@ -360,9 +370,9 @@ export async function startServer({
                 savedAt: new Date().toISOString(),
             });
         };
-        const tail = saveQueues.get(entry.path) ?? Promise.resolve();
+        const tail = saveQueues.get(entry.queueKey) ?? Promise.resolve();
         const mine = tail.then(run, run);
-        saveQueues.set(entry.path, mine.then(() => {}, () => {}));
+        saveQueues.set(entry.queueKey, mine.then(() => {}, () => {}));
         await mine;
     }
 
@@ -612,6 +622,20 @@ export async function startServer({
     }
 
     return { port: actualPort, token, origin, close };
+}
+
+// ===========================================================================
+// The refresh's entry update (Cursor S2), extracted from routeFileGet so a test can cross
+// its await. The fingerprint is awaited BEFORE either assignment: an entry must never be
+// seen holding the new bytes beside the old hash. In the old order (bytes assigned first,
+// the hash awaited second) a save that ran inside the gap carrying the OLD hash passed the
+// hash check and its disk compare matched the external bytes already published - the stale
+// payload replaced the external edit and the save answered ok. FINGERPRINTFN is the server's
+// fingerprint; a test hangs it to hold the gap open. Exported for that test alone.
+export async function refreshEntry(entry, opened, fingerprintFn = fingerprint) {
+    const sha256 = await fingerprintFn(opened.bytes);
+    entry.bytes = opened.bytes;
+    entry.sha256 = sha256;
 }
 
 // ===========================================================================

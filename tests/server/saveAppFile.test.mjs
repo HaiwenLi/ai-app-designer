@@ -341,6 +341,58 @@ test('a path with Chinese characters saves and backs up like any other', async (
 });
 
 // ===========================================================================
+// node's fs/promises that rewrites the destination file with CHANGEDBYTES as soon as the
+// backup copy has been made: an external edit landing in the gap between the backup and the
+// rename. COPYTARGETS collects the path every copyFile named and UNLINKS the path every
+// unlink named, so the test can count what the save cleaned up.
+function externalEditAfterBackup(file, changedBytes, copyTargets, unlinks) {
+    let edited = false;
+    const io = {};
+    for (const name of ['readFile', 'writeFile', 'copyFile', 'rename', 'unlink']) {
+        io[name] = async (...args) => {
+            const answer = await fs[name](...args);
+            if (name === 'copyFile') {
+                copyTargets.push(args[1]);
+                if (!edited) {
+                    edited = true;
+                    await fs.writeFile(file, changedBytes);   // the real disk, not the io seam
+                }
+            }
+            if (name === 'unlink') unlinks.push(args[0]);
+            return answer;
+        };
+    }
+    return io;
+}
+
+// ===========================================================================
+// Cursor S4: the destination was read once at the start and the rename landed with no second
+// read, so an external edit in the final gap was overwritten - its bytes in neither the live
+// file nor the backup. The save must re-read the destination immediately before the rename,
+// refuse the way the earlier compare refuses, and remove the backup it just made.
+test('refuses when the file changes between the backup and the rename', async () => {
+    const f = await makeFile('', 'mini_app.m');
+    const externalBytes = Buffer.from(
+        `${readAppSource(f.original, f.path).text}% the agent was here`, 'utf8');
+    const copyTargets = [];
+    const unlinks = [];
+    const io = externalEditAfterBackup(f.path, externalBytes, copyTargets, unlinks);
+
+    const result = await saveAppFile({ path: f.path, bytes: f.original }, withEdit(f.original), { io });
+
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'FileChanged');
+    assert.match(result.message, /changed on disk/);
+    const backupPath = copyTargets[0];
+    assert.ok(backupPath, 'the backup was made before the refusal');
+    assert.equal(result.backupPath, '', 'the backup the save just made is not named');
+    assert.ok(unlinks.includes(backupPath), 'the backup the save just made was removed');
+    assert.ok(unlinks.some((p) => p !== backupPath), 'the temporary file was removed too');
+    assert.deepEqual([...await readFile(f.path)], [...externalBytes], 'the external edit is untouched');
+    assert.deepEqual(await names(f.folder), ['mini_app.m'], 'the folder ends as the external edit left it');
+});
+
+// ===========================================================================
 // The yyyymmdd-HHMMSS stamp of a Date, in local time, as v1's datestr(now, 'yyyymmdd-HHMMSS').
 function stampOf(date) {
     const pad = (n) => String(n).padStart(2, '0');
