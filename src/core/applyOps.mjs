@@ -165,7 +165,8 @@ export function applyOps(model, ops) {
                         `the line number ${op.line} is outside the file`);
                     continue;
                 }
-                if (lines[op.line - 1] !== op.expect && originalLines[op.line - 1] !== op.expect) {
+                const baseLine = Number.isInteger(op.base) ? op.base : op.line;
+                if (lines[op.line - 1] !== op.expect && originalLines[baseLine - 1] !== op.expect) {
                     noteSkip(skipped, applied, i + 1,
                         `the line on disk no longer matches what the operation expects at line ${op.line}`);
                     continue;

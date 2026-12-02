@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
 import { parseComponents } from '../../src/core/parseComponents.mjs';
-import { makeOp } from '../../src/core/makeOp.mjs';
+import { makeOp, makeDeleteControl, makeRenameControl } from '../../src/core/makeOp.mjs';
 import { applyOps } from '../../src/core/applyOps.mjs';
 import { corpusCopy, skipWithout, fixtureBytes } from '../helpers/env.mjs';
 
@@ -493,6 +493,62 @@ test('a replayed add callback without a callback or a close-request function is 
     assert.equal(report.skipped.length, 1);
     assert.match(report.skipped[0].reason, /no callback method and no close-request function/);
     assert.deepEqual(m2.lines, m.lines, 'the skipped operation wrote nothing');
+});
+
+test('a shifted expect-carrying operation falls back to its recorded line', () => {
+    // The replay shifts a later operation's line when an earlier operation of the same batch
+    // removes lines above it, and a rename in the same batch rewrites the target line's text.
+    // The expect check must fall back to the line the operation was RECORDED at (the base the
+    // replay carries on every operation), where the opened text still stands in the original
+    // lines - and never validate against the original text of the shifted line, which is a
+    // different line of the file.
+    const text = [
+        'classdef ReplayShiftApp < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        Old',
+        '        Target',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Old = uibutton(app.UIFigure);',
+        '            app.Target = uiaxes(app.UIFigure);',
+        '            app.Target.Position = [10 20 300 200];',
+        '        end',
+        '    end',
+        '    methods (Access = private)',
+        '        function UnusedFcn(app, event)',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+    const m = parseComponents(sourceOf(text));
+
+    // 1. the delete removes a control declared above the target, so the target's line shifts up
+    const [delOp, delReason] = makeDeleteControl(m, ['Old']);
+    assert.equal(delReason, '');
+    // 2. the rename rewrites the target line itself, so the live text stops matching the expect
+    const [renameOp, renameReason] = makeRenameControl(m, 'Target', 'Moved');
+    assert.equal(renameReason, '');
+    // 3. the operation under test: its expect is the OPENED text of the target line, recorded
+    // before the rename rewrote it
+    const [op, why] = makeOp(m, 'setPosition', 'Target', [10, 30, 300, 200], '');
+    assert.equal(why, '');
+    assert.equal(op.line, m.lines.indexOf('            app.Target.Position = [10 20 300 200];') + 1,
+        'the operation is recorded on the line the file was opened with');
+    assert.equal(op.expect, '            app.Target.Position = [10 20 300 200];');
+
+    const [m2, report] = applyOps(m, [delOp, renameOp, op]);
+    assert.deepEqual(report.applied, [true, true, true], JSON.stringify(report.skipped));
+
+    // The op applies at the line the delete shifted it to, writing the text it recorded. That
+    // text was planned before the rename, so it carries the old token - the later edit wins on
+    // the shared line, the way 'two operations on one line both apply' pins.
+    const appliedAt = m2.lines.indexOf('            app.Target.Position = [10 30 300 200];');
+    assert.notEqual(appliedAt, -1, 'the recorded text is written at the shifted line');
+    assert.ok(appliedAt + 1 < op.line, 'the line the operation lands on shifted up by the delete');
 });
 
 // v1's readFixtureModel: the model of the fixture app. The bytes come from the committed fixture;
