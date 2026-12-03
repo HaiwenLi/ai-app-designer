@@ -238,6 +238,53 @@ export function namedValue(tok) {
     return v;
 }
 
+// ===========================================================================
+// True when a quote after C is a transpose and not a string.
+export function isTransposeChar(c) {
+    if (c === '' || c === undefined) return false;
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c === '_' || c === ')' || c === ']' ||
+        c === '}' || c === '.' || c === "'";
+}
+
+// ===========================================================================
+/**
+ * The index of the line comment '%' of TEXT, starting the scan at FROM, or -1 when the
+ * line carries no comment.
+ *
+ * A '%' inside a quoted string is not a comment, and a quote that follows a name is a
+ * transpose and not a string, so the line is scanned the way the readers scan it: the
+ * quote state skips the doubled '' escape, and the transpose test goes through the last
+ * significant character before the quote.
+ */
+export function commentStart(text, from) {
+    const n = text.length;
+    let k = from;
+    let inString = false;
+    while (k < n) {
+        const c = text[k];
+        if (inString) {
+            if (c === "'") {
+                if (k + 1 < n && text[k + 1] === "'") {
+                    k += 2;
+                    continue;
+                }
+                inString = false;
+            }
+            k += 1;
+            continue;
+        }
+        if (c === "'") {
+            if (!isTransposeChar(lastSignificant(text.slice(0, k)))) inString = true;
+            k += 1;
+            continue;
+        }
+        if (c === '%') return k;
+        k += 1;
+    }
+    return -1;
+}
+
 /**
  * True when C may be part of a MATLAB identifier.
  */

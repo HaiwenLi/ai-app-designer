@@ -7,7 +7,7 @@ import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
-import { isCommentLine, lastSignificant } from './matlabLex.mjs';
+import { commentStart, isTransposeChar, isCommentLine } from './matlabLex.mjs';
 
 // True when NAME is a local container's synthetic name - '$' plus the file's variable, counted
 // on a rebind ('$gMain', '$gMain$2'). The parse never answers '$root', so a plain '$' prefix is
@@ -1118,50 +1118,14 @@ function findControl(model, name) {
 // ===========================================================================
 // The comment at the end of LINE, with the gap before it.
 //
-// A '%' inside a quoted string is not a comment, and a quote that follows a name is a transpose
-// and not a string, so the line is scanned the way parseComponents scans it. The tail is empty
-// when the line carries no comment; when it carries one, the tail keeps the spaces between the
-// code and the '%', so a rewritten line loses nothing but the value it replaced.
+// The tail is empty when the line carries no comment; when it carries one, the tail keeps
+// the spaces between the code and the '%', so a rewritten line loses nothing but the value
+// it replaced. The string and transpose scan is matlabLex's commentStart.
 function trailingComment(line) {
-    let tail = '';
-    const n = line.length;
-    let k = 0;
-    let inString = false;
-    while (k < n) {
-        const c = line[k];
-        if (inString) {
-            if (c === "'") {
-                if (k + 1 < n && line[k + 1] === "'") {
-                    k += 2;
-                    continue;
-                }
-                inString = false;
-            }
-            k += 1;
-            continue;
-        }
-        if (c === "'") {
-            if (!isTransposeChar(lastSignificant(line.slice(0, k)))) inString = true;
-            k += 1;
-            continue;
-        }
-        if (c === '%') {
-            const gap = /[ \t]+$/.exec(line.slice(0, k));
-            tail = (gap === null ? '' : gap[0]) + line.slice(k);
-            return tail;
-        }
-        k += 1;
-    }
-    return tail;
-}
-
-// ===========================================================================
-// True when a quote after C is a transpose and not a string.
-function isTransposeChar(c) {
-    if (c === '' || c === undefined) return false;
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c === '_' || c === ')' || c === ']' ||
-        c === '}' || c === '.' || c === "'";
+    const k = commentStart(line, 0);
+    if (k === -1) return '';
+    const gap = /[ \t]+$/.exec(line.slice(0, k));
+    return (gap === null ? '' : gap[0]) + line.slice(k);
 }
 
 // ===========================================================================

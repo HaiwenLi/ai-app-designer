@@ -7,7 +7,7 @@ import { syntaxCheck } from './syntaxCheck.mjs';
 import { solelyBoundMethods, groupMembers } from './opsSpans.mjs';
 import { rebasedPosition } from './place.mjs';
 import { positionText } from './makeOp.mjs';
-import { lastSignificant, splitLines, withoutSemicolon } from './matlabLex.mjs';
+import { splitLines, withoutSemicolon, commentStart } from './matlabLex.mjs';
 
 /**
  * REPORT = validateSave(MODEL, PENDING, DISKBYTES) checks the save of the app file that MODEL
@@ -84,7 +84,8 @@ import { lastSignificant, splitLines, withoutSemicolon } from './matlabLex.mjs';
  *   - sameBytes (v1's isequal of two uint8 columns) and escapeRegExp (v1's
  *     regexptranslate('escape')) are helpers new in the port. v1's blockKey, countBlock,
  *     findBlock, eolName, callbackKeys, findAssignmentLine, lineOrCreation,
- *     withoutTrailingComment and isTransposeChar stay local functions under their names.
+ *     withoutTrailingComment stays a local function under its name (one line over matlabLex's
+ *     commentStart); isTransposeChar moved into matlabLex with the comment cut (L3).
  *
  * Errors:
  *   ApplyFailed      applyOps refuses MODEL, which is not the object parseComponents returned.
@@ -504,39 +505,11 @@ function valueOfLine(line) {
 
 // ===========================================================================
 /**
- * TEXT up to its first line comment, outside strings.
+ * TEXT up to its first line comment, outside strings (the scan is matlabLex's commentStart).
  */
 function withoutTrailingComment(text) {
-    let code = '';
-    const n = text.length;
-    let k = 0;
-    let inString = false;
-    while (k < n) {
-        const c = text[k];
-        if (inString) {
-            if (c === "'") {
-                if (k + 1 < n && text[k + 1] === "'") {
-                    code += text.slice(k, k + 2);
-                    k += 2;
-                    continue;
-                }
-                inString = false;
-            }
-            code += c;
-            k += 1;
-            continue;
-        }
-        if (c === "'") {
-            if (!isTransposeChar(lastSignificant(code))) inString = true;
-            code += c;
-            k += 1;
-            continue;
-        }
-        if (c === '%') return code;
-        code += c;
-        k += 1;
-    }
-    return code;
+    const k = commentStart(text, 0);
+    return k === -1 ? text : text.slice(0, k);
 }
 
 // ===========================================================================
@@ -734,17 +707,6 @@ function eolName(t) {
     if (t === '\r\n') return 'CRLF';
     if (t === '\n') return 'LF';
     return `(char codes [${[...t].map((c) => c.codePointAt(0)).join(' ')}])`;
-}
-
-// ===========================================================================
-/**
- * True when a quote after C is a transpose and not a string.
- */
-function isTransposeChar(c) {
-    if (c === '') return false;
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c === '_' || c === ')' || c === ']' ||
-        c === '}' || c === '.' || c === "'";
 }
 
 // ===========================================================================
