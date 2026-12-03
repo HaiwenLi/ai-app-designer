@@ -3,7 +3,7 @@
 // the syntax gate is syntaxCheck, called at the end.
 import { serializeModel } from './serializeModel.mjs';
 import { syntaxCheck } from './syntaxCheck.mjs';
-import { splitLines, isCommentLine, blockMarkerOf } from './matlabLex.mjs';
+import { splitLines, isCommentLine, blockStep } from './matlabLex.mjs';
 
 /**
  * SRC = readAppSource(BYTES, PATH) decodes the bytes of an app file and answers a Source, a
@@ -174,22 +174,17 @@ function firstDifference(encoded, body) {
  * and naming the temporary file of the syntax check after it would hand a wrong class name to
  * the rest of the tool. A block comment opens and closes only on the lone %{ and %} markers
  * (matlabLex's blockMarkerOf, the rule MATLAB and the syntax gate read), so a '%{ note' banner
- * is a comment line and the classdef below it is still the class.
+ * is a comment line and the classdef below it is still the class. MATLAB block comments NEST
+ * (matlabLex's stepper blockStep carries the depth): a classdef between an inner %} and the
+ * outer %} is still comment, not the class.
  */
 function classNameOf(lines) {
     let name = '';
-    let inBlock = false;
+    let depth = 0;
     for (const candidate of lines) {
+        depth = blockStep(depth, candidate);
+        if (depth > 0) continue;
         const line = candidate.trim();
-        const marker = blockMarkerOf(candidate);
-        if (inBlock) {
-            if (marker === 'close') inBlock = false;
-            continue;
-        }
-        if (marker === 'open') {
-            inBlock = true;
-            continue;
-        }
         if (line === '' || isCommentLine(line)) continue;
         if (!line.startsWith('classdef')) continue;
         if (line.length > 8 && isvarnameChar(line[8])) continue;   // 'classdefSomething' is not the keyword

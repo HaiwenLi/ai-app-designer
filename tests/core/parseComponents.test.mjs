@@ -417,6 +417,36 @@ test('a %} with a note inside a block does not close it', () => {
     assert.equal(tag.literal, 'kept');
 });
 
+test('a nested block hides its tail until the outer marker', () => {
+    // MATLAB block comments nest (the live probe, x=0 y=0 z=1): a lone %{ inside an open block
+    // deepens it, and the flat toggle that closed at the inner %} read the tail as code. The
+    // Ghost line between the inner %} and the outer %} is still comment.
+    const m = parseComponents(sourceOf([
+        'classdef NestedApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Label = uilabel(app.UIFigure);',
+        '            %{',
+        '            %{',
+        '            %}',
+        '            app.Ghost = uilabel(app.UIFigure);',
+        '            %}',
+        "            app.Label.Tag = 'kept';",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    assert.ok(m.controls.some((c) => c.name === 'Label'), 'the label is a control');
+    assert.ok(!m.controls.some((c) => c.name === 'Ghost'),
+        'the line behind the inner %} is still inside the outer block');
+    const tag = propOf(m, 'Label', 'Tag');
+    assert.ok(tag !== undefined, 'the code after the outer %} still parses');
+    assert.equal(tag.literal, 'kept');
+});
+
 test('a doubled quote keeps the text of the file', () => {
     const m = parseComponents(sourceOf([
         'classdef QuoteApp < matlab.apps.AppBase',

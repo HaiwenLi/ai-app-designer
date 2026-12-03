@@ -298,6 +298,25 @@ test('a crowded closer stays inside its block comment', () => {
     assert.equal(src.className, 'FinalApp', 'the crowded closer closes nothing, the lone marker does');
 });
 
+test('a classdef between an inner %} and the outer %} is not the class', () => {
+    // MATLAB block comments nest (the live probe, x=0 y=0 z=1): the lone inner %} pops one
+    // level, not the last one, so the CommentedApp classdef between the markers is still
+    // comment. The flat toggle closed at the inner marker and named it the class.
+    const text = '%{\n' +
+        '%{\n' +
+        '%}\n' +
+        'classdef CommentedApp\n' +
+        'end\n' +
+        '%}\n' +
+        'classdef RealApp < matlab.apps.AppBase\n' +
+        'end\n';
+    const file = bytes(text);
+
+    const src = readAppSource(file);
+
+    assert.equal(src.className, 'RealApp', 'the outer %} ends the comment, the class after it is the class');
+});
+
 test('the fingerprint is the SHA-256 of the bytes, in lowercase hex', async () => {
     assert.equal(await fingerprint(new TextEncoder().encode('abc')),
         'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');

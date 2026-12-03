@@ -4,7 +4,7 @@
 import { literalInfo } from './literalInfo.mjs';
 import { sizeListLiteral, assignedValueText } from './rectsOf.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
-import { lastSignificant, splitCode, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
+import { blockMarkerOf, blockStep, lastSignificant, splitCode, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * MODEL = parseComponents(SRC) parses the app class that SRC describes - SRC is the Source
@@ -444,13 +444,13 @@ function scanLines(lines) {
     const code = new Array(n);
     const rawCode = new Array(n);
     const continued = new Array(n);
-    let inBlock = false;
+    let depth = 0;
     for (let k = 0; k < n; k += 1) {
-        const [c, r, cont, block] = scanLine(lines[k], inBlock);
+        const [c, r, cont, block] = scanLine(lines[k], depth);
         code[k] = c;
         rawCode[k] = r;
         continued[k] = cont;
-        inBlock = block;
+        depth = block;
     }
     return [code, rawCode, continued];
 }
@@ -459,27 +459,17 @@ function scanLines(lines) {
 // Strip the comments from one line.
 //
 // The stateless per-line work - the string blanking, the transpose test, the comment cut and
-// the '...' continuation - is matlabLex.splitCode's. The %{ %} carried state stays here,
-// because it spans lines.
-function scanLine(line, inBlock) {
-    let code = '';
-    let rawCode = '';
-    let cont = false;
-    if (inBlock) {
-        // The marker acts only when it is alone on its line, whitespace apart - the way MATLAB
-        // reads it and syntaxCheck.mjs checks it. A line that carries a note after the marker
-        // is still inside the block.
-        if (line.trim() !== '%}') return [code, rawCode, cont, inBlock];
-        inBlock = false;
-        line = line.slice(line.indexOf('%}') + 2);
-    }
-    // A line that carries a note after the opening marker is a line comment, not a block.
-    if (line.trim() === '%{') {
-        inBlock = true;
-        return [code, rawCode, cont, inBlock];
-    }
+// the '...' continuation - is matlabLex.splitCode's. The carried state is the DEPTH that
+// matlabLex's stepper blockStep answers, because it spans lines: MATLAB block comments nest,
+// a lone %{ inside an open block deepens it and a lone %} pops one level.
+function scanLine(line, depth) {
+    const role = blockMarkerOf(line);
+    const next = blockStep(depth, line);
+    // A marker line answers blank code (MATLAB allows no code beside a lone marker), and a
+    // line at depth above 0 is inside a block: not code at all.
+    if (role !== 'none' || next > 0) return ['', '', false, next];
     const split = splitCode(line);
-    return [split.code, split.rawCode, split.continued, inBlock];
+    return [split.code, split.rawCode, split.continued, next];
 }
 
 // ===========================================================================

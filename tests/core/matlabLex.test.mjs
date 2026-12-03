@@ -6,7 +6,7 @@
 // Task L7 adds blockMarkerOf, the lone-line %{ %} rule classNameOf now reads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codePartOf, splitCode, blockMarkerOf } from '../../src/core/matlabLex.mjs';
+import { codePartOf, splitCode, blockMarkerOf, blockStep } from '../../src/core/matlabLex.mjs';
 
 test('the code part cuts a comment that follows a transpose quote', () => {
     // A quote after a name is a transpose and not a string opener, so the comment starts at
@@ -30,6 +30,20 @@ test('a block marker acts only when it stands alone on its line', () => {
     assert.equal(blockMarkerOf('classdef A'), 'none');
     assert.equal(blockMarkerOf('  % a comment'), 'none', 'an ordinary comment line is no marker');
     assert.equal(blockMarkerOf('x = 1; % %{'), 'none', 'a marker after code is a comment');
+});
+
+test('the stepper answers the depth after one line, and MATLAB block comments nest', () => {
+    // The depth truth (the live probe on the machine's own MATLAB, x=0 y=0 z=1): a lone %{
+    // inside an open block deepens it, a lone %} pops exactly one level, and a %} at depth 0
+    // is an ordinary comment line, inert. A noted marker changes no state at any depth.
+    assert.equal(blockStep(0, '%{'), 1, 'the lone opener deepens');
+    assert.equal(blockStep(1, '%{'), 2, 'a lone %{ inside an open block deepens');
+    assert.equal(blockStep(2, '%}'), 1, 'the lone closer pops one level');
+    assert.equal(blockStep(1, '%}'), 0, 'the block ends at the matching outer %}');
+    assert.equal(blockStep(0, '%}'), 0, 'a %} at depth 0 is inert');
+    assert.equal(blockStep(1, '%{ a note'), 1, 'a noted marker changes no state inside');
+    assert.equal(blockStep(0, '%{ a note'), 0, 'a noted marker opens nothing at depth 0');
+    assert.equal(blockStep(2, 'x = 1;'), 2, 'an ordinary line leaves the depth alone');
 });
 
 test('the whitespace-sensitive transpose rule leaves the green shapes alone', () => {

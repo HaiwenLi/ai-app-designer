@@ -118,6 +118,25 @@ export function blockMarkerOf(line) {
 }
 
 // ===========================================================================
+/**
+ * The DEPTH after one line: blockStep(DEPTH, LINE) steps the block-comment nesting.
+ *
+ * MATLAB block comments NEST - the live probe on the machine's own MATLAB answered
+ * x=0 y=0 z=1, so a lone %{ inside an open block deepens it and a lone %} pops exactly one
+ * level, the block ending at the matching outer %}. An 'open' deepens, a 'close' pops one
+ * level (a %} at depth 0 is an ordinary comment line and answers 0, inert), and
+ * 'inside'/'none' answer the depth unchanged - a noted marker changes no state at any depth.
+ * blockMarkerOf stays the role oracle; this stepper carries the one state rule on top of it,
+ * and scanLine, balanceOf and classNameOf ride it rather than keeping copies.
+ */
+export function blockStep(depth, line) {
+    const role = blockMarkerOf(line);
+    if (role === 'open') return depth + 1;
+    if (role === 'close') return depth > 0 ? depth - 1 : 0;
+    return depth;
+}
+
+// ===========================================================================
 // Take the semicolon off the end of a value.
 export function withoutSemicolon(text) {
     text = text.trim();
@@ -450,8 +469,9 @@ export function codePartOf(line) {
  * the same statement. UNTERMINATED is true when a string opened and never closed; the rest of
  * the line is its content.
  *
- * The scan is stateless. The %{ and %} block markers are carried state and stay in the caller
- * (parseComponents' scanLines); this function answers a line as it stands.
+ * The scan is stateless. The %{ and %} block state stays in the caller: it carries the DEPTH
+ * that the module's stepper blockStep answers (MATLAB block comments nest); this function
+ * answers a line as it stands.
  *
  * A quote that immediately follows a name, a number, a closer, a dot or another quote is a
  * transpose and not a string opener - the whitespace-sensitive rule MATLAB reads; a double
