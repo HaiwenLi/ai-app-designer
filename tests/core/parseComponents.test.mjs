@@ -652,6 +652,32 @@ function sourceOf(text) {
     return readAppSource(new TextEncoder().encode(text));
 }
 
+test('a double-quoted statement survives the shared scan', () => {
+    // Task DQ1's parser-level pin: the " literal rides splitCode's shared scan, so the whole
+    // statement survives with its contents intact and the % inside it is not a comment. The
+    // statement is still notLiteral here - literalInfo reading the " literal is task DQ3,
+    // which owns the end-to-end value pin.
+    const m = parseComponents(sourceOf([
+        'classdef QuoteApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        '            app.Label = uilabel(app.UIFigure);',
+        '            app.Label.Text = "50% done";',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const label = m.controls.find((c) => c.name === 'Label');
+    const textProps = label ? label.props.filter((p) => p.name === 'Text') : [];
+    assert.equal(textProps.length, 0, 'the " literal is not a property value until DQ3');
+    assert.equal(m.unowned.length, 1, 'the statement is unowned, not dropped');
+    assert.equal(m.unowned[0].text, '            app.Label.Text = "50% done";',
+        'the statement survives the scan with its contents intact');
+    assert.equal(m.unowned[0].kind, 'notLiteral');
+});
+
 test('the transpose flip keeps the concatenation idiom out of the argument tail', () => {
     // D2's red pin at the parser level. The whitespace-skipping transpose rule read the quote
     // that follows the space in [num2str(i) '/'] as an operator, then entered the string scan

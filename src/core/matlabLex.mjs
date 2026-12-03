@@ -260,16 +260,19 @@ export function namedValue(tok) {
 }
 
 // ===========================================================================
-// Step over one character of TEXT at K in the single-quote string state, and answer
+// Step over one character of TEXT at K in the string state, and answer
 // [next, inStringNow, quoted].
 //
-// This is the string-state rule the splitters share, in one place: inside a string a quote
-// closes it, unless it is the doubled '' escape, which stays inside; outside a string a
-// quote opens it only when the character immediately before it is not a transpose
-// character. The test is whitespace SENSITIVE - a quote after a space opens a string even
-// when the last significant character is a name, as MATLAB reads it. That is what makes
-// the universal [num2str(i) '/'] concatenation idiom work: its quote follows a space, so
-// it opens the string, and the closing quote is the one after the slash.
+// This is the string-state rule the splitters share, in one place: INSTRING names the quote
+// the open string was opened with - the empty string or false when none is open. Inside a
+// string the matching quote closes it, unless it is the doubled escape ('' or "", one literal
+// quote), which stays inside; outside a string a quote opens the string of its own kind. A
+// single quote opens only when the character immediately before it is not a transpose
+// character; a double quote NEVER tests transpose - MATLAB has no " transpose, so outside a
+// string it always opens one. The test is whitespace SENSITIVE - a quote after a space opens
+// a string even when the last significant character is a name, as MATLAB reads it. That is
+// what makes the universal [num2str(i) '/'] concatenation idiom work: its quote follows a
+// space, so it opens the string, and the closing quote is the one after the slash.
 //
 // QUOTED is true when the character at K is the string state's business - a quote the
 // rules handled, or any character inside a string: the caller skips its own delimiter
@@ -278,17 +281,18 @@ export function namedValue(tok) {
 // itself.
 export function stringStep(text, k, inString) {
     const c = text[k];
-    if (inString) {
-        if (c === "'") {
-            if (k + 1 < text.length && text[k + 1] === "'") return [k + 2, true, true];
+    if (inString === "'" || inString === '"') {
+        if (c === inString) {
+            if (k + 1 < text.length && text[k + 1] === inString) return [k + 2, inString, true];
             return [k + 1, false, true];
         }
-        return [k + 1, true, true];
+        return [k + 1, inString, true];
     }
     if (c === "'") {
-        if (!isTransposeAt(text, k)) return [k + 1, true, true];
+        if (!isTransposeAt(text, k)) return [k + 1, "'", true];
         return [k + 1, false, true];
     }
+    if (c === '"') return [k + 1, '"', true];
     return [k, false, false];
 }
 
@@ -302,15 +306,23 @@ export function stringStep(text, k, inString) {
  * is TEXT.slice(K + 1, CLOSED ? NEXT - 1 : NEXT): this reader keeps no second copy of it.
  */
 export function readStringLiteral(text, k) {
+    return readQuoted(text, k, "'");
+}
+
+// The body READSTRINGLITERAL shares with the double-quote reader: QUOTE names the quote the
+// string is written with. The string ends at the first matching quote that is not the doubled
+// escape; a doubled quote is one quote in VALUE. A backslash is a literal character - MATLAB
+// gives it no lexical escape.
+function readQuoted(text, k, quote) {
     let value = '';
     let next = k + 1;
     let closed = false;
     const n = text.length;
     while (next < n) {
         const c = text[next];
-        if (c === "'") {
-            if (next + 1 < n && text[next + 1] === "'") {
-                value += "'";
+        if (c === quote) {
+            if (next + 1 < n && text[next + 1] === quote) {
+                value += quote;
                 next += 2;
                 continue;
             }
@@ -369,7 +381,7 @@ export function isTransposeChar(c) {
     if (c === '' || c === undefined) return false;
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
         (c >= '0' && c <= '9') || c === '_' || c === ')' || c === ']' ||
-        c === '}' || c === '.' || c === "'";
+        c === '}' || c === '.' || c === "'" || c === '"';
 }
 
 // ===========================================================================
@@ -442,8 +454,9 @@ export function codePartOf(line) {
  * (parseComponents' scanLines); this function answers a line as it stands.
  *
  * A quote that immediately follows a name, a number, a closer, a dot or another quote is a
- * transpose and not a string opener - the whitespace-sensitive rule MATLAB reads. The
- * string scan skips a doubled '' escape, and a '%' or a '...' inside a string is content,
+ * transpose and not a string opener - the whitespace-sensitive rule MATLAB reads; a double
+ * quote never tests transpose and always opens its own string. The string scan skips the
+ * doubled '' and "" escapes, and a '%' or a '...' inside a string is content,
  * not a cut.
  */
 export function splitCode(line) {
@@ -471,9 +484,25 @@ export function splitCode(line) {
                 k += 1;
                 continue;
             }
-            const { value, next, closed } = readStringLiteral(line, k);
+            const { value, next, closed } = readQuoted(line, k, "'");
             code += `'${' '.repeat(value.length)}'`;
             rawCode += `'${line.slice(k + 1, closed ? next - 1 : next)}'`;
+            k = next;
+            if (!closed) {
+                unterminated = true;
+                break;
+            }
+            continue;
+        }
+        // MATLAB's double-quoted string: a " outside a string opens one and no transpose test
+        // applies - a " never tests transpose, and a ' after the closing " is a transpose
+        // instead (isTransposeChar carries "). The doubling "" is one literal quote, the
+        // backslash is a literal character, and the contents blank position-preserving in
+        // code and stay in rawCode, mirroring the '...' form above.
+        if (c === '"') {
+            const { value, next, closed } = readQuoted(line, k, '"');
+            code += `"${' '.repeat(value.length)}"`;
+            rawCode += `"${line.slice(k + 1, closed ? next - 1 : next)}"`;
             k = next;
             if (!closed) {
                 unterminated = true;

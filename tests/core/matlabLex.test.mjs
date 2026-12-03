@@ -43,3 +43,51 @@ test('the whitespace-sensitive transpose rule leaves the green shapes alone', ()
     assert.equal(percent.comment, '% note', 'a % inside the string is not the comment');
     assert.equal(splitCode('x = 1; % note').comment, '% note', 'an ordinary comment still cuts');
 });
+
+// Task DQ1: the double-quoted string lands on the shared lexical layer. A " outside a string
+// opens one, the doubling "" is one literal quote, the backslash is a literal character, and
+// a " never tests transpose - a ' after a closing " is a transpose instead.
+test('a double-quoted string opens and closes on the shared scan', () => {
+    // D-a: the % inside the string is content, not a comment cut.
+    assert.equal(codePartOf('app.Label.Text = "50% done";'), 'app.Label.Text = "50% done";');
+    const split = splitCode('app.Label.Text = "50% done";');
+    assert.equal(split.comment, '', 'the % inside the string is not a comment');
+    assert.equal(split.unterminated, false, 'the string closes at the last quote');
+    assert.equal(split.code, 'app.Label.Text = "        ";', 'the contents blank position-preserving');
+    assert.equal(split.rawCode, 'app.Label.Text = "50% done";', 'rawCode keeps the contents');
+});
+
+test('a quote after a closing double quote is a transpose', () => {
+    // D-b: the ' after the closing " is a transpose, not an opening quote.
+    const split = splitCode('x = "abc"\';');
+    assert.equal(split.unterminated, false, 'no phantom unterminated string');
+    assert.equal(split.code, 'x = "   "\';', 'the transpose stays in the code');
+    const sibling = splitCode('a = "b"\'; c = (1);');
+    assert.equal(sibling.code, 'a = " "\'; c = (1);', 'the second statement survives');
+});
+
+test('the double-quote shapes that must stay inert', () => {
+    // The real file's shapes: a " inside a '...' literal and inside a comment.
+    const literal = splitCode('s = \'say "hi" now\';');
+    assert.equal(literal.code, 's = \'            \';');
+    assert.equal(literal.comment, '');
+    const comment = splitCode('x = 1; % says "hi"');
+    assert.equal(comment.code, 'x = 1; ');
+    assert.equal(comment.comment, '% says "hi"');
+});
+
+test('the doubled double quote is one literal quote', () => {
+    const split = splitCode('s = "he said ""hi""";');
+    assert.equal(split.unterminated, false);
+    assert.equal(split.comment, '');
+    assert.equal(split.code, 's = "            ";', 'the doubled quote is one content character');
+    assert.equal(split.rawCode, 's = "he said ""hi""";');
+});
+
+test('a double quote never tests transpose', () => {
+    // The " after the name a opens a string all the same: only a ' consults the transpose set.
+    const split = splitCode('x = a"b";');
+    assert.equal(split.unterminated, false);
+    assert.equal(split.code, 'x = a" ";', 'the string opens after the name and blanks its content');
+    assert.equal(split.rawCode, 'x = a"b";');
+});
