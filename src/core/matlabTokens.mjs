@@ -1,6 +1,7 @@
 // The MATLAB tokenizer the syntax gate and the reader share: no node: import,
 // no DOM, and nothing of a file's text is evaluated. One list of block
 // openers, so a keyword added in one place also opens a block in the other.
+import { isSpaceChar, isIdentChar } from './matlabLex.mjs';
 
 const BLOCK_OPENERS = Object.freeze([
     'classdef', 'properties', 'methods', 'events', 'enumeration',
@@ -30,7 +31,7 @@ export function tokensOf(code) {
     const n = code.length;
     while (k < n) {
         const c = code[k];
-        if (c === ' ' || c === '\t') {
+        if (isSpaceChar(c)) {
             k += 1;
             continue;
         }
@@ -45,10 +46,4 @@ export function tokensOf(code) {
         }
     }
     return tokens;
-}
-
-// True when C may be part of a MATLAB identifier.
-function isIdentChar(c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c === '_';
 }

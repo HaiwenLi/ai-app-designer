@@ -1,7 +1,8 @@
-// The MATLAB lexical primitives the scanners share: one home for the space family, the line
-// split, the comment-line test, the blank-line test and the semicolon strip. The readers
-// (readAppSource, parseComponents, opsSpans, place, makeOp, applyOps, validateSave, rectsOf)
-// import them from here instead of carrying their own copies.
+// The MATLAB lexical primitives the scanners share: one home for the space family, the number
+// token family, the line split, the comment-line test, the blank-line test and the semicolon
+// strip. The readers (readAppSource, parseComponents, opsSpans, place, makeOp, applyOps,
+// validateSave, rectsOf, literalInfo) import them from here instead of carrying their own
+// copies.
 //
 // The same constraint family as matlabTokens.mjs: no node: import, no DOM, and nothing of a
 // file's text is evaluated.
@@ -43,9 +44,33 @@ export function splitLines(text) {
 }
 
 // ===========================================================================
-// True when C is a space or a tab.
+/**
+ * True when C is a space or a tab.
+ *
+ * The text a value is read from carries no line break: the reader joins the parts of a
+ * statement with a space. The raw text of an unowned statement keeps its continuation dots
+ * and its line breaks, and the scan stops at the dots before any line break is reached, so a
+ * line break needs no step here.
+ */
 export function isSpaceChar(c) {
     return c === ' ' || c === '\t';
+}
+
+// ===========================================================================
+/**
+ * Step over the spaces of TEXT, starting at K.
+ */
+export function skipSpace(text, k) {
+    while (k < text.length && isSpaceChar(text[k])) k += 1;
+    return k;
+}
+
+/**
+ * Step over the spaces and the commas of TEXT, starting at K.
+ */
+export function skipSpaceAndCommas(text, k) {
+    while (k < text.length && (isSpaceChar(text[k]) || text[k] === ',')) k += 1;
+    return k;
 }
 
 // ===========================================================================
@@ -77,4 +102,145 @@ export function withoutSemicolon(text) {
     text = text.trim();
     if (text !== '' && text.endsWith(';')) text = text.slice(0, -1).trim();
     return text;
+}
+
+// ===========================================================================
+/**
+ * Read the number that starts at K of TEXT, if there is one, answered as [token, next].
+ *
+ * The number is a plain decimal number: an optional sign, digits, an optional point with
+ * digits, and an optional exponent.
+ */
+export function readNumberToken(text, k) {
+    const n = text.length;
+    if (k >= n) return ['', k];
+    let sign = '';
+    if (text[k] === '+' || text[k] === '-') {
+        sign = text[k];
+        k += 1;
+    }
+    // the named constants: Inf and NaN are numbers, not variables
+    if (k + 2 < n) {
+        const word = text.slice(k, k + 3);
+        const lower = word.toLowerCase();
+        if ((lower === 'inf' || lower === 'nan') && (k + 3 >= n || !isIdentChar(text[k + 3]))) {
+            return [sign + word, k + 3];
+        }
+    }
+    const start = k;
+    while (k < n && text[k] >= '0' && text[k] <= '9') k += 1;
+    const intDigits = text.slice(start, k);
+    let fracDigits = '';
+    let dotSeen = false;
+    if (k < n && text[k] === '.') {
+        dotSeen = true;
+        k += 1;
+        const fracStart = k;
+        while (k < n && text[k] >= '0' && text[k] <= '9') k += 1;
+        fracDigits = text.slice(fracStart, k);
+    }
+    if (intDigits === '' && fracDigits === '') {
+        return ['', k - sign.length];
+    }
+    let tok = sign + intDigits + (dotSeen ? `.${fracDigits}` : '');
+    if (k < n && (text[k] === 'e' || text[k] === 'E')) {
+        let e = k + 1;
+        if (e < n && (text[e] === '+' || text[e] === '-')) e += 1;
+        const digitStart = e;
+        while (e < n && text[e] >= '0' && text[e] <= '9') e += 1;
+        if (e > digitStart) {
+            tok += text.slice(k, e);
+            k = e;
+        }
+    }
+    return [tok, k];
+}
+
+/**
+ * Convert a plain decimal number token to a number.
+ *
+ * The token has already been recognized by readNumberToken, so it is a number and nothing
+ * else: the named constants Inf and NaN are numbers too, and they are read by name first,
+ * which Number cannot express. Number(tok) answers when it is finite, and anything else
+ * falls to the hand parse below. The conversion is done here and not with eval or Function,
+ * so that no text from a file can ever run.
+ */
+export function numberValue(tok) {
+    const n = tok.length;
+    if (n === 0) return 0;
+    if (/^[+-]?(inf|nan)$/i.test(tok)) return namedValue(tok);
+    // Number reads a plain decimal form exactly, where the hand parse below can drift one ulp
+    // across the exponent. The token is never empty and never carries whitespace: both callers
+    // take it from readNumberToken, which answers '' for anything that is not a number and
+    // accepts digits, a sign, a point and an exponent only, so Number cannot fall into
+    // Number('') = 0 here. The hand parse stays for anything Number refuses; Inf and NaN are
+    // answered above, which Number cannot express.
+    const exact = Number(tok);
+    if (Number.isFinite(exact)) return exact;
+    let k = 0;
+    let sign = 1;
+    if (tok[k] === '+' || tok[k] === '-') {
+        if (tok[k] === '-') sign = -1;
+        k += 1;
+    }
+    let intPart = 0;
+    let fracPart = 0;
+    let fracScale = 1;
+    let exponent = 0;
+    let seenDot = false;
+    while (k < n) {
+        const c = tok[k];
+        if (c >= '0' && c <= '9') {
+            if (seenDot) {
+                fracPart = fracPart * 10 + (c.charCodeAt(0) - 48);
+                fracScale = fracScale * 10;
+            } else {
+                intPart = intPart * 10 + (c.charCodeAt(0) - 48);
+            }
+            k += 1;
+        } else if (c === '.') {
+            seenDot = true;
+            k += 1;
+        } else if (c === 'e' || c === 'E') {
+            k += 1;
+            let expSign = 1;
+            if (k < n && (tok[k] === '+' || tok[k] === '-')) {
+                if (tok[k] === '-') expSign = -1;
+                k += 1;
+            }
+            let expValue = 0;
+            while (k < n && tok[k] >= '0' && tok[k] <= '9') {
+                expValue = expValue * 10 + (tok.charCodeAt(k) - 48);
+                k += 1;
+            }
+            exponent = expSign * expValue;
+            break;
+        } else {
+            k += 1;
+        }
+    }
+    let v = intPart + fracPart / fracScale;
+    v = v * 10 ** exponent;
+    return sign * v;
+}
+
+/**
+ * The value of Inf, -Inf, NaN and -NaN.
+ */
+export function namedValue(tok) {
+    let negative = false;
+    if (tok[0] === '+' || tok[0] === '-') {
+        negative = tok[0] === '-';
+        tok = tok.slice(1);
+    }
+    let v = tok.toLowerCase() === 'inf' ? Infinity : NaN;
+    if (negative) v = -v;
+    return v;
+}
+
+/**
+ * True when C may be part of a MATLAB identifier.
+ */
+export function isIdentChar(c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_';
 }
