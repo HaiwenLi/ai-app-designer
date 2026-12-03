@@ -393,6 +393,49 @@ export function splitTopLevel(text) {
 }
 
 // ===========================================================================
+/**
+ * The statements of one line: the line's code split at the semicolons that stand at bracket
+ * depth zero, outside strings, with the comment cut honored - a ';' after the % is the
+ * comment's, never a split. A line that continues with '...' is one statement the reader
+ * joins, so it never splits: the whole text comes back as the one part.
+ */
+export function splitStatements(text) {
+    const cut = commentStart(text, 0);
+    const code = cut === -1 ? text : text.slice(0, cut);
+    const comment = cut === -1 ? '' : text.slice(cut);
+    const parts = [];
+    const n = code.length;
+    let depth = 0;
+    let inString = false;
+    let start = 0;
+    let k = 0;
+    while (k < n) {
+        const [next, inStringNow, quoted] = stringStep(code, k, inString);
+        if (quoted) {
+            k = next;
+            inString = inStringNow;
+            continue;
+        }
+        const c = code[k];
+        if (c === '(' || c === '[' || c === '{') {
+            depth += 1;
+        } else if (c === ')' || c === ']' || c === '}') {
+            depth -= 1;
+        } else if (c === ';' && depth === 0) {
+            parts.push(code.slice(start, k + 1));
+            start = k + 1;
+        } else if (c === '.' && !inString && code.startsWith('...', k)) {
+            return [text];
+        }
+        k += 1;
+    }
+    const tail = code.slice(start) + comment;
+    const lastPart = parts.length > 0 ? parts.pop() + tail : tail;
+    if (lastPart.trim() !== '') parts.push(lastPart);
+    return parts;
+}
+
+// ===========================================================================
 // True when a quote immediately after C is a transpose and not a string. The test is
 // whitespace sensitive: C is the character immediately before the quote, so a quote after
 // a space is not a transpose.

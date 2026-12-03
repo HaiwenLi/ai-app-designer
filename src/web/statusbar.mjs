@@ -236,6 +236,10 @@ export function reasonToChinese(reason) {
     // edited tail of the two-sentence family, the same words the inspector maps
     const continuation = reason.match(/^the Position of (\S+) is written across continuation lines, so it must stand on one line before it can be edited$/);
     if (continuation !== null) return `控件 ${continuation[1]} 的 Position 跨行书写，须写成一行后才能修改`;
+    // the shared-line refusal (the multi-statement-lines slice): the fields' commit can
+    // reach it on a prop the reader landed on a line that carries another statement
+    const shared = reason.match(/^the (\S+) of (\S+) shares its line with another statement, so it must stand on its own line before it can be edited$/);
+    if (shared !== null) return `控件 ${shared[2]} 的 ${shared[1]} 与其他语句同行，须独占一行后才能修改`;
     if (reason.includes('not a finite number') || reason.includes('four finite numbers')) {
         return REFUSAL_NUMBER;
     }

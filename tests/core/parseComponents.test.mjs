@@ -749,3 +749,57 @@ test('the transpose flip keeps the concatenation idiom out of the argument tail'
         'the argument is the concatenation, not the call tail the mis-scan carried in');
     assert.equal(textArg.isLiteral, false, 'the idiom is not a literal, as before');
 });
+
+// A two-statement app on a grid: the shared line is the calib shape the slice owns.
+const SHARED_LINE_APP = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        Grid',
+    '        Btn',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.Grid = uigridlayout(app.UIFigure);',
+    '            app.Btn = uibutton(app.Grid);',
+    '            app.Btn.Layout.Row = 1; app.Btn.Layout.Column = [2 4];',
+    '        end',
+    '    end',
+    'end',
+    '',
+].join('\n');
+
+test('a line whose every statement is ownable lands all its props', () => {
+    // The multi-statement-lines slice, ruling Q1 (D-a): the calib line holds two owned
+    // shapes, so both props land on the control, sharing the line number, and the line
+    // leaves the unowned list.
+    const m = parseComponents(sourceOf(SHARED_LINE_APP));
+    const btn = m.controls.find((control) => control.name === 'Btn');
+    assert.ok(btn, 'the button is owned');
+    const row = btn.props.find((prop) => prop.name === 'Layout.Row');
+    const column = btn.props.find((prop) => prop.name === 'Layout.Column');
+    assert.ok(row && column, 'both props landed');
+    assert.equal(row.valueText, '1');
+    assert.equal(column.valueText, '[2 4]');
+    assert.equal(row.line, 12, 'the props share the line number');
+    assert.equal(column.line, 12);
+    assert.equal(btn.row, 1);
+    assert.ok(btn.gridPlaced, 'the cell is read from the landed props');
+    assert.equal(m.unowned.length, 0, 'the line is no longer one unowned entry');
+});
+
+test('a line with an unownable statement stays one unowned entry', () => {
+    // Ruling Q1 (D-b): all-or-nothing. The variable l binds no tracked control, so both
+    // statements of the line are unownable; the line stays ONE unowned entry whose text is
+    // the whole line - count and span unchanged from base.
+    const text = SHARED_LINE_APP
+        .replace('            app.Btn.Layout.Row = 1; app.Btn.Layout.Column = [2 4];',
+            '            l.Layout.Row = 1; l.Layout.Column = 1;');
+    const m = parseComponents(sourceOf(text));
+    const entries = m.unowned.filter((entry) => entry.text.includes('l.Layout.Row = 1'));
+    assert.equal(entries.length, 1, 'the line is one unowned entry, not two');
+    assert.ok(entries[0].text.includes('l.Layout.Column = 1'),
+        'the entry text is the whole line');
+    assert.equal(entries[0].line, entries[0].endLine, 'the span is the line, unchanged');
+});

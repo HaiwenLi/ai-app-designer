@@ -6,7 +6,7 @@
 // Task L7 adds blockMarkerOf, the lone-line %{ %} rule classNameOf now reads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codePartOf, splitCode, blockMarkerOf, blockStep } from '../../src/core/matlabLex.mjs';
+import { codePartOf, splitCode, splitStatements, blockMarkerOf, blockStep } from '../../src/core/matlabLex.mjs';
 
 test('the code part cuts a comment that follows a transpose quote', () => {
     // A quote after a name is a transpose and not a string opener, so the comment starts at
@@ -104,4 +104,19 @@ test('a double quote never tests transpose', () => {
     assert.equal(split.unterminated, false);
     assert.equal(split.code, 'x = a" ";', 'the string opens after the name and blanks its content');
     assert.equal(split.rawCode, 'x = a"b";');
+});
+
+test('splitStatements splits a line at its top-level semicolons', () => {
+    // The multi-statement-lines slice: the one home of the top-level ';' split (ruling Q2).
+    // A split stands at bracket depth zero, outside strings, with the comment cut honored,
+    // and a line that continues with '...' is one statement the reader joins, never a split.
+    assert.deepEqual(splitStatements('a = 1; b = 2;'), ['a = 1;', ' b = 2;']);
+    assert.deepEqual(splitStatements('x = [1; 2]; y = 3;'), ['x = [1; 2];', ' y = 3;'],
+        'a semicolon inside the brackets is not a split');
+    assert.deepEqual(splitStatements("s = 'a;b'; t = 2;"), ["s = 'a;b';", ' t = 2;'],
+        'a semicolon inside a string is not a split');
+    assert.deepEqual(splitStatements('a = 1; b = 2; % note'), ['a = 1;', ' b = 2; % note'],
+        'the comment stays with the line, never a part of its own');
+    assert.deepEqual(splitStatements('a = 1; b = 2 ...'), ['a = 1; b = 2 ...'],
+        'a line that continues is one statement, never split');
 });

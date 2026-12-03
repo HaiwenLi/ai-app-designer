@@ -59,6 +59,10 @@ const REFUSALS = new Map([
 // (tests/web/refusals.test.mjs).
 const LATER_OVERRIDE = /^a later statement \(line (\d+)\) assigns \S+ a value that is not a literal, so this edit could be overridden at run time$/;
 const CONTINUATION_EDITED = /^the Position of (\S+) is written across continuation lines, so it must stand on one line before it can be edited$/;
+// The shared-line refusal (the multi-statement-lines slice): the reader now owns a line
+// whose every statement is an owned shape, and the edit of a prop on such a line refuses -
+// the write side cannot rewrite one statement of a line without the neighbor's bytes.
+const SHARED_LINE_EDITED = /^the (\S+) of (\S+) shares its line with another statement, so it must stand on its own line before it can be edited$/;
 
 export function refusalZh(reason) {
     if (typeof reason !== 'string' || reason === '') return REFUSED;
@@ -66,6 +70,8 @@ export function refusalZh(reason) {
     if (later !== null) return `第 ${later[1]} 行的语句会在运行时由别的语句覆盖`;
     const continuation = reason.match(CONTINUATION_EDITED);
     if (continuation !== null) return `控件 ${continuation[1]} 的 Position 跨行书写，须写成一行后才能修改`;
+    const shared = reason.match(SHARED_LINE_EDITED);
+    if (shared !== null) return `控件 ${shared[2]} 的 ${shared[1]} 与其他语句同行，须独占一行后才能修改`;
     return REFUSALS.get(reason) ?? REFUSED;
 }
 

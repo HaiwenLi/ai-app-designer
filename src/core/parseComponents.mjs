@@ -4,7 +4,7 @@
 import { literalInfo } from './literalInfo.mjs';
 import { sizeListLiteral, assignedValueText } from './rectsOf.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
-import { blockMarkerOf, blockStep, lastSignificant, splitCode, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
+import { blockMarkerOf, blockStep, lastSignificant, splitCode, splitStatements, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * MODEL = parseComponents(SRC) parses the app class that SRC describes - SRC is the Source
@@ -176,35 +176,50 @@ export function parseComponents(src) {
                 continue;
             }
             const topLevel = stmt.depthBefore === bodyDepth;
-            const rec = classifyStatement(stmt, topLevel, locals);
-            if (rec.kind === 'unowned') {
-                // the span of the statement: the lines it covers, and the lines of the block
-                // it opens
-                const endLine = stmt.opens > 0 ? stmt.blockEnd : stmt.lastLine;
-                const entry = {
-                    line: stmt.firstLine,
-                    endLine,
-                    text: statementText(lines, stmt.firstLine, endLine),
-                    kind: rec.unownedKind,
-                    reason: rec.reason,
-                };
-                // a statement of a local variable names the control it would have gone to;
-                // the app-bound entries carry no control
-                if (rec.control !== '') entry.control = rec.control;
-                unowned.push(entry);
-            } else if (rec.kind === 'axesLabel') {
-                axesLabels.push({
-                    control: rec.name,
-                    kind: rec.propName,
-                    text: rec.valueText,
-                    line: stmt.firstLine,
-                });
-            } else {
-                records.push(rec);
-                // a local creation names its variable's container: the later properties of
-                // the variable bind to it
-                if (rec.kind === 'creation' && rec.localVar !== '') {
-                    locals.set(rec.localVar, rec.name);
+            // A line may hold several statements: the top-level ';' split of matlabLex
+            // answers the parts. The line joins the owned world only when EVERY part is an
+            // owned shape - each part lands its props, all sharing the line number; a line
+            // with ANY unownable part stays ONE unowned entry, classified as a whole, so
+            // its span, its text and the unowned count stay what the base reader kept.
+            const parts = splitStatements(stmt.code);
+            let recs = null;
+            if (parts.length > 1) {
+                const split = parts.map((part) => classifyStatement(
+                    { firstLine: stmt.firstLine, lastLine: stmt.lastLine, code: part.trim(), raw: part.trim() },
+                    topLevel, locals));
+                recs = split.every((rec) => rec.kind !== 'unowned') ? split : null;
+            }
+            if (recs === null) recs = [classifyStatement(stmt, topLevel, locals)];
+            for (const rec of recs) {
+                if (rec.kind === 'unowned') {
+                    // the span of the statement: the lines it covers, and the lines of the block
+                    // it opens
+                    const endLine = stmt.opens > 0 ? stmt.blockEnd : stmt.lastLine;
+                    const entry = {
+                        line: stmt.firstLine,
+                        endLine,
+                        text: statementText(lines, stmt.firstLine, endLine),
+                        kind: rec.unownedKind,
+                        reason: rec.reason,
+                    };
+                    // a statement of a local variable names the control it would have gone to;
+                    // the app-bound entries carry no control
+                    if (rec.control !== '') entry.control = rec.control;
+                    unowned.push(entry);
+                } else if (rec.kind === 'axesLabel') {
+                    axesLabels.push({
+                        control: rec.name,
+                        kind: rec.propName,
+                        text: rec.valueText,
+                        line: stmt.firstLine,
+                    });
+                } else {
+                    records.push(rec);
+                    // a local creation names its variable's container: the later properties of
+                    // the variable bind to it
+                    if (rec.kind === 'creation' && rec.localVar !== '') {
+                        locals.set(rec.localVar, rec.name);
+                    }
                 }
             }
         }

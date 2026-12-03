@@ -7,7 +7,7 @@ import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
-import { commentStart, isTransposeAt, isCommentLine } from './matlabLex.mjs';
+import { commentStart, isTransposeAt, isCommentLine, splitStatements } from './matlabLex.mjs';
 
 // True when NAME is a local container's synthetic name - '$' plus the file's variable, counted
 // on a rebind ('$gMain', '$gMain$2'). The parse never answers '$root', so a plain '$' prefix is
@@ -184,6 +184,15 @@ function makeSetProperty(model, control, propName, valueText) {
         }
         op = spliced;
     } else {
+        // the apply replaces ONE physical line, so a prop that shares its line with another
+        // statement refuses - the same honesty the continuation check below keeps: the
+        // rewrite would take the neighbor statement's bytes with it. The read side owns such
+        // a line only when every statement on it is an owned shape, so the refusal alone
+        // keeps its bytes stable.
+        if (splitStatements(model.lines[line - 1]).length > 1) {
+            reason = sharedLineRefusal(control.name, propName);
+            return [op, reason];
+        }
         // the same continuation check the reparent planner makes (the review round's
         // re-rule): the apply replaces one physical line, so a Position written across
         // `...` continuation lines would keep its old fragments behind the rewritten line
@@ -1209,4 +1218,13 @@ function positionSpansContinuationLines(model, name, prop) {
 function continuationRefusal(name, verb) {
     return `the Position of ${name} is written across continuation lines, so it must `
         + `stand on one line before it can be ${verb}`;
+}
+
+// ===========================================================================
+// The shared-line refusal's sentence, the continuation refusal's family: the prop stands on
+// a line that carries another statement, so the one-line apply cannot rewrite it. The zh
+// tables key on the same sentence.
+function sharedLineRefusal(name, propName) {
+    return `the ${propName} of ${name} shares its line with another statement, so it must `
+        + 'stand on its own line before it can be edited';
 }

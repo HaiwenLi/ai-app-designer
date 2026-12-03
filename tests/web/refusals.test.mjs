@@ -173,3 +173,15 @@ test('the commands map the port reasons, the applyEdits sentence, and default to
     assert.equal(commandsZh('a reason nothing produces'), '无法执行该命令');
     assert.equal(commandsZh(''), '无法执行该命令');
 });
+
+test('the shared-line refusal maps on every surface that can speak it', () => {
+    // The multi-statement-lines slice (ruling Q3): the refusal of an edit of a prop that
+    // shares its line with another statement, the continuation family's wording, paired
+    // with its zh mapping in every table that can speak it.
+    const sentence = 'the Layout.Row of Btn shares its line with another statement, '
+        + 'so it must stand on its own line before it can be edited';
+    const zh = '控件 Btn 的 Layout.Row 与其他语句同行，须独占一行后才能修改';
+    assert.equal(inspectorZh(sentence), zh);
+    assert.equal(statusbarZh(sentence), zh);
+    assert.equal(commandsZh(sentence), zh);
+});

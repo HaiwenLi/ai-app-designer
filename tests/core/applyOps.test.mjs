@@ -607,6 +607,48 @@ test('a Position written across continuation lines refuses the position edit', (
             + 'stand on one line before it can be edited');
 });
 
+// The shared-line app: the calib shape the multi-statement-lines slice reads, both props
+// on ONE line.
+const SHARED_LINE_APP = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        Grid',
+    '        Btn',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.Grid = uigridlayout(app.UIFigure);',
+    '            app.Btn = uibutton(app.Grid);',
+    '            app.Btn.Layout.Row = 1; app.Btn.Layout.Column = [2 4];',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('an edit of a prop that shares its line with another statement refuses', () => {
+    // The multi-statement-lines slice (ruling Q3): the reader now lands both props of the
+    // calib line, but the apply replaces ONE physical line, so an edit of either prop
+    // would take the neighbor statement's bytes with it - the write side refuses, the
+    // continuation refusal's family and wording style. The refusal alone keeps the
+    // newly-owned lines byte-stable, for they left the unowned guard.
+    const m = parseComponents(sourceOf(SHARED_LINE_APP.join('\n')));
+
+    const [op, reason] = makeOp(m, 'setProperty', 'Btn', 'Layout.Row', '2');
+    assert.equal(op.length, 0);
+    assert.equal(reason,
+        'the Layout.Row of Btn shares its line with another statement, so it must '
+            + 'stand on its own line before it can be edited');
+
+    const [columnOp, columnReason] = makeOp(m, 'setProperty', 'Btn', 'Layout.Column', '3');
+    assert.equal(columnOp.length, 0, 'the neighbor prop refuses the same way');
+    assert.equal(columnReason,
+        'the Layout.Column of Btn shares its line with another statement, so it must '
+            + 'stand on its own line before it can be edited');
+});
+
 test('a continuation whose first line carries a trailing comment refuses the position edit', () => {
     // The reader joins the statement: its scan hits the `...` before the `%`, so the comment
     // after the continuation never breaks the join. The planner's anchor is the raw physical

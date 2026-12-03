@@ -114,6 +114,10 @@ const SENTENCES_ZH = [
     // the drag path maps: the planner refuses at the press what no single line can carry
     [/^the Position of (\S+) is written across continuation lines, so it must stand on one line before it can be edited$/,
         '控件 $1 的 Position 跨行书写，须写成一行后才能修改'],
+    // the shared-line refusal (the multi-statement-lines slice), the continuation family's
+    // wording: the prop stands on a line that carries another statement, so the edit refuses
+    [/^the (\S+) of (\S+) shares its line with another statement, so it must stand on its own line before it can be edited$/,
+        '控件 $2 的 $1 与其他语句同行，须独占一行后才能修改'],
 ];
 
 // The tails of `the value is not a literal: <tail>` - literalInfo's own words, which the
