@@ -698,11 +698,12 @@ function staticFileFor(seg) {
 
 // ===========================================================================
 // True when the header's value is the server's token: the two utf8 buffers are compared in
-// constant time, so a wrong guess cannot read the true token's length or prefix off the
-// comparison's duration. Unequal lengths answer false here before the compare - the compare
-// itself throws on unequal lengths - and the route answers them the same NoToken as any
-// wrong value. A repeated header arrives as an array; String flattens it, and any value but
-// the token misses.
+// constant time, so a wrong guess of the right length cannot read the true token's prefix off
+// the comparison's duration. Unequal lengths answer false here before the compare - the
+// compare itself throws on unequal lengths - and that early answer is faster, so a
+// wrong-length guess does learn the true token's length; the length alone is harmless, and the
+// route answers every miss the same NoToken. A repeated header arrives as an array; String
+// flattens it, and any value but the token misses.
 function tokenMatches(headerValue, token) {
     const given = Buffer.from(String(headerValue ?? ''), 'utf8');
     const expected = Buffer.from(token, 'utf8');

@@ -394,10 +394,13 @@ function skipSpaceAndCommas(text, k) {
 }
 
 /**
- * True when C is a space, a tab, or the line break that the joined text of a statement keeps
- * where a continuation spanned lines: the scan between a value's tokens steps over it the way
- * it steps over a space.
+ * True when C is a space or a tab.
+ *
+ * The text a value is read from carries no line break: the reader joins the parts of a
+ * statement with a space. The raw text of an unowned statement keeps its continuation dots
+ * and its line breaks, and the scan stops at the dots before any line break is reached, so a
+ * line break needs no step here.
  */
 function isSpaceChar(c) {
-    return c === ' ' || c === '\t' || c === '\n' || c === '\r';
+    return c === ' ' || c === '\t';
 }

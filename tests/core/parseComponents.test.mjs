@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { literalInfo } from '../../src/core/literalInfo.mjs';
+import { positionOf } from '../../src/core/rectsOf.mjs';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
 import { parseComponents } from '../../src/core/parseComponents.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
@@ -47,13 +48,35 @@ test('the literal parser accepts the literals', () => {
     assert.equal(literalInfo('13').reason, '', 'a literal has no reason');
 });
 
-test('a value that spans a continuation line answers its numbers', () => {
-    // The reader joins a statement that spans a `...` continuation, and the joined text of the
-    // value keeps the line break between the two physical lines. The scan between the numbers
-    // of a matrix must step over that line break the way it steps over a space.
-    const info = literalInfo('[1 2; \n 3 4]');
-    assert.ok(info.isLiteral);
-    assert.deepEqual(info.value, [[1, 2], [3, 4]], 'the literal is the four numbers');
+test('a Position written across continuation lines answers its numbers', () => {
+    // Deliberately green at base (a regression guard): nothing reachable builds a line break
+    // inside a value's text. The reader joins the parts of a statement with a space, so this
+    // Position's value text carries no line break, and literalInfo needs no line-break
+    // tolerance. Read end to end, the way the page reads it, the four numbers answer through
+    // positionOf.
+    const text = [
+        'classdef sample_app < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        Button',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.UIFigure.Position = [100 100 480 320];',
+        '            app.Button = uibutton(app.UIFigure);',
+        '            app.Button.Position = [30 40 ...',
+        '                100 22];',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n');
+    const m = parseComponents(sourceOf(text));
+    const button = m.controls.find((control) => control.name === 'Button');
+    const prop = button.props.find((entry) => entry.name === 'Position');
+    assert.doesNotMatch(prop.valueText, /[\r\n]/, 'the joined value text carries no line break');
+    assert.deepEqual(positionOf(button), [30, 40, 100, 22]);
 });
 
 test('the numbers answer what Number answers', () => {
