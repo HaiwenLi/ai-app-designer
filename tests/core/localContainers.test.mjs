@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
 import { parseComponents, fileTokenOf } from '../../src/core/parseComponents.mjs';
-import { rectsOf, sizeListLiteral } from '../../src/core/rectsOf.mjs';
+import { rectsOf, sizeList, sizeListLiteral } from '../../src/core/rectsOf.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
 
 // The model of the grid-idiom fixture.
@@ -276,4 +276,18 @@ test('a cell without its closing brace is not a size list', () => {
     assert.equal(broken.control, '$g', 'the entry names the control it would have gone to');
 
     assert.equal(sizeListLiteral('{25'), null, 'no closing brace anywhere in the text, no sizes');
+});
+
+test("the cell of sizes reads a transpose the way MATLAB does", () => {
+    // Ruling 5's alignment: cellSizes reads its quotes through the shared splitTopLevel, so a
+    // quote that follows a name is a transpose and not a string opener - {a', 'b'} is two
+    // parts (a' the transpose, 'b' the string), not the one part the old local scan answered.
+    // Pinned at sizeList's unowned path, the one route a cell text reaches cellSizes by
+    // without literalInfo in front of it.
+    const model = { unowned: [{ kind: 'notLiteral', text: "gMain.RowHeight = {a', 'b'};", line: 3 }] };
+    const control = { name: '$gMain', props: [] };
+    assert.deepEqual(sizeList(model, control, 'RowHeight'), [null, 'b'],
+        "a' is a transpose, so the split keeps 'b' as its own string element");
+    assert.deepEqual(sizeList({ unowned: [{ kind: 'notLiteral', text: "gMain.RowHeight = {25, '1x'};", line: 3 }] }, control, 'RowHeight'),
+        [25, '1x'], 'the plain mixed cell is unchanged');
 });

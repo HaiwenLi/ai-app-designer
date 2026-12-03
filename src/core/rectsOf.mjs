@@ -4,7 +4,7 @@ import { METRICS } from './metrics.mjs';
 import { literalInfo } from './literalInfo.mjs';
 import { drawableAreaOf as drawableOf } from './drawable.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
-import { withoutSemicolon } from './matlabLex.mjs';
+import { splitTopLevel, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * ROWS = rectsOf(MODEL, CELLS?) turns the model that parseComponents read from an app file into
@@ -520,30 +520,14 @@ export function assignedValueText(text, controlName, name) {
 // The elements of a cell's text, each through literalInfo: a number, a string, or null when
 // the element is not a literal. An element that is itself a cell or a matrix comes back as
 // its parsed value - it is none of the three a size can be, and solveGrid fails the grid.
+//
+// The split is the shared splitTopLevel of matlabLex.mjs, so the cell reads its quotes the
+// way every other reader does: a quote that follows a name is a transpose and not the start
+// of a string - ruling 5's alignment, which makes {a', 'b'} two parts (a' the transpose, 'b'
+// the string) where the old local scan read any quote as a string opener and answered one.
 function cellSizes(text) {
     const inner = text.slice(1, text.lastIndexOf('}'));
-    const parts = [];
-    let depth = 0;
-    let inString = false;
-    let start = 0;
-    for (let i = 0; i < inner.length; i += 1) {
-        const c = inner[i];
-        if (inString) {
-            if (c === '\'') {
-                if (inner[i + 1] === '\'') i += 1;
-                else inString = false;
-            }
-            continue;
-        }
-        if (c === '\'') inString = true;
-        else if (c === '{' || c === '[' || c === '(') depth += 1;
-        else if (c === '}' || c === ']' || c === ')') depth -= 1;
-        else if (c === ',' && depth === 0) {
-            parts.push(inner.slice(start, i));
-            start = i + 1;
-        }
-    }
-    parts.push(inner.slice(start));
+    const parts = splitTopLevel(inner);
     const sizes = [];
     for (const part of parts) {
         const trimmed = part.trim();
