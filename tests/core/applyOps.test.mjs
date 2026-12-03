@@ -663,3 +663,33 @@ async function readFixtureModel() {
 function sourceOf(text) {
     return readAppSource(new TextEncoder().encode(text));
 }
+
+test('the flip reads a creation line that carries the idiom and a trailing comment', () => {
+    // D2's reachable makeOp shape. The creation line carries [num2str(i) '/'] in one argument
+    // and a trailing comment. At base the whitespace-skipping scan read the idiom's closing
+    // quote as a string opener and swallowed the comment, so lineCallArgs failed on the tail
+    // and the planner refused with "no line that assigns the property Position". The
+    // whitespace-sensitive rule cuts the comment, the span scan finds the pair, and the splice
+    // keeps every other byte of the line - the idiom and the comment included.
+    const m = parseComponents(sourceOf([
+        'classdef IdiomSpliceApp < matlab.apps.AppBase',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        "            app.Label = uilabel(app.UIFigure, 'Text', [num2str(i) '/'], 'Position', [1 2 3 4]); % note",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const [op, reason] = makeOp(m, 'setProperty', 'Label', 'Position', '[5 6 7 8]');
+    assert.equal(reason, '', 'the pair is reachable once the comment is cut');
+    assert.equal(op.text,
+        "            app.Label = uilabel(app.UIFigure, 'Text', [num2str(i) '/'], 'Position', [5 6 7 8]); % note",
+        'the splice changes the one value and keeps the idiom and the comment');
+
+    const [m2, report] = applyOps(m, op);
+    assert.equal(report.applied[0], true);
+    assert.equal(m2.lines[op.line - 1], op.text);
+});

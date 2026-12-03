@@ -291,3 +291,18 @@ test("the cell of sizes reads a transpose the way MATLAB does", () => {
     assert.deepEqual(sizeList({ unowned: [{ kind: 'notLiteral', text: "gMain.RowHeight = {25, '1x'};", line: 3 }] }, control, 'RowHeight'),
         [25, '1x'], 'the plain mixed cell is unchanged');
 });
+
+test("the flip protects the comma inside a cell's quoted part", () => {
+    // D2's rectsOf pin (ruling 5, amended). In {['a'] ',b', 25} the quote after the space
+    // opens the ',b' string, so the comma inside it is content: the flip keeps it and the
+    // split is the honest TWO parts ['a'] ',b' and 25. The base's whitespace-skipping rule
+    // read that quote as a transpose and broke the string apart, answering three parts
+    // ([null, null, 25]) - the flip improves that to two. The two-part reading is what the
+    // comma splitter can say here: ['a'] ',b' is a concatenation expression (not a literal),
+    // 25 a number. The space between ['a'] and ',b' is not a comma separator, so a MATLAB
+    // cell's three-element reading is beyond this splitter (disclosed, out of scope).
+    const model = { unowned: [{ kind: 'notLiteral', text: "gMain.RowHeight = {['a'] ',b', 25};", line: 3 }] };
+    const control = { name: '$gMain', props: [] };
+    assert.deepEqual(sizeList(model, control, 'RowHeight'), [null, 25],
+        "the string's own comma stays inside it; the concatenation is not a size");
+});

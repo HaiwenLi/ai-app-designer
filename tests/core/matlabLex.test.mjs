@@ -5,7 +5,7 @@
 // declarations are prefix-tested), so the contract that moves is the function's own.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codePartOf } from '../../src/core/matlabLex.mjs';
+import { codePartOf, splitCode } from '../../src/core/matlabLex.mjs';
 
 test('the code part cuts a comment that follows a transpose quote', () => {
     // A quote after a name is a transpose and not a string opener, so the comment starts at
@@ -17,4 +17,16 @@ test('the code part cuts a comment that follows a transpose quote', () => {
     assert.equal(codePartOf("s = 'a % b';"), "s = 'a % b';",
         'a % inside a quoted string is not a comment');
     assert.equal(codePartOf('x = 1; % note'), 'x = 1; ', 'a plain comment cuts, the gap kept');
+});
+
+test('the whitespace-sensitive transpose rule leaves the green shapes alone', () => {
+    // The shapes that must not move under the D2 flip: a transpose quote immediately after a
+    // name stays code, a % inside a quoted string stays content, and an ordinary comment cuts
+    // as before.
+    assert.equal(splitCode("x = a';").code, "x = a';",
+        'a quote immediately after a name is a transpose, not a string opener');
+    const percent = splitCode("s = '50% off'; % note");
+    assert.equal(percent.code, "s = '       '; ", 'the string is still the blanked string');
+    assert.equal(percent.comment, '% note', 'a % inside the string is not the comment');
+    assert.equal(splitCode('x = 1; % note').comment, '% note', 'an ordinary comment still cuts');
 });

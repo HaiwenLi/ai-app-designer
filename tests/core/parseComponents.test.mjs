@@ -651,3 +651,33 @@ function propOf(m, controlName, propName) {
 function sourceOf(text) {
     return readAppSource(new TextEncoder().encode(text));
 }
+
+test('the transpose flip keeps the concatenation idiom out of the argument tail', () => {
+    // D2's red pin at the parser level. The whitespace-skipping transpose rule read the quote
+    // that follows the space in [num2str(i) '/'] as an operator, then entered the string scan
+    // at the string's CLOSING quote, so the call's tail leaked into the argument text: at base
+    // the Text argument read [num2str(i) '/']). MATLAB tests the character immediately before
+    // the quote, so the quote after the space opens the string, the quote after the slash
+    // closes it, and the argument text is exactly the concatenation.
+    const m = parseComponents(sourceOf([
+        'classdef IdiomArgApp < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        Label',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        "            app.Label = uilabel(app.UIFigure, 'Text', [num2str(i) '/']);",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ].join('\n')));
+
+    const label = m.controls.find((control) => control.name === 'Label');
+    const textArg = label.args.find((arg) => arg.name === 'Text');
+    assert.equal(textArg.valueText, "[num2str(i) '/']",
+        'the argument is the concatenation, not the call tail the mis-scan carried in');
+    assert.equal(textArg.isLiteral, false, 'the idiom is not a literal, as before');
+});

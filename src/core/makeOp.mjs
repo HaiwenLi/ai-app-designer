@@ -7,7 +7,7 @@ import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
-import { commentStart, isTransposeChar, isCommentLine } from './matlabLex.mjs';
+import { commentStart, isTransposeAt, isCommentLine } from './matlabLex.mjs';
 
 // True when NAME is a local container's synthetic name - '$' plus the file's variable, counted
 // on a rebind ('$gMain', '$gMain$2'). The parse never answers '$root', so a plain '$' prefix is
@@ -281,38 +281,33 @@ function spliceCreationPair(model, control, propName, valueText) {
 // The spans of the creation call's own arguments on the line CODE (without its comment
 // tail): each argument between the call's parentheses, at the commas of the call's own
 // depth - or null when the line carries no call, a bracket before it, or an unclosed one.
-// A quote starts a string unless it transposes.
+// A quote starts a string unless the character immediately before it transposes.
 function lineCallArgs(code, from) {
     const spans = [];
     let depth = 0;
-    let last = '';
     let start = -1;
     let k = from;
     while (k < code.length) {
         const c = code[k];
         if (c === "'") {
-            if (isTransposeChar(last)) {
-                last = c;
+            if (isTransposeAt(code, k)) {
                 k += 1;
                 continue;
             }
             const close = endOfString(code, k);
             if (close < 0) return null;
-            last = "'";
             k = close + 1;
             continue;
         }
         if (c === '(') {
             if (depth === 0) start = k + 1;
             depth += 1;
-            last = c;
             k += 1;
             continue;
         }
         if (c === '{' || c === '[') {
             if (depth === 0) return null;      // nothing of a creation stands before the call
             depth += 1;
-            last = c;
             k += 1;
             continue;
         }
@@ -323,25 +318,21 @@ function lineCallArgs(code, from) {
                 return spans;
             }
             depth -= 1;
-            last = c;
             k += 1;
             continue;
         }
         if (c === '}' || c === ']') {
             if (depth === 0) return null;
             depth -= 1;
-            last = c;
             k += 1;
             continue;
         }
         if (c === ',' && depth === 1) {
             spans.push({ start, end: k });
             start = k + 1;
-            last = c;
             k += 1;
             continue;
         }
-        if (c !== ' ' && c !== '\t') last = c;
         k += 1;
     }
     return null;

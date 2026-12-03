@@ -244,17 +244,18 @@ export function namedValue(tok) {
 //
 // This is the string-state rule the splitters share, in one place: inside a string a quote
 // closes it, unless it is the doubled '' escape, which stays inside; outside a string a
-// quote opens it only when the last significant character before it is not a transpose
-// character - the transpose test runs against TEXT.slice(BASE, K), so a caller that wants
-// the whole-text test passes 0 and a splitter that tests within the part it is carrying
-// passes the part's start.
+// quote opens it only when the character immediately before it is not a transpose
+// character. The test is whitespace SENSITIVE - a quote after a space opens a string even
+// when the last significant character is a name, as MATLAB reads it. That is what makes
+// the universal [num2str(i) '/'] concatenation idiom work: its quote follows a space, so
+// it opens the string, and the closing quote is the one after the slash.
 //
 // QUOTED is true when the character at K is the string state's business - a quote the
 // rules handled, or any character inside a string: the caller skips its own delimiter
 // test for it and continues at NEXT with the state INSTRINGNOW. When QUOTED is false,
 // the character is outside a string and no quote: the caller tests it and advances
 // itself.
-export function stringStep(text, k, inString, base = 0) {
+export function stringStep(text, k, inString) {
     const c = text[k];
     if (inString) {
         if (c === "'") {
@@ -264,7 +265,7 @@ export function stringStep(text, k, inString, base = 0) {
         return [k + 1, true, true];
     }
     if (c === "'") {
-        if (!isTransposeChar(lastSignificant(text.slice(base, k)))) return [k + 1, true, true];
+        if (!isTransposeAt(text, k)) return [k + 1, true, true];
         return [k + 1, false, true];
     }
     return [k, false, false];
@@ -303,9 +304,10 @@ export function readStringLiteral(text, k) {
 }
 
 // ===========================================================================
-// Split TEXT at the commas that are not inside brackets and not inside a string. The
-// transpose test runs against the part the scan is carrying, so a quote that opens a part
-// always opens a string even when the text before the part ends in a quote.
+// Split TEXT at the commas that are not inside brackets and not inside a string. A part
+// starts just after a comma (or at the start of the text), so the character immediately
+// before a part's opening quote is that comma, a space, or nothing - none of them is a
+// transpose character - and a quote that opens a part opens a string.
 //
 // Text that carries spaces only splits into no parts at all.
 export function splitTopLevel(text) {
@@ -317,7 +319,7 @@ export function splitTopLevel(text) {
     let start = 0;
     let k = 0;
     while (k < n) {
-        const [next, inStringNow, quoted] = stringStep(text, k, inString, start);
+        const [next, inStringNow, quoted] = stringStep(text, k, inString);
         if (quoted) {
             k = next;
             inString = inStringNow;
@@ -339,7 +341,9 @@ export function splitTopLevel(text) {
 }
 
 // ===========================================================================
-// True when a quote after C is a transpose and not a string.
+// True when a quote immediately after C is a transpose and not a string. The test is
+// whitespace sensitive: C is the character immediately before the quote, so a quote after
+// a space is not a transpose.
 export function isTransposeChar(c) {
     if (c === '' || c === undefined) return false;
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -348,14 +352,23 @@ export function isTransposeChar(c) {
 }
 
 // ===========================================================================
+// True when the quote at K of TEXT is a transpose and not a string opener: the transpose
+// test against the character immediately before it, never the last significant one. The
+// whitespace-sensitive rule is MATLAB's truth and the one [num2str(i) '/'] needs - the
+// quote after the space opens the string, and the quote after the slash closes it.
+export function isTransposeAt(text, k) {
+    return isTransposeChar(text[k - 1]);
+}
+
+// ===========================================================================
 /**
  * The index of the line comment '%' of TEXT, starting the scan at FROM, or -1 when the
  * line carries no comment.
  *
- * A '%' inside a quoted string is not a comment, and a quote that follows a name is a
- * transpose and not a string, so the line is scanned the way the readers scan it: the
- * quote state skips the doubled '' escape, and the transpose test goes through the last
- * significant character before the quote.
+ * A '%' inside a quoted string is not a comment, and a quote that immediately follows a
+ * name is a transpose and not a string, so the line is scanned the way the readers scan
+ * it: the quote state skips the doubled '' escape, and the transpose test asks the
+ * character immediately before the quote.
  */
 export function commentStart(text, from) {
     const n = text.length;
@@ -407,9 +420,10 @@ export function codePartOf(line) {
  * The scan is stateless. The %{ and %} block markers are carried state and stay in the caller
  * (parseComponents' scanLines); this function answers a line as it stands.
  *
- * A quote that follows a name, a number, a closer, a dot or another quote is a transpose and
- * not a string opener - the same whitespace-skipping rule the readers run today. The string
- * scan skips a doubled '' escape, and a '%' or a '...' inside a string is content, not a cut.
+ * A quote that immediately follows a name, a number, a closer, a dot or another quote is a
+ * transpose and not a string opener - the whitespace-sensitive rule MATLAB reads. The
+ * string scan skips a doubled '' escape, and a '%' or a '...' inside a string is content,
+ * not a cut.
  */
 export function splitCode(line) {
     let code = '';
@@ -430,7 +444,7 @@ export function splitCode(line) {
             break;
         }
         if (c === "'") {
-            if (isTransposeChar(lastSignificant(code))) {
+            if (isTransposeAt(line, k)) {
                 code += c;
                 rawCode += c;
                 k += 1;

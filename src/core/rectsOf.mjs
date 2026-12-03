@@ -522,9 +522,10 @@ export function assignedValueText(text, controlName, name) {
 // its parsed value - it is none of the three a size can be, and solveGrid fails the grid.
 //
 // The split is the shared splitTopLevel of matlabLex.mjs, so the cell reads its quotes the
-// way every other reader does: a quote that follows a name is a transpose and not the start
-// of a string - ruling 5's alignment, which makes {a', 'b'} two parts (a' the transpose, 'b'
-// the string) where the old local scan read any quote as a string opener and answered one.
+// way every other reader does: a quote that immediately follows a name is a transpose and not
+// the start of a string - ruling 5's alignment, which makes {a', 'b'} two parts (a' the
+// transpose, 'b' the string) where the old local scan read any quote as a string opener and
+// answered one.
 function cellSizes(text) {
     const inner = text.slice(1, text.lastIndexOf('}'));
     const parts = splitTopLevel(inner);

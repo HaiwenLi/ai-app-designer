@@ -975,8 +975,9 @@ function isLiteralString(text) {
 // ===========================================================================
 // Split TEXT at the first '=' that is not part of an operator.
 //
-// A quote that follows a name is a transpose and not the start of a string, and an '=' inside
-// brackets belongs to the brackets. The operators ==, <=, >=, ~= and != are not an assignment.
+// A quote that immediately follows a name is a transpose and not the start of a string, and an
+// '=' inside brackets belongs to the brackets. The operators ==, <=, >=, ~= and != are not an
+// assignment.
 function splitAssignment(text) {
     let lhs = '';
     let rhs = '';
