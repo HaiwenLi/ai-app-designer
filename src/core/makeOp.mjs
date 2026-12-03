@@ -1254,7 +1254,13 @@ function positionSpansContinuationLines(model, name, prop) {
         `^[ \\t]*app\\.${escapeRegExpText(name)}\\.Position[ \\t]*=[ \\t]*`
             + '\\[[^\\]]*\\][ \\t]*;.*$');
     if (oneLine.test(anchor)) return false;
-    return new RegExp('^\\[[^\\]]*\\]$').test(prop.valueText) && !anchor.includes(']');
+    // The heuristic judges the line's CODE: the reader joins a `...` before it breaks at `%`,
+    // so a trailing comment after the continuation is not part of the statement, and a `]`
+    // inside it must not read as the close bracket. The strip reuses the line scan that keeps
+    // quoted text honest (a '%' or ']' inside a string is not a comment or a bracket).
+    const comment = trailingComment(anchor);
+    const code = comment === '' ? anchor : anchor.slice(0, anchor.length - comment.length);
+    return new RegExp('^\\[[^\\]]*\\]$').test(prop.valueText) && !code.includes(']');
 }
 
 // ===========================================================================

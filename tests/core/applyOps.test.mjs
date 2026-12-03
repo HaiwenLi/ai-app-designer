@@ -607,6 +607,51 @@ test('a Position written across continuation lines refuses the position edit', (
             + 'stand on one line before it can be edited');
 });
 
+test('a continuation whose first line carries a trailing comment refuses the position edit', () => {
+    // The reader joins the statement: its scan hits the `...` before the `%`, so the comment
+    // after the continuation never breaks the join. The planner's anchor is the raw physical
+    // line, though, and that line's trailing comment may carry a `]` - a bracket in a comment
+    // is not code. At base the bracket heuristic saw that `]`, answered "not a continuation"
+    // and planned the single-line rewrite, which would leave `100 22];` behind for the syntax
+    // gate to refuse the save. The heuristic must judge the line's code.
+    const lines = CONTINUATION_LINES.slice();
+    lines[11] = '            app.Button.Position = [30 40 ... % keep [px]';
+    const m = parseComponents(sourceOf(lines.join('\n')));
+
+    const [op, reason] = makeOp(m, 'setPosition', 'Button', [10, 30, 100, 22]);
+    assert.equal(op.length, 0);
+    assert.equal(reason,
+        'the Position of Button is written across continuation lines, so it must '
+            + 'stand on one line before it can be edited');
+
+    // The same `]` in a comment on a single-line Position is not a continuation: the statement
+    // sits on one line and the edit still plans, comment preserved.
+    const single = CONTINUATION_LINES.slice();
+    single[11] = '            app.Button.Position = [30 40 100 22]; % keep [px]';
+    single.splice(12, 1);
+    const m2 = parseComponents(sourceOf(single.join('\n')));
+
+    const [plainOp, plainReason] = makeOp(m2, 'setPosition', 'Button', [10, 30, 100, 22]);
+    assert.equal(plainReason, '');
+    assert.ok(plainOp.text.endsWith('; % keep [px]'), 'the trailing comment is kept');
+});
+
+test('a single-line Position without a semicolon is not a continuation', () => {
+    // The bracket heuristic's standing skip, held by construction against the comment strip
+    // above: a closed bracketed value on one physical line, merely missing its semicolon, is
+    // still one line. The planner rewrites it to the one-line shape instead of refusing.
+    // Green at base by design - the fix must not erode it.
+    const lines = CONTINUATION_LINES.slice();
+    lines[11] = '            app.Button.Position = [30 40 100 22]';
+    lines.splice(12, 1);
+    const m = parseComponents(sourceOf(lines.join('\n')));
+
+    const [op, reason] = makeOp(m, 'setPosition', 'Button', [10, 30, 100, 22]);
+    assert.equal(reason, '');
+    assert.equal(op.line, 12);
+    assert.equal(op.text, '            app.Button.Position = [10 30 100 22];');
+});
+
 // v1's readFixtureModel: the model of the fixture app. The bytes come from the committed fixture;
 // a run that reads them is asynchronous.
 async function readFixtureModel() {
