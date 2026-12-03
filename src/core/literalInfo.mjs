@@ -3,7 +3,7 @@
 // token family it reads (readNumberToken, numberValue, namedValue) and the space steps come
 // from matlabLex. The conversion of a number answers Number(tok) when it is finite, the named
 // constants Inf and NaN by name, and anything else falls to the hand parse.
-import { readNumberToken, numberValue, skipSpace, skipSpaceAndCommas } from './matlabLex.mjs';
+import { readNumberToken, numberValue, readStringLiteral, skipSpace, skipSpaceAndCommas } from './matlabLex.mjs';
 
 /**
  * INFO = literalInfo(VALUETEXT) reads VALUETEXT, the text of a value taken from an app file,
@@ -17,8 +17,8 @@ import { readNumberToken, numberValue, skipSpace, skipSpaceAndCommas } from './m
  *              why it is not one, for example 'the value is a variable' or 'the value is a
  *              function call'.
  *
- * The accepted forms are a number, a quoted string (with '' for a quote inside it), a cell of
- * strings, a numeric vector or matrix, and true or false. Inf and NaN are numbers, not
+ * The accepted forms are a number, a quoted string (single or double quotes, with '' or ""
+ * for a quote inside it), a cell of strings, a numeric vector or matrix, and true or false. Inf and NaN are numbers, not
  * variables, so they are accepted too. Everything else is not a literal.
  *
  * Deviations from v1 (uid.literalInfo), the plan's conversions: a char row became a string, a
@@ -45,7 +45,8 @@ export function literalInfo(valueText) {
     if (text === '') return info;
 
     switch (text[0]) {
-        case '\'': {
+        case '\'':
+        case '"': {
             const [ok, value, next] = readString(text, 0);
             if (!ok) {
                 info.reason = 'the string is not closed';
@@ -110,33 +111,15 @@ export function literalInfo(valueText) {
     }
 }
 
-/**
- * Read the quoted string that starts at START of TEXT, answered as [ok, value, next].
- *
- * The string ends at the first quote that is not doubled. The value that comes back has the
- * doubled quotes turned into single ones.
- */
+// Read the quoted string that starts at START of TEXT, answered as [ok, value, next].
+//
+// A thin adapter over the shared reader (matlabLex's readStringLiteral): the quote is
+// whatever character TEXT opens with, so both quote kinds read the ONE rule - the string
+// ends at the first quote that is not doubled, and the value has the doubled quotes turned
+// into single ones. The answer keeps this module's [ok, value, next] shape.
 function readString(text, start) {
-    const n = text.length;
-    if (start >= n || text[start] !== '\'') return [false, '', start];
-    let k = start + 1;
-    let out = '';
-    for (;;) {
-        if (k >= n) return [false, '', n];
-        const c = text[k];
-        if (c === '\'') {
-            if (k + 1 < n && text[k + 1] === '\'') {
-                out += '\'';
-                k += 2;
-                continue;
-            }
-            k += 1;
-            break;
-        }
-        out += c;
-        k += 1;
-    }
-    return [true, out, k];
+    const { value, next, closed } = readStringLiteral(text, start, text[start]);
+    return [closed, value, next];
 }
 
 /**

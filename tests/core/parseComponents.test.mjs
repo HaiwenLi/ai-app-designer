@@ -653,10 +653,9 @@ function sourceOf(text) {
 }
 
 test('a double-quoted statement survives the shared scan', () => {
-    // Task DQ1's parser-level pin: the " literal rides splitCode's shared scan, so the whole
-    // statement survives with its contents intact and the % inside it is not a comment. The
-    // statement is still notLiteral here - literalInfo reading the " literal is task DQ3,
-    // which owns the end-to-end value pin.
+    // Task DQ1's parser-level pin, trued by DQ3 (design ruling Q4): the " literal rides
+    // splitCode's shared scan, and since DQ3 the value layer reads it too, so the statement
+    // lands as a property with its literal value - the end-to-end pin DQ3 owns.
     const m = parseComponents(sourceOf([
         'classdef QuoteApp < matlab.apps.AppBase',
         '    methods (Access = public)',
@@ -671,11 +670,24 @@ test('a double-quoted statement survives the shared scan', () => {
 
     const label = m.controls.find((c) => c.name === 'Label');
     const textProps = label ? label.props.filter((p) => p.name === 'Text') : [];
-    assert.equal(textProps.length, 0, 'the " literal is not a property value until DQ3');
-    assert.equal(m.unowned.length, 1, 'the statement is unowned, not dropped');
-    assert.equal(m.unowned[0].text, '            app.Label.Text = "50% done";',
-        'the statement survives the scan with its contents intact');
-    assert.equal(m.unowned[0].kind, 'notLiteral');
+    assert.equal(textProps.length, 1, 'the " literal is a property value since DQ3');
+    assert.equal(textProps[0].valueText, '"50% done"', 'the property keeps its full valueText');
+    assert.equal(textProps[0].isLiteral, true, 'the property is a literal');
+    assert.equal(textProps[0].literal, '50% done', 'the value is the text between the quotes');
+    assert.equal(m.unowned.length, 0, 'the statement is owned, not unowned');
+});
+
+test('a double-quoted literal answers the way the single-quoted one does', () => {
+    // Task DQ3's literalInfo-level pins (design ruling Q4): since DQ3 the value layer reads
+    // the " literal with the same rules as ' - "5" is a literal with the string value '5'
+    // gives, and the "" doubling inside "a""b" is one literal quote, so the value is a"b -
+    // the same RULE both kinds follow ('a''b' answers a'b by the same doubling).
+    assert.deepEqual(literalInfo('"5"'), literalInfo("'5'"));
+    assert.equal(literalInfo('"5"').isLiteral, true);
+    assert.equal(literalInfo('"5"').value, '5');
+    assert.equal(literalInfo('"a""b"').isLiteral, true);
+    assert.equal(literalInfo('"a""b"').value, 'a"b');
+    assert.equal(literalInfo("'a''b'").value, "a'b");
 });
 
 test('the transpose flip keeps the concatenation idiom out of the argument tail', () => {

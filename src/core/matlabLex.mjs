@@ -305,8 +305,8 @@ export function stringStep(text, k, inString) {
  * or the end of the text when the string never closes, and CLOSED says which. The raw interior
  * is TEXT.slice(K + 1, CLOSED ? NEXT - 1 : NEXT): this reader keeps no second copy of it.
  */
-export function readStringLiteral(text, k) {
-    return readQuoted(text, k, "'");
+export function readStringLiteral(text, k, quote = "'") {
+    return readQuoted(text, k, quote);
 }
 
 // The body READSTRINGLITERAL shares with the double-quote reader: QUOTE names the quote the
