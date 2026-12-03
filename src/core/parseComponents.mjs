@@ -4,6 +4,7 @@
 import { literalInfo } from './literalInfo.mjs';
 import { sizeListLiteral, assignedValueText } from './rectsOf.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
+import { lastSignificant, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * MODEL = parseComponents(SRC) parses the app class that SRC describes - SRC is the Source
@@ -545,21 +546,6 @@ function isTransposeChar(c) {
 }
 
 // ===========================================================================
-// The last character of TEXT that is not a space.
-function lastSignificant(text) {
-    for (let k = text.length - 1; k >= 0; k -= 1) {
-        if (!isSpaceChar(text[k])) return text[k];
-    }
-    return '';
-}
-
-// ===========================================================================
-// True when C is a space or a tab.
-function isSpaceChar(c) {
-    return c === ' ' || c === '\t';
-}
-
-// ===========================================================================
 // Group the lines of the file into statements.
 //
 // A statement is a line that carries code, together with the lines that continue it. A line
@@ -875,7 +861,7 @@ function classifyStatement(stmt, topLevel, locals) {
         return rec;
     }
     rec.name = name;
-    rec.valueText = stripSemicolon(rhs);
+    rec.valueText = withoutSemicolon(rhs);
 
     if (/^createCallbackFcn\s*\(/.test(rhs)) {
         rec.kind = 'callback';
@@ -962,7 +948,7 @@ function sizeMatrixOf(text) {
 // The text of the label is the value of the argument when it is a literal string, and the text
 // of the file when it is not.
 function axesText(argument) {
-    let text = stripSemicolon(argument.trim());
+    let text = withoutSemicolon(argument.trim());
     const info = literalInfo(text);
     if (info.isLiteral && typeof info.value === 'string') text = info.value;
     return text;
@@ -1005,12 +991,12 @@ function creationArgs(call, hasParent, type = '') {
         if (isPairs) {
             name = literalName(parts[k]);
             valueText = '';
-            if (k < parts.length - 1) valueText = stripSemicolon(parts[k + 1].trim());
+            if (k < parts.length - 1) valueText = withoutSemicolon(parts[k + 1].trim());
             paired = true;
             k += 2;
         } else {
             name = literalName(parts[k]);
-            valueText = stripSemicolon(parts[k].trim());
+            valueText = withoutSemicolon(parts[k].trim());
             paired = false;
             k += 1;
             if (styleFirst) isPairs = true;   // the style word was first; the rest are pairs
@@ -1047,14 +1033,6 @@ function literalName(text) {
 function isLiteralString(text) {
     text = text.trim();
     return text !== '' && text[0] === "'";
-}
-
-// ===========================================================================
-// Take the semicolon off the end of a value.
-function stripSemicolon(text) {
-    text = text.trim();
-    if (text !== '' && text.endsWith(';')) text = text.slice(0, -1).trim();
-    return text;
 }
 
 // ===========================================================================

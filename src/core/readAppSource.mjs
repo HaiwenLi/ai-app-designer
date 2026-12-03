@@ -3,6 +3,7 @@
 // the syntax gate is syntaxCheck, called at the end.
 import { serializeModel } from './serializeModel.mjs';
 import { syntaxCheck } from './syntaxCheck.mjs';
+import { splitLines, isCommentLine } from './matlabLex.mjs';
 
 /**
  * SRC = readAppSource(BYTES, PATH) decodes the bytes of an app file and answers a Source, a
@@ -164,42 +165,6 @@ function firstDifference(encoded, body) {
 }
 
 /**
- * Split TEXT into lines and the terminator that ended each one, answered as [lines,
- * terminators].
- *
- * The terminator of a line is the exact '\r\n' or '\n' that followed it. The last line of a
- * file that does not end with a newline gets ''. A lone '\r' is not a terminator: MATLAB on
- * this machine writes CRLF.
- *
- * The text is therefore exactly the lines joined with the terminators, which is what makes a
- * mixed-ending file survive a save. A text that ends with a newline has no empty line after
- * it: the newline is the terminator of the last line.
- */
-function splitLines(text) {
-    const lines = [];
-    const terminators = [];
-    let start = 0;
-    const n = text.length;
-    for (let k = 0; k < n; k += 1) {
-        if (text[k] === '\n') {
-            if (k > start && text[k - 1] === '\r') {
-                lines.push(text.slice(start, k - 1));
-                terminators.push('\r\n');
-            } else {
-                lines.push(text.slice(start, k));
-                terminators.push('\n');
-            }
-            start = k + 1;
-        }
-    }
-    if (start < n || lines.length === 0) {
-        lines.push(text.slice(start));
-        terminators.push('');
-    }
-    return [lines, terminators];
-}
-
-/**
  * The name on the classdef line, '' when the file has none.
  *
  * 'classdef <name> < superclass>' gives the name. A classdef with attributes, 'classdef
@@ -222,7 +187,7 @@ function classNameOf(lines) {
             inBlock = true;
             continue;
         }
-        if (line === '' || line[0] === '%') continue;
+        if (line === '' || isCommentLine(line)) continue;
         if (!line.startsWith('classdef')) continue;
         if (line.length > 8 && isvarnameChar(line[8])) continue;   // 'classdefSomething' is not the keyword
         let rest = line.slice(8).trim();

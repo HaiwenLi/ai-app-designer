@@ -7,6 +7,7 @@ import { syntaxCheck } from './syntaxCheck.mjs';
 import { solelyBoundMethods, groupMembers } from './opsSpans.mjs';
 import { rebasedPosition } from './place.mjs';
 import { positionText } from './makeOp.mjs';
+import { lastSignificant, splitLines, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * REPORT = validateSave(MODEL, PENDING, DISKBYTES) checks the save of the app file that MODEL
@@ -81,10 +82,9 @@ import { positionText } from './makeOp.mjs';
  *     line number being 1-based and 0 never being one.
  *   - a numeric row became an array of numbers and a char a string.
  *   - sameBytes (v1's isequal of two uint8 columns) and escapeRegExp (v1's
- *     regexptranslate('escape')) are helpers new in the port. v1's splitText, blockKey,
- *     countBlock, findBlock, eolName, callbackKeys, findAssignmentLine, lineOrCreation,
- *     withoutTrailingComment, isTransposeChar and lastSignificant stay local functions under
- *     their names.
+ *     regexptranslate('escape')) are helpers new in the port. v1's blockKey, countBlock,
+ *     findBlock, eolName, callbackKeys, findAssignmentLine, lineOrCreation,
+ *     withoutTrailingComment and isTransposeChar stay local functions under their names.
  *
  * Errors:
  *   ApplyFailed      applyOps refuses MODEL, which is not the object parseComponents returned.
@@ -113,7 +113,7 @@ export function validateSave(model, pending, diskBytes) {
     // --- the new text -----------------------------------------------------------
     const [model2, applyReport] = applyOps(model, live);
     const newText = serializeModel(model2);
-    const [newLines, newTerminators] = splitText(newText);
+    const [newLines, newTerminators] = splitLines(newText);
 
     // --- 2: the new text parses back into the intended result -------------------
     problems = problems.concat(
@@ -497,11 +497,7 @@ function valueOfLine(line) {
     let v = '';
     const eq = line.indexOf('=');
     if (eq === -1) return v;
-    let rest = withoutTrailingComment(line.slice(eq + 1));
-    rest = rest.trim();
-    if (rest !== '' && rest[rest.length - 1] === ';') {
-        rest = rest.slice(0, -1).trim();
-    }
+    let rest = withoutSemicolon(withoutTrailingComment(line.slice(eq + 1)));
     v = rest;
     return v;
 }
@@ -742,39 +738,6 @@ function eolName(t) {
 
 // ===========================================================================
 /**
- * Split TEXT into [lines, terminators].
- *
- * The split of readAppSource, kept line for line: a CRLF is one terminator, a lone LF is one, a
- * lone CR belongs to its line, and the last line of a text that ends with no newline carries ''.
- */
-function splitText(text) {
-    const cr = '\r';
-    const lf = '\n';
-    const lines = [];
-    const terminators = [];
-    let start = 0;
-    const n = text.length;
-    for (let k = 0; k < n; k += 1) {
-        if (text[k] === lf) {
-            if (k > start && text[k - 1] === cr) {
-                lines.push(text.slice(start, k - 1));
-                terminators.push(cr + lf);
-            } else {
-                lines.push(text.slice(start, k));
-                terminators.push(lf);
-            }
-            start = k + 1;
-        }
-    }
-    if (start < n || lines.length === 0) {
-        lines.push(text.slice(start));
-        terminators.push('');
-    }
-    return [lines, terminators];
-}
-
-// ===========================================================================
-/**
  * True when a quote after C is a transpose and not a string.
  */
 function isTransposeChar(c) {
@@ -782,17 +745,6 @@ function isTransposeChar(c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
         (c >= '0' && c <= '9') || c === '_' || c === ')' || c === ']' ||
         c === '}' || c === '.' || c === "'";
-}
-
-// ===========================================================================
-/**
- * The last character of TEXT that is not a space.
- */
-function lastSignificant(text) {
-    for (let k = text.length - 1; k >= 0; k -= 1) {
-        if (text[k] !== ' ' && text[k] !== '\t') return text[k];
-    }
-    return '';
 }
 
 // ===========================================================================

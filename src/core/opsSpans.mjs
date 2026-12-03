@@ -15,6 +15,8 @@
 // the control outside that run is a split the delete refuses (makeDeleteControl), because it
 // would dangle after the block was taken out.
 
+import { isBlankLine, isCommentLine } from './matlabLex.mjs';
+
 /**
  * SPANS = controlSpans(MODEL, NAME) answers where a control lives in the file that MODEL
  * describes: DECLARATIONLINES, the lines of the properties blocks that declare the name;
@@ -283,21 +285,6 @@ function ownedLineOf(line, name) {
     const n = escapeRegExpText(name);
     if (new RegExp(`^[ \\t]*app\\.${n}[ \\t]*\\.`).test(line)) return true;
     return new RegExp(`^[ \\t]*[A-Za-z]\\w*\\([ \\t]*app\\.${n}[ \\t]*[,)]`).test(line);
-}
-
-// ===========================================================================
-// True when the line is blank or carries spaces only.
-function isBlankLine(line) {
-    return typeof line === 'string' && line.trim() === '';
-}
-
-// ===========================================================================
-// True when the line's first text is the comment mark - a comment line directly above a
-// function line belongs to the method, the way addCallback writes it.
-function isCommentLine(line) {
-    if (typeof line !== 'string') return false;
-    const trimmed = line.trim();
-    return trimmed !== '' && trimmed[0] === '%';
 }
 
 // ===========================================================================

@@ -7,6 +7,7 @@ import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
+import { isCommentLine, lastSignificant } from './matlabLex.mjs';
 
 // True when NAME is a local container's synthetic name - '$' plus the file's variable, counted
 // on a rebind ('$gMain', '$gMain$2'). The parse never answers '$root', so a plain '$' prefix is
@@ -1041,14 +1042,6 @@ function outsideReference(lines, methodName, exclusions) {
 }
 
 // ===========================================================================
-// True when the line's first text is the comment mark.
-function isCommentLine(line) {
-    if (typeof line !== 'string') return false;
-    const trimmed = line.trim();
-    return trimmed !== '' && trimmed[0] === '%';
-}
-
-// ===========================================================================
 // The creation variant of a control, from its creation args.
 function controlVariant(control) {
     let variant = '';
@@ -1169,15 +1162,6 @@ function isTransposeChar(c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
         (c >= '0' && c <= '9') || c === '_' || c === ')' || c === ']' ||
         c === '}' || c === '.' || c === "'";
-}
-
-// ===========================================================================
-// The last character of TEXT that is not a space.
-function lastSignificant(text) {
-    for (let k = text.length - 1; k >= 0; k -= 1) {
-        if (text[k] !== ' ' && text[k] !== '\t') return text[k];
-    }
-    return '';
 }
 
 // ===========================================================================

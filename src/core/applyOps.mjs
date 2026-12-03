@@ -6,6 +6,7 @@ import {
 } from './place.mjs';
 import { positionText } from './makeOp.mjs';
 import { spansInLines, solelyBoundMethods, blockGroupInLines } from './opsSpans.mjs';
+import { isBlankLine, isCommentLine } from './matlabLex.mjs';
 
 // ===========================================================================
 // TEXT with every character a regular expression reads specially escaped - the copy of
@@ -758,7 +759,7 @@ function shiftMethods(methods, p, count) {
 function closeRequestAnchor(lines, closeLine) {
     for (let n = closeLine - 1; n >= 1; n -= 1) {
         const trimmed = lines[n - 1].trim();
-        if (trimmed === '' || trimmed.startsWith('%')) continue;
+        if (trimmed === '' || isCommentLine(trimmed)) continue;
         return n;
     }
     return -1;
@@ -846,20 +847,4 @@ function localDeleteTarget(model, names) {
     }
     const hit = set.find((name) => isLocalName(name));
     return hit === undefined ? '' : hit;
-}
-
-// ===========================================================================
-// True when the line's first text is the comment mark - the line above a removed method's
-// function line that belongs to it.
-function isCommentLine(line) {
-    if (typeof line !== 'string') return false;
-    const trimmed = line.trim();
-    return trimmed !== '' && trimmed[0] === '%';
-}
-
-// ===========================================================================
-// True when the line is blank or carries spaces only - the blank line before a removed block
-// or method that goes with the unit.
-function isBlankLine(line) {
-    return typeof line === 'string' && line.trim() === '';
 }

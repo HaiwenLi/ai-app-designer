@@ -8,6 +8,7 @@ import { rectsOf, positionOf } from './rectsOf.mjs';
 import { controlRects } from './controlRects.mjs';
 import { propertyTable } from './propertyTable.mjs';
 import { drawableAreaOf, drawableOriginOf } from './drawable.mjs';
+import { isCommentLine } from './matlabLex.mjs';
 
 // A parent whose drawable area is under this many pixels in a direction refuses the drop
 // (the shelved design's rule of 7.2: too small to hold a 20 px control).
@@ -776,7 +777,7 @@ function propertiesBlocks(lines) {
 function declarationOf(line, lineNo) {
     const code = codePartOf(line);
     const trimmed = code.trim();
-    if (trimmed === '' || trimmed.startsWith('%')) return null;
+    if (trimmed === '' || isCommentLine(trimmed)) return null;
     const hit = /^([A-Za-z]\w*)(\s+(.*))?$/.exec(trimmed);
     if (hit === null) return null;
 
@@ -929,7 +930,7 @@ function pickComponentsAnchor(lines, span) {
             anchor = showLine - 1;
             while (anchor > first) {
                 const trimmed = lines[anchor - 1].trim();
-                if (trimmed !== '' && !trimmed.startsWith('%')) break;
+                if (trimmed !== '' && !isCommentLine(trimmed)) break;
                 anchor -= 1;
             }
         }
@@ -948,7 +949,7 @@ function pickComponentsAnchor(lines, span) {
         let anchor = figureLine;
         for (let n = showLine - 1; n >= first; n -= 1) {
             const trimmed = lines[n - 1].trim();
-            if (trimmed === '' || trimmed.startsWith('%')) continue;
+            if (trimmed === '' || isCommentLine(trimmed)) continue;
             const hit = OWN_ASSIGNMENT.exec(lines[n - 1]);
             if (hit !== null && hit[1] === figureName) anchor = n;
             break;

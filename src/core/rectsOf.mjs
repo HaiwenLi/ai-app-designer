@@ -4,6 +4,7 @@ import { METRICS } from './metrics.mjs';
 import { literalInfo } from './literalInfo.mjs';
 import { drawableAreaOf as drawableOf } from './drawable.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
+import { withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * ROWS = rectsOf(MODEL, CELLS?) turns the model that parseComponents read from an app file into
@@ -506,8 +507,7 @@ export function assignedValueText(text, controlName, name) {
             let k = 0;
             while (k < rest.length && (rest[k] === ' ' || rest[k] === '\t')) k += 1;
             if (rest[k] === '=' && rest[k + 1] !== '=') {
-                let value = rest.slice(k + 1).trim();
-                if (value.endsWith(';')) value = value.slice(0, -1).trim();
+                let value = withoutSemicolon(rest.slice(k + 1));
                 if (value !== '') return value;
             }
         }
