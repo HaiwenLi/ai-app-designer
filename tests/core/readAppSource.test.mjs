@@ -267,6 +267,37 @@ test('ignores a classdef inside a block comment', () => {
     assert.equal(src.className, 'RealApp', 'a classdef inside a comment is not a class');
 });
 
+test('reads the class name below a banner that is not a lone marker', () => {
+    // The D1 alignment: a block comment opens only on the lone %{. The lenient v1 rule treated
+    // '%{ a note' as an opener and swallowed the classdef, so the file reported no class at all
+    // (the server's ClassMismatch on /api/new; MATLAB and the syntax gate read a comment line).
+    const text = '%{ a note\nclassdef Banner1 < matlab.apps.AppBase\nend\n';
+    const file = bytes(text);
+
+    const src = readAppSource(file);
+
+    assert.equal(src.className, 'Banner1', 'the banner is a comment line, the classdef below it is the class');
+});
+
+test('a crowded closer stays inside its block comment', () => {
+    // The sibling shape: the lenient rule CLOSED on '%} trailing'; the lone-line rule stays
+    // inside until the marker that stands alone. Base read 'RealApp' - the classdef that is
+    // inside the block comment; the truth is the class after the lone %}.
+    const text = '%{\n' +
+        'classdef StillComment\n' +
+        '%} trailing\n' +
+        'classdef RealApp < matlab.apps.AppBase\n' +
+        'end\n' +
+        '%}\n' +
+        'classdef FinalApp < matlab.apps.AppBase\n' +
+        'end\n';
+    const file = bytes(text);
+
+    const src = readAppSource(file);
+
+    assert.equal(src.className, 'FinalApp', 'the crowded closer closes nothing, the lone marker does');
+});
+
 test('the fingerprint is the SHA-256 of the bytes, in lowercase hex', async () => {
     assert.equal(await fingerprint(new TextEncoder().encode('abc')),
         'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');

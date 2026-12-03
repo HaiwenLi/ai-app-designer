@@ -495,6 +495,23 @@ test('a new file is written for an uppercase .M when the stem matches', async (t
     assert.deepEqual([...(await fs.readFile(target))], [...blankAppBytes('Upper')]);
 });
 
+test('a new file opens under a banner that is not a lone marker', async (t) => {
+    // The D1 alignment at the server path: '%{ a note' is a comment line, so the reader answers
+    // the class name and the stem matches. At base the lenient marker rule swallowed the
+    // classdef, the name was '', and this same request was refused ClassMismatch.
+    const folder = await tempFolder(t);
+    const server = await serverOn(t, { dialogScript: DIALOG_STUB });
+    const target = path.join(folder, 'Banner1.m');
+    const ticket = await dialogTicket(t, server, 'save', target);
+    const content = Buffer.concat([Buffer.from('%{ a note\r\n'), Buffer.from(blankAppBytes('Banner1'))]);
+
+    const response = await post(server, '/api/new',
+        { ticket, bytes: content.toString('base64') });
+
+    assert.equal(response.status, 200, 'the class name below the banner is read');
+    assert.deepEqual([...(await fs.readFile(target))], [...content], 'the file is written as sent');
+});
+
 test('a new file refuses a relative path', async (t) => {
     const server = await serverOn(t);
 

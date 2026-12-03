@@ -97,6 +97,27 @@ export function isCommentLine(line) {
 }
 
 // ===========================================================================
+/**
+ * The %{ %} block-comment role LINE carries: 'open' for a line that holds '%{' alone,
+ * 'close' for a line that holds '%}' alone, 'inside' for a marker with text after it, and
+ * 'none' for every other line.
+ *
+ * MATLAB opens and closes a block comment only on the lone marker, whitespace apart. A
+ * marker that carries text after it is an ordinary comment line and changes no state;
+ * 'inside' names that line because the marker stands inside a longer line. The lenient v1
+ * rule read such a line as a marker instead, so a '%{ note' banner swallowed everything
+ * after it and '%} trailing' ended a block the scanner was still inside.
+ */
+export function blockMarkerOf(line) {
+    if (typeof line !== 'string') return 'none';
+    const trimmed = line.trim();
+    const head = trimmed.slice(0, 2);
+    if (head !== '%{' && head !== '%}') return 'none';
+    if (trimmed.length > 2) return 'inside';
+    return head === '%{' ? 'open' : 'close';
+}
+
+// ===========================================================================
 // Take the semicolon off the end of a value.
 export function withoutSemicolon(text) {
     text = text.trim();

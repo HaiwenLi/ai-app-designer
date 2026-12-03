@@ -3,7 +3,7 @@
 // the syntax gate is syntaxCheck, called at the end.
 import { serializeModel } from './serializeModel.mjs';
 import { syntaxCheck } from './syntaxCheck.mjs';
-import { splitLines, isCommentLine } from './matlabLex.mjs';
+import { splitLines, isCommentLine, blockMarkerOf } from './matlabLex.mjs';
 
 /**
  * SRC = readAppSource(BYTES, PATH) decodes the bytes of an app file and answers a Source, a
@@ -172,18 +172,21 @@ function firstDifference(encoded, body) {
  *
  * A line comment and a block comment are skipped: a classdef inside a comment is not a class,
  * and naming the temporary file of the syntax check after it would hand a wrong class name to
- * the rest of the tool.
+ * the rest of the tool. A block comment opens and closes only on the lone %{ and %} markers
+ * (matlabLex's blockMarkerOf, the rule MATLAB and the syntax gate read), so a '%{ note' banner
+ * is a comment line and the classdef below it is still the class.
  */
 function classNameOf(lines) {
     let name = '';
     let inBlock = false;
     for (const candidate of lines) {
         const line = candidate.trim();
+        const marker = blockMarkerOf(candidate);
         if (inBlock) {
-            if (line.startsWith('%}')) inBlock = false;
+            if (marker === 'close') inBlock = false;
             continue;
         }
-        if (line.startsWith('%{')) {
+        if (marker === 'open') {
             inBlock = true;
             continue;
         }
