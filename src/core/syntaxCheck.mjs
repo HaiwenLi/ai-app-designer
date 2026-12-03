@@ -1,6 +1,7 @@
 // The tool's own syntax gate: no node: import, no DOM, and nothing of a file's text is ever
 // evaluated - the text is only read, token by token.
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
+import { splitCode } from './matlabLex.mjs';
 
 /**
  * [OK, MESSAGES] = syntaxCheck(TEXT) gates a text before anything is done with the file that
@@ -26,7 +27,8 @@ import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
  * brackets stay open across it.
  *
  * The tokenizer that v1 left to MATLAB's CHECKCODE is part of the check here: strings in
- * single quotes ('' inside is the quote itself) and in double quotes ("" and \" likewise; a
+ * single quotes ('' inside is the quote itself) and in double quotes ("" inside is the quote
+ * itself; the backslash is a literal character, as MATLAB reads it; a
  * single quote that immediately follows a name, a number, ), ] } . ' or a closing double
  * quote is the transpose operator, not a string), an unterminated string, an unterminated %{
  * block comment, and the balance of (), [] and {} counted across the whole text.
@@ -46,8 +48,8 @@ import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
  * that, whitespace apart: v1 opened a block on any line that began with %{, so a line '%{ a
  * note' swallowed the rest of the file, where MATLAB reads it as a line comment. The class
  * blocks open only under the rule above: v1 counted properties anywhere, and refused a file
- * MATLAB runs. The backslash escape of a double-quoted string is read here, where v1's
- * checkcode read it. A function block that is never closed is not a complaint: a function file may
+ * MATLAB runs. The backslash of a double-quoted string is a literal character, as MATLAB
+ * reads it - no escape is recognized here. A function block that is never closed is not a complaint: a function file may
  * end without its final 'end', and in a classdef file
  * the unclosed methods or classdef around it is reported (v1 reported every unclosed block;
  * its own balance check refused a legal function file, a verdict checkcode never corrected
@@ -180,68 +182,19 @@ function opensBlockHere(tok, prev, openKw) {
  * [CODE, UNTERMINATED].
  *
  * The keywords of the line are visible in CODE and nothing that stands inside a quoted
- * string is: 'for' inside 'wait for me' must not open a block. A single quote that immediately
- * follows a name, a bracket or a dot is a transpose and not a string; after a space or an
- * operator it starts a string. A double quote is always a string, and inside one the character
- * after a backslash is part of the string. A line
+ * string is: 'for' inside 'wait for me' must not open a block. The line is read by the
+ * shared lexical layer (matlabLex splitCode): a single quote that immediately follows a
+ * name, a bracket or a dot is a transpose and not a string; after a space or an operator
+ * it starts a string. A double quote is always a string, the doubled quote is the quote
+ * itself, and the backslash is a literal character. A line
  * comment cuts the line at its '%'; a %{ block comment is handled by balanceOf; the '...' of a
  * continuation comments out the rest of its line. An unterminated string swallows the rest of
  * the line, as the string does in MATLAB, and UNTERMINATED is true then - checkcode's STRIN,
- * which balanceOf reports with the line of the string.
+ * which balanceOf reports with the line of the string. splitCode appends a synthetic closing
+ * quote to an unterminated string's code; the contract here carries none, so the adapter
+ * drops it.
  */
 function stripLine(line) {
-    let code = '';
-    const n = line.length;
-    let k = 0;
-    while (k < n) {
-        const c = line[k];
-        if (c === '%') break;
-        if (c === '.' && k + 2 < n && line[k + 1] === '.' && line[k + 2] === '.') break;
-        if (c === "'" || c === '"') {
-            if (c === "'" && k > 0 && isTransposeChar(line[k - 1])) {
-                code += c;
-                k += 1;
-                continue;
-            }
-            code += c;
-            k += 1;
-            let closed = false;
-            while (k < n) {
-                if (c === '"' && line[k] === '\\' && k + 1 < n) {
-                    code += ' ';   // \" or \\ inside is the escaped character itself
-                    k += 2;
-                    continue;
-                }
-                if (line[k] === c) {
-                    if (k + 1 < n && line[k + 1] === c) {
-                        code += ' ';   // '' or "" inside is the quote itself
-                        k += 2;
-                        continue;
-                    }
-                    code += c;
-                    k += 1;
-                    closed = true;
-                    break;
-                }
-                code += ' ';
-                k += 1;
-            }
-            if (!closed) return [code, true];   // an unterminated string: the rest of the line is string
-            continue;
-        }
-        code += c;
-        k += 1;
-    }
-    return [code, false];
-}
-
-/**
- * ISTRANSPOSECHAR  True when a single quote immediately after C is a transpose and not a
- * string - after a name, a number, a closer, a dot, another quote, or a closing double quote.
- */
-function isTransposeChar(c) {
-    if (c === '') return false;
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c === '_' || c === ')' || c === ']' ||
-        c === '}' || c === '.' || c === "'" || c === '"';
+    const { code, unterminated } = splitCode(line);
+    return [unterminated ? code.slice(0, -1) : code, unterminated];
 }
