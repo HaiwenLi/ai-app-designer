@@ -645,10 +645,12 @@ function dropRecordsOfSet(ctx, set) {
 // ===========================================================================
 // The reparent at the press (design 7.4): planned with makeReparentControl on the file
 // as opened, replay-checked, joined under `reparent:<name>` - a further reparent of the
-// same control replaces the pending one (the newest parent wins; the op keeps its place
-// in the pending order). The parent is '' or '$root' for the figure; the op carries ''.
-// A reparent of a DRAFT folds into its placement op. A Position record the control
-// already carries migrates behind the op, its value kept in the OLD parent's frame.
+// same control replaces the pending one (the newest parent wins). The parent is '' or
+// '$root' for the figure; the op carries ''. A reparent of a DRAFT folds into its
+// placement op. A Position record the control already carries migrates behind the op,
+// re-expressed into the new parent's frame - from the frame it was last expressed in
+// (the opened parent's, or the replaced op's target when it is being replaced) - and the
+// refusal leaves the pending set and its values as they were.
 export function applyReparentControl(ctx, edit) {
     if (ctx.opened() === null) return { ok: false, why: 'no file is open', change: null };
     if (typeof edit.name !== 'string' || edit.name === '' || typeof edit.parent !== 'string') {
@@ -674,28 +676,40 @@ export function applyReparentControl(ctx, edit) {
     const [op, reason] = makeReparentControl(ctx.opened().model, name, parent);
     if (op === null) return { ok: false, why: reason, change: null };
 
-    // a Position record the control already carries migrates behind the op: the op
-    // rewrites the Position line, so the record re-anchors on the line the op writes
+    // A Position record the control already carries migrates behind the op: the op
+    // rewrites the Position line, so the record re-anchors on the line the op writes.
+    // The record's value stands in the frame it was last expressed in: the opened
+    // parent's for a plain record, the REPLACED reparent's target for one that op has
+    // already migrated or folded (a record under this key exists beside a pending
+    // reparent only once that op expressed it in its target's frame).
     const key = `${name}:Position`;
+    const replaced = pendingReparentOf(ctx, name);
     const existing = ctx.pending.get(key);
     let record = null;
-    let value = null;
+    let migratedValue = null;
     if (existing !== undefined && existing.kind === 'setPosition') {
-        value = ctx.recordValues.has(key)
+        const source = ctx.recordValues.has(key)
             ? ctx.recordValues.get(key)
             : openedValue(ctx.opened().model, { control: name }, 'Position');
-        const built = buildReparentFoldRecord(ctx, op, value);
+        const built = buildReparentFoldRecord(ctx, op, source, false,
+            replaced === null ? undefined : replaced.parent);
         if (built.ok !== true) return { ok: false, why: built.why, change: null };
         record = built.record;
-        ctx.pending.delete(key);
-        ctx.recordValues.delete(key);
+        migratedValue = built.value;
     }
 
-    const ops = [...ctx.pending.values(), op];
-    if (record !== null) ops.push(record);
+    // The trial replays the NEW op in the pending set's place: the replaced reparent op
+    // (this op's key) and the migrating record leave the composition, so the new op is
+    // planned against the lines the replaced op has not rewritten yet. The commit below
+    // writes the same order the trial reads: the other records, the new op, the record.
+    const ops = reparentTrialOps(ctx, pendingKeyOf(op), key, op, record);
     const [, report] = applyOps(ctx.opened().model, ops);
-    if (report.applied[ops.length - 1] !== true) {
-        const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
+    const opIndex = ops.length - (record === null ? 1 : 2);
+    if (report.applied[opIndex] !== true
+            || (record !== null && report.applied[ops.length - 1] !== true)) {
+        const skipped = report.skipped.find((entry) => entry.opIndex === opIndex + 1)
+            ?? report.skipped.find((entry) => entry.opIndex === ops.length)
+            ?? report.skipped[0];
         return {
             ok: false,
             why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
@@ -703,15 +717,44 @@ export function applyReparentControl(ctx, edit) {
         };
     }
 
-    ctx.pending.set(pendingKeyOf(op), op);
-    if (record !== null) {
-        ctx.pending.set(key, record);
-        ctx.recordValues.set(key, value);
-    }
+    // the record's numbers and its bookkeeping agree in the new parent's frame
+    commitReparentOps(ctx, pendingKeyOf(op), key, op, record);
+    if (record !== null) ctx.recordValues.set(key, migratedValue);
     ctx.undoStack.length = 0;
     ctx.redoStack.length = 0;
     ctx.currentVersion = -1;
     return { ok: true, why: '', change: null };
+}
+
+// The ops the replacement's trial replays: the pending records in their order, without
+// the replaced reparent op (its key is this op's) and without the record the migration
+// re-anchors (only when there is one to migrate), then the new op and the migrated record.
+function reparentTrialOps(ctx, opKey, recordKey, op, record) {
+    const ops = [];
+    for (const [pendingKey, pendingOp] of ctx.pending) {
+        if (pendingKey === opKey) continue;
+        if (record !== null && pendingKey === recordKey) continue;
+        ops.push(pendingOp);
+    }
+    ops.push(op);
+    if (record !== null) ops.push(record);
+    return ops;
+}
+
+// The commit of a successful replacement: the pending set in the order the trial replayed,
+// the new op under the replaced op's key and the migrated record under its own. The record's
+// value is the caller's (it stands in the new frame); a plain replacement leaves it alone.
+function commitReparentOps(ctx, opKey, recordKey, op, record) {
+    const migrated = new Map();
+    for (const [pendingKey, pendingOp] of ctx.pending) {
+        if (pendingKey === opKey) continue;
+        if (record !== null && pendingKey === recordKey) continue;
+        migrated.set(pendingKey, pendingOp);
+    }
+    migrated.set(opKey, op);
+    if (record !== null) migrated.set(recordKey, record);
+    ctx.pending.clear();
+    for (const [pendingKey, pendingOp] of migrated) ctx.pending.set(pendingKey, pendingOp);
 }
 
 // A reparent of a DRAFT folds into its placement op (design 7.4): the op's parent and
@@ -791,12 +834,12 @@ export function applyReorderControl(ctx, edit) {
 // text writes VALUE. ALREADY_IN_NEW_FRAME marks the fold of an edit pressed while the
 // reparent is pending - filePositionOf converted it through the current layout, so the
 // value stands in the NEW parent's frame and lands as it is (review-fixes ruling 2).
-// Without it - a Position record that predates the reparent, migrating behind the op -
-// the value stands in the OLD parent's frame, the frame every drag produced and every
-// undo wrote back there, and it re-expresses through the old parent's drawable origin.
-// The replay order [op, record] then lands the drag, whichever of the two was pressed
-// first.
-function buildReparentFoldRecord(ctx, op, value, alreadyInNewFrame) {
+// Otherwise the value stands in the frame SOURCE_PARENT names: the replaced reparent's
+// target for a record that op already expressed there, or - without SOURCE_PARENT - the
+// opened parent's frame, the frame every drag produced and every undo wrote back there.
+// The answer carries VALUE re-expressed in the new parent's frame (the same numbers the
+// record's text writes), so the caller's recordValues agree with the record.
+function buildReparentFoldRecord(ctx, op, value, alreadyInNewFrame, sourceParent) {
     if (!Array.isArray(value) || value.length !== 4
             || !value.every((number) => typeof number === 'number' && Number.isFinite(number))) {
         return { ok: false, why: 'a position must be four numbers in the parent\'s frame' };
@@ -819,16 +862,11 @@ function buildReparentFoldRecord(ctx, op, value, alreadyInNewFrame) {
     if (alreadyInNewFrame) {
         moved = value.slice();
     } else {
-        // the record's value, through the old parent's drawable origin, into the new frame
-        const ownParent = control.parent === '$root' ? '' : control.parent;
-        const [oldX, oldY] = originOfParent(ctx.opened().model, ownParent);
-        const [newX, newY] = originOfParent(ctx.opened().model, op.parent);
-        moved = [
-            (oldX + value[0]) - newX,
-            (oldY + value[1]) - newY,
-            value[2],
-            value[3],
-        ];
+        // the record's value, through the frame it stands in, into the new parent's frame
+        const ownParent = typeof sourceParent === 'string'
+            ? sourceParent
+            : (control.parent === '$root' ? '' : control.parent);
+        moved = positionBetweenFrames(ctx.opened().model, ownParent, op.parent, value);
     }
     return {
         ok: true,
@@ -840,6 +878,7 @@ function buildReparentFoldRecord(ctx, op, value, alreadyInNewFrame) {
             expect,
             text: openedText.replace(pattern, `$1${positionText(moved)}$2`),
         },
+        value: moved,
     };
 }
 
@@ -850,11 +889,12 @@ function buildReparentFoldRecord(ctx, op, value, alreadyInNewFrame) {
 // there. A drag back onto the opened position removes the record: the reparent alone
 // stands - and the edit still answers the change it made, so the step stays undoable.
 // The record joins at the end of the pending order, behind the op it folds into.
+// The as-opened comparison and the step's before-value both stand in the pending op's
+// parent's frame: the opened value is rebased there first (the edit's value already
+// stands there), so the snap-back fires at the true physical spot and the undo of a
+// folded drag writes numbers the record's line can hold.
 function foldIntoReparent(ctx, op, edit, prop) {
     const key = `${op.name}:Position`;
-    const value = ctx.recordValues.has(key)
-        ? ctx.recordValues.get(key)
-        : openedValue(ctx.opened().model, { control: edit.control }, prop);
     const built = buildReparentFoldRecord(ctx, op, edit.value, true);
     if (built.ok !== true) return { ok: false, why: built.why, change: null };
 
@@ -872,19 +912,49 @@ function foldIntoReparent(ctx, op, edit, prop) {
         };
     }
 
-    const before = valueBefore(ctx, key, edit, prop);
+    const openedHere = openedPositionInParentFrame(ctx, op);
+    const before = ctx.recordValues.has(key)
+        ? ctx.recordValues.get(key)
+        : openedHere;
     const after = valueWritten(edit, prop);
     const change = sameValue(before, after)
         ? null
         : { key, kind: 'setPosition', control: edit.control, prop, before, after };
     ctx.pending.delete(key);
-    if (leavesPropertyAsOpened(ctx.opened().model, edit, prop)) {
+    if (sameValue(openedHere, after)) {
         ctx.recordValues.delete(key);
         return { ok: true, why: '', change };
     }
     ctx.pending.set(key, built.record);
     ctx.recordValues.set(key, after);
     return { ok: true, why: '', change };
+}
+
+// The opened Position of OP's control re-expressed in the pending op's parent's frame -
+// the edit's frame at the fold (filePositionOf converted the drag through the current
+// layout). null when the opened model holds no Position for the control.
+function openedPositionInParentFrame(ctx, op) {
+    const model = ctx.opened().model;
+    const control = model.controls.find((entry) => entry.name === op.name);
+    if (control === undefined) return null;
+    const opened = openedValue(model, { control: op.name }, 'Position');
+    if (opened === null) return null;
+    const ownParent = control.parent === '$root' ? '' : control.parent;
+    return positionBetweenFrames(model, ownParent, op.parent, opened);
+}
+
+// VALUE (a [x y w h] Position) re-expressed from the drawable frame of FROM_PARENT into
+// the drawable frame of TO_PARENT - the same through-the-root arithmetic rebasedPosition
+// states, with the four numbers' size carried through unchanged.
+function positionBetweenFrames(model, fromParent, toParent, value) {
+    const [oldX, oldY] = originOfParent(model, fromParent);
+    const [newX, newY] = originOfParent(model, toParent);
+    return [
+        (oldX + value[0]) - newX,
+        (oldY + value[1]) - newY,
+        value[2],
+        value[3],
+    ];
 }
 
 // The rewrite pattern of a control's Position line - the shape applyOps's reparentControl

@@ -279,6 +279,50 @@ const TWO_PANEL_LINES = [
     '',
 ];
 
+// A three-panel app for the reparent replacement: Btn opens in PanelA and can be dropped
+// on PanelB or PanelC. PanelA [20 20], PanelB [240 20], PanelC [400 20] - their drawable
+// origins [21 21], [241 21], [401 21]; Btn opens at [30 30] = absolute [51 51].
+const THREE_PANEL_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        PanelA',
+    '        PanelB',
+    '        PanelC',
+    '        Btn',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    '',
+    '            % Create UIFigure',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 640 320];',
+    '',
+    '            % Create PanelA',
+    '            app.PanelA = uipanel(app.UIFigure);',
+    '            app.PanelA.Position = [20 20 200 260];',
+    '',
+    '            % Create PanelB',
+    '            app.PanelB = uipanel(app.UIFigure);',
+    '            app.PanelB.Position = [240 20 200 260];',
+    '',
+    '            % Create PanelC',
+    '            app.PanelC = uipanel(app.UIFigure);',
+    '            app.PanelC.Position = [400 20 200 260];',
+    '',
+    '            % Create Btn',
+    '            app.Btn = uibutton(app.PanelA);',
+    '            app.Btn.Position = [30 30 100 22];',
+    '        end',
+    '',
+    '    end',
+    'end',
+    '',
+];
+
 function encode(lines) {
     return new TextEncoder().encode(lines.join('\n'));
 }
@@ -479,8 +523,10 @@ test('a drag after a pending reparent folds without a second conversion', () => 
 test('a snap-back to the opened position keeps a history step, and its undo restores the record', () => {
     // Review P2: the snap-back removes the folded record and the property returns to the
     // opened value - and the edit still answers the change it made, so a step exists and
-    // the move is undoable. At base it answers change null: no step, and the folded
-    // drag's own undo step becomes a no-op.
+    // the move is undoable. The sentinel is the opened spot expressed in PanelB's frame
+    // ([-190 30] = absolute [51 51], the cross-review fix round's honest frame): the fold
+    // compares the edit against the opened value rebased into the pending op's parent's
+    // frame, not against the opened model's own PanelA numbers.
     const bytes = encode(TWO_PANEL_LINES);
     const session = openedSession(bytes);
     assert.deepEqual(session.reparentControl('Btn', 'PanelB'), { ok: true });
@@ -491,9 +537,9 @@ test('a snap-back to the opened position keeps a history step, and its undo rest
         { ok: true });
     assert.deepEqual([...session.pending.keys()], ['reparent:Btn', 'Btn:Position']);
 
-    // the snap-back: the four numbers the file had when opened
+    // the snap-back: the opened spot in the pending op's parent's frame
     assert.deepEqual(
-        session.applyEdit({ kind: 'setPosition', control: 'Btn', value: [30, 30, 100, 22] }),
+        session.applyEdit({ kind: 'setPosition', control: 'Btn', value: [-190, 30, 100, 22] }),
         { ok: true });
     assert.deepEqual([...session.pending.keys()], ['reparent:Btn'],
         'the snap-back removes the folded record');
@@ -509,6 +555,131 @@ test('a snap-back to the opened position keeps a history step, and its undo rest
     assert.deepEqual(session.redo(), { ok: true });
     assert.deepEqual([...session.pending.keys()], ['reparent:Btn'],
         'the redo makes the snap-back again');
+});
+
+// ===========================================================================
+// The reparent replacement flow (the cross-review fix round): a second drop REPLACES
+// the pending reparent, its record migrates from the replaced op's target frame, and a
+// refusal leaves the pending maps as they were.
+
+test('a plain second reparent replaces the pending one', () => {
+    // P1: the trial must compose the new op alone, not the replaced op beside it - the
+    // old op rewrites the creation line first and the new op's expect would not match.
+    const session = openedSession(encode(THREE_PANEL_LINES));
+    assert.deepEqual(session.reparentControl('Btn', 'PanelB'), { ok: true });
+
+    assert.deepEqual(session.reparentControl('Btn', 'PanelC'), { ok: true },
+        'the second drop replaces the pending reparent');
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn']);
+
+    const text = textOf(session, [...session.pending.values()]);
+    assert.ok(text.includes('app.Btn = uibutton(app.PanelC);'), text);
+    assert.ok(text.includes('app.Btn.Position = [-350 30 100 22];'), text,
+        'the opened absolute spot [51 51] in PanelC\'s frame');
+});
+
+test('a folded second reparent rebases the record from the replaced target frame', () => {
+    // P2: the folded record's numbers stand in PanelB's frame once the first reparent is
+    // pending, so the replacement rebases them from PanelB, not from the opened PanelA.
+    // The drag to B-frame [-180 40] is absolute [61 61]; in PanelC's frame that is
+    // [-340 40]. recordValues agrees in the new frame (the pendingEdits value below).
+    const session = openedSession(encode(THREE_PANEL_LINES));
+    assert.deepEqual(session.reparentControl('Btn', 'PanelB'), { ok: true });
+    assert.deepEqual(
+        session.applyEdit({ kind: 'setPosition', control: 'Btn', value: [-180, 40, 100, 22] }),
+        { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn', 'Btn:Position']);
+
+    assert.deepEqual(session.reparentControl('Btn', 'PanelC'), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn', 'Btn:Position']);
+
+    const text = textOf(session, [...session.pending.values()]);
+    assert.ok(text.includes('app.Btn = uibutton(app.PanelC);'), text);
+    assert.ok(text.includes('app.Btn.Position = [-340 40 100 22];'), text,
+        'the drag lands where the user released it');
+    assert.deepEqual(
+        session.pendingEdits().find((entry) => entry.control === 'Btn'
+            && entry.prop === 'Position').value,
+        [-340, 40, 100, 22], 'recordValues stands in the new frame');
+
+    // a third drop threads the frame again, PanelC's -> PanelB's: the same drag lands
+    assert.deepEqual(session.reparentControl('Btn', 'PanelB'), { ok: true });
+    const third = textOf(session, [...session.pending.values()]);
+    assert.ok(third.includes('app.Btn = uibutton(app.PanelB);'), third);
+    assert.ok(third.includes('app.Btn.Position = [-180 40 100 22];'), third,
+        'the record reads the frame the last migration left it in');
+});
+
+test('the snap-back fires at the honest opened spot', () => {
+    // P3: the fold's as-opened comparison uses the opened value rebased into the pending
+    // op's parent's frame. [-190 30] is the true opened spot in PanelB's frame (absolute
+    // [51 51]); at base the A-frame numbers remove the record instead of this one.
+    const session = openedSession(encode(THREE_PANEL_LINES));
+    assert.deepEqual(session.reparentControl('Btn', 'PanelB'), { ok: true });
+    assert.deepEqual(
+        session.applyEdit({ kind: 'setPosition', control: 'Btn', value: [-180, 40, 100, 22] }),
+        { ok: true });
+
+    assert.deepEqual(
+        session.applyEdit({ kind: 'setPosition', control: 'Btn', value: [-190, 30, 100, 22] }),
+        { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn'],
+        'the honest snap-back removes the record');
+    assert.equal(session.state().canUndo, true, 'the snap-back took a step of its own');
+
+    assert.deepEqual(session.undo(), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn', 'Btn:Position'],
+        'the undo restores the folded record');
+    const record = session.pending.get('Btn:Position');
+    assert.ok(record.text.includes('app.Btn.Position = [-180 40 100 22];'), record.text);
+    assert.deepEqual(session.redo(), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn'],
+        'the redo makes the snap-back again');
+});
+
+test('a refused replacement leaves the pending maps byte-identical', () => {
+    // P4: the pending delete of PanelC makes the replacement's replay refuse at the plan
+    // stage (the parent is gone from the replayed lines). At base the record and its value
+    // were deleted before the trial and never restored; the fix must not touch them.
+    const session = openedSession(encode(THREE_PANEL_LINES));
+    assert.deepEqual(session.reparentControl('Btn', 'PanelB'), { ok: true });
+    assert.deepEqual(
+        session.applyEdit({ kind: 'setPosition', control: 'Btn', value: [-180, 40, 100, 22] }),
+        { ok: true });
+    assert.deepEqual(session.deleteControl(['PanelC']), { ok: true });
+    assert.deepEqual([...session.pending.keys()],
+        ['reparent:Btn', 'Btn:Position', 'delete:PanelC']);
+
+    const recordBefore = session.pending.get('Btn:Position');
+    const editsBefore = session.pendingEdits();
+    const answer = session.reparentControl('Btn', 'PanelC');
+    assert.equal(answer.ok, false, 'a reparent into a pending-deleted parent refuses');
+    assert.equal(session.pending.get('Btn:Position'), recordBefore,
+        'the refusal leaves the folded record, the very object');
+    assert.deepEqual([...session.pending.keys()],
+        ['reparent:Btn', 'Btn:Position', 'delete:PanelC'],
+        'the refusal leaves the pending map byte-identical');
+    assert.deepEqual(session.pendingEdits(), editsBefore,
+        'the refusal leaves recordValues byte-identical');
+});
+
+test('undoing the first folded drag removes the record and stands at the opened spot', () => {
+    // P5 (regression guard): green at base through the frame-confused comparison; after
+    // the fix it holds by construction - the step's before-value is the opened value in
+    // the pending op's frame, so the undo's comparison removes the record honestly.
+    const session = openedSession(encode(THREE_PANEL_LINES));
+    assert.deepEqual(session.reparentControl('Btn', 'PanelB'), { ok: true });
+    assert.deepEqual(
+        session.applyEdit({ kind: 'setPosition', control: 'Btn', value: [50, 60, 100, 22] }),
+        { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn', 'Btn:Position']);
+
+    assert.deepEqual(session.undo(), { ok: true });
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn'],
+        'the undo of the first folded drag removes the record');
+    const text = textOf(session, [...session.pending.values()]);
+    assert.ok(text.includes('app.Btn.Position = [-190 30 100 22];'), text,
+        'PanelB frame [-190 30] is the opened absolute spot [51 51]');
 });
 
 test('a reload replays records and structural entries in order, equal to a no-reload apply', async () => {
