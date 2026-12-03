@@ -649,6 +649,42 @@ test('an edit of a prop that shares its line with another statement refuses', ()
             + 'stand on its own line before it can be edited');
 });
 
+// The shared-line Position app: the Position and the Text on ONE line, both parts owned -
+// the shape the fix round's setPosition and reparent refusals protect.
+const SHARED_POSITION_APP = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        Panel',
+    '        Btn',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.Panel = uipanel(app.UIFigure);',
+    '            app.Btn = uibutton(app.Panel);',
+    "            app.Btn.Text = 'Ok';",
+    '            app.Btn.Position = [10 10 100 22]; app.Btn.Tag = \'a\';',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a setPosition edit of a shared-line Position refuses', () => {
+    // The fix round: the drag, the resize, the nudge and the typed position all land at
+    // makeSetPosition, and the apply replaces ONE physical line - a Position that shares
+    // its line with another statement would take the neighbor's bytes with it. The planner
+    // refuses, the continuation refusal's family and wording.
+    const m = parseComponents(sourceOf(SHARED_POSITION_APP.join('\n')));
+
+    const [op, reason] = makeOp(m, 'setPosition', 'Btn', [1, 2, 3, 4]);
+    assert.equal(op.length, 0);
+    assert.equal(reason,
+        'the Position of Btn shares its line with another statement, so it must '
+            + 'stand on its own line before it can be edited');
+});
+
 test('a continuation whose first line carries a trailing comment refuses the position edit', () => {
     // The reader joins the statement: its scan hits the `...` before the `%`, so the comment
     // after the continuation never breaks the join. The planner's anchor is the raw physical

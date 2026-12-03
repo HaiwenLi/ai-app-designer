@@ -435,6 +435,13 @@ function makeSetPosition(model, control, pos) {
         reason = continuationRefusal(control.name, 'edited');
         return [op, reason];
     }
+    // the same shared-line honesty the setProperty planner keeps (the fix round): the apply
+    // replaces ONE physical line, so a Position that shares its line with another statement
+    // would take the neighbor's bytes with it
+    if (splitStatements(model.lines[line - 1]).length > 1) {
+        reason = sharedLineRefusal(control.name, 'Position');
+        return [op, reason];
+    }
     const later = laterUnownedAssignment(model, control.name, 'Position', line);
     if (later !== 0) {
         reason = `a later statement (line ${later}) assigns ${control.name}.Position a value that is not a literal, so this edit could be overridden at run time`;
@@ -860,6 +867,13 @@ export function makeReparentControl(model, name, parent) {
             reason = continuationRefusal(name, 'reparented');
             return [op, reason];
         }
+        // the shared-line honesty (the fix round): the apply's rebase rewrites the Position
+        // line in place, so a Position that shares its line with another statement refuses -
+        // the neighbor's bytes would ride the rewrite's tail groups
+        if (splitStatements(model.lines[line - 1]).length > 1) {
+            reason = sharedLineRefusal(name, 'Position', 'reparented');
+            return [op, reason];
+        }
         const later = laterUnownedAssignment(model, name, 'Position', line);
         if (later !== 0) {
             reason = `a later statement (line ${later}) assigns ${name}.Position a value that is `
@@ -1224,7 +1238,7 @@ function continuationRefusal(name, verb) {
 // The shared-line refusal's sentence, the continuation refusal's family: the prop stands on
 // a line that carries another statement, so the one-line apply cannot rewrite it. The zh
 // tables key on the same sentence.
-function sharedLineRefusal(name, propName) {
+function sharedLineRefusal(name, propName, verb = 'edited') {
     return `the ${propName} of ${name} shares its line with another statement, so it must `
-        + 'stand on its own line before it can be edited';
+        + `stand on its own line before it can be ${verb}`;
 }

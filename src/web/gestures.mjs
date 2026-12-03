@@ -1029,6 +1029,11 @@ export function structuralRefusalZh(reason) {
     // edited tail: a prop on a line that carries another statement cannot be rewritten alone
     hit = reason.match(/the (\S+) of (\S+) shares its line with another statement, so it must stand on its own line before it can be edited/);
     if (hit !== null) return `控件 ${hit[2]} 的 ${hit[1]} 与其他语句同行，须独占一行后才能修改`;
+    // the shared-line refusal's reparented tail (the fix round): the structural move's
+    // rebase rewrites the Position line, so a Position that shares its line refuses at the
+    // press
+    hit = reason.match(/the (\S+) of (\S+) shares its line with another statement, so it must stand on its own line before it can be reparented/);
+    if (hit !== null) return `控件 ${hit[2]} 的 ${hit[1]} 与其他语句同行，须独占一行后才能重挂`;
     hit = reason.match(/the parent (\S+) is the control (\S+) itself or one of its descendants/);
     if (hit !== null) return `不能把 ${hit[2]} 移入它自己或它的子控件 ${hit[1]} 中`;
     hit = reason.match(/the control (\S+) is placed by a grid/);

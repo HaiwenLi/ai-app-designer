@@ -181,13 +181,21 @@ export function parseComponents(src) {
             // owned shape - each part lands its props, all sharing the line number; a line
             // with ANY unownable part stays ONE unowned entry, classified as a whole, so
             // its span, its text and the unowned count stay what the base reader kept.
-            const parts = splitStatements(stmt.code);
+            const codeParts = splitStatements(stmt.code);
             let recs = null;
-            if (parts.length > 1) {
-                const split = parts.map((part) => classifyStatement(
-                    { firstLine: stmt.firstLine, lastLine: stmt.lastLine, code: part.trim(), raw: part.trim() },
-                    topLevel, locals));
-                recs = split.every((rec) => rec.kind !== 'unowned') ? split : null;
+            if (codeParts.length > 1) {
+                // each part's value reads the file's TRUE text: the raw scan is its own
+                // splitStatements pass - never code's offsets, for a doubled quote makes
+                // code and raw diverge in length. Both scans are string-aware, so the
+                // parts come back in the same order; a count that disagrees leaves the
+                // line to the whole-statement fallback below.
+                const rawParts = splitStatements(stmt.raw);
+                recs = rawParts.length === codeParts.length
+                    ? codeParts.map((part, i) => classifyStatement(
+                        { firstLine: stmt.firstLine, lastLine: stmt.lastLine, code: part.trim(), raw: rawParts[i].trim() },
+                        topLevel, locals))
+                    : null;
+                recs = (recs !== null && recs.every((rec) => rec.kind !== 'unowned')) ? recs : null;
             }
             if (recs === null) recs = [classifyStatement(stmt, topLevel, locals)];
             for (const rec of recs) {

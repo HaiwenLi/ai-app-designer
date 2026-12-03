@@ -800,6 +800,12 @@ test('the structural refusals say the page\'s Chinese', () => {
         'the Position of A is written across continuation lines, so it must stand on '
         + 'one line before it can be reparented'),
         '控件 A 的 Position 跨行书写，须写成一行后才能重挂');
+    // the shared-line refusal's reparented tail (the fix round): the same family, the
+    // Position that shares its line with another statement
+    assert.equal(structuralRefusalZh(
+        'the Position of A shares its line with another statement, so it must stand on '
+        + 'its own line before it can be reparented'),
+        '控件 A 的 Position 与其他语句同行，须独占一行后才能重挂');
     assert.equal(structuralRefusalZh(
         'the Position of A is written across continuation lines, so it must stand on '
         + 'one line before it can be edited'),

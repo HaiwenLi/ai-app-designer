@@ -789,6 +789,24 @@ test('a line whose every statement is ownable lands all its props', () => {
     assert.equal(m.unowned.length, 0, 'the line is no longer one unowned entry');
 });
 
+test('a string-valued prop on a multi-statement line lands its true literal', () => {
+    // The fix round: the parts' values read the file's TRUE text (the raw scan is its own
+    // splitStatements pass), never the string-blanked code - at the committed base the
+    // Text of this line landed blanked, where the file says 'Ok'.
+    const text = SHARED_LINE_APP
+        .replace('            app.Btn.Layout.Row = 1; app.Btn.Layout.Column = [2 4];',
+            "            app.Btn.Text = 'Ok'; app.Btn.Position = [10 10 100 22];");
+    const m = parseComponents(sourceOf(text));
+    const btn = m.controls.find((control) => control.name === 'Btn');
+    const text_ = btn.props.find((prop) => prop.name === 'Text');
+    assert.ok(text_, 'the Text prop landed');
+    assert.equal(text_.valueText, "'Ok'", 'the value is the file true text');
+    assert.equal(text_.literal, 'Ok', 'the literal is the true string');
+    const pos = btn.props.find((prop) => prop.name === 'Position');
+    assert.deepEqual(pos.literal.flat(), [10, 10, 100, 22]);
+    assert.equal(m.unowned.length, 0);
+});
+
 test('a line with an unownable statement stays one unowned entry', () => {
     // Ruling Q1 (D-b): all-or-nothing. The variable l binds no tracked control, so both
     // statements of the line are unownable; the line stays ONE unowned entry whose text is

@@ -327,6 +327,23 @@ test('a rebased Position that is a dirty binary fraction saves through the gate'
     assert.equal(gate.ok, true);
 });
 
+test('a shared-line Position refuses the reparent at the press', () => {
+    // The fix round (ruling Q3): the apply's rebase rewrites the Position line in place,
+    // so a Position that shares its line with another statement refuses - the neighbor's
+    // bytes would ride the rewrite's tail groups. The sentence is the shared-line
+    // refusal's reparented tail.
+    const lines = APP_LINES.slice();
+    const idx = lines.indexOf('            app.Button.Position = [30 40 100 22];');
+    assert.ok(idx > 0, 'the fixture carries the single-line Position');
+    lines[idx] = "            app.Button.Position = [30 40 100 22]; app.Button.Tag = 'a';";
+    const m = modelOf(lines.join('\n'));
+    const [op, reason] = makeReparentControl(m, 'Button', 'PanelB');
+    assert.equal(op, null);
+    assert.equal(reason,
+        'the Position of Button shares its line with another statement, so it must '
+            + 'stand on its own line before it can be reparented');
+});
+
 test('a Position written across continuation lines refuses at the press', () => {
     // The reader joins a `...` continuation into one statement, so it stores the Position
     // and the rebase is computable - but no single physical line carries it, and the apply
