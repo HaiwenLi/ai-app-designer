@@ -4,7 +4,7 @@
 import { literalInfo } from './literalInfo.mjs';
 import { sizeListLiteral, assignedValueText } from './rectsOf.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
-import { lastSignificant, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
+import { lastSignificant, splitCode, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * MODEL = parseComponents(SRC) parses the app class that SRC describes - SRC is the Source
@@ -457,6 +457,10 @@ function scanLines(lines) {
 
 // ===========================================================================
 // Strip the comments from one line.
+//
+// The stateless per-line work - the string blanking, the transpose test, the comment cut and
+// the '...' continuation - is matlabLex.splitCode's. The %{ %} carried state stays here,
+// because it spans lines.
 function scanLine(line, inBlock) {
     let code = '';
     let rawCode = '';
@@ -474,75 +478,8 @@ function scanLine(line, inBlock) {
         inBlock = true;
         return [code, rawCode, cont, inBlock];
     }
-    const n = line.length;
-    let k = 0;
-    while (k < n) {
-        const c = line[k];
-        if (c === '%') break;
-        if (c === '.' && k + 2 < n && line[k + 1] === '.' && line[k + 2] === '.') {
-            cont = true;
-            break;
-        }
-        if (c === "'") {
-            if (isTransposeChar(lastSignificant(code))) {
-                code += c;
-                rawCode += c;
-                k += 1;
-                continue;
-            }
-            const [blank, full, next, closed] = readStringLiteral(line, k);
-            code += `'${blank}'`;
-            rawCode += `'${full}'`;
-            k = next;
-            if (!closed) break;
-            continue;
-        }
-        code += c;
-        rawCode += c;
-        k += 1;
-    }
-    return [code, rawCode, cont, inBlock];
-}
-
-// ===========================================================================
-// Read the string that starts at START of LINE.
-//
-// The content of the string comes back twice: once blanked out, so that the keywords inside a
-// string cannot be seen, and once as it is written in the file. A doubled quote stays a doubled
-// quote in the raw text: the file says 'it''s' and the raw text has to say it too.
-function readStringLiteral(line, start) {
-    let blank = '';
-    let full = '';
-    let closed = false;
-    const n = line.length;
-    let k = start + 1;
-    while (k < n) {
-        const c = line[k];
-        if (c === "'") {
-            if (k + 1 < n && line[k + 1] === "'") {
-                blank += ' ';
-                full += "''";
-                k += 2;
-                continue;
-            }
-            k += 1;
-            closed = true;
-            break;
-        }
-        blank += ' ';
-        full += c;
-        k += 1;
-    }
-    return [blank, full, k, closed];
-}
-
-// ===========================================================================
-// True when a quote after C is a transpose and not a string.
-function isTransposeChar(c) {
-    if (c === '' || c === undefined) return false;
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c === '_' || c === ')' || c === ']' ||
-        c === '}' || c === '.' || c === "'";
+    const split = splitCode(line);
+    return [split.code, split.rawCode, split.continued, inBlock];
 }
 
 // ===========================================================================

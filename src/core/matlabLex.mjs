@@ -1,8 +1,8 @@
 // The MATLAB lexical primitives the scanners share: one home for the space family, the number
-// token family, the line split, the comment-line test, the blank-line test and the semicolon
-// strip. The readers (readAppSource, parseComponents, opsSpans, place, makeOp, applyOps,
-// validateSave, rectsOf, literalInfo) import them from here instead of carrying their own
-// copies.
+// token family, the line split, the comment-line test, the blank-line test, the semicolon
+// strip, the single-quote read and the per-line code split. The readers (readAppSource,
+// parseComponents, opsSpans, place, makeOp, applyOps, validateSave, rectsOf, literalInfo)
+// import them from here instead of carrying their own copies.
 //
 // The same constraint family as matlabTokens.mjs: no node: import, no DOM, and nothing of a
 // file's text is evaluated.
@@ -271,6 +271,38 @@ export function stringStep(text, k, inString, base = 0) {
 }
 
 // ===========================================================================
+/**
+ * Read the single-quote string that starts at K of TEXT, answered as { value, next, closed }.
+ *
+ * TEXT[K] is the opening quote. The string ends at the first quote that is not the doubled
+ * '' escape; a doubled quote is one quote in VALUE. NEXT is the index after the closing quote,
+ * or the end of the text when the string never closes, and CLOSED says which. The raw interior
+ * is TEXT.slice(K + 1, CLOSED ? NEXT - 1 : NEXT): this reader keeps no second copy of it.
+ */
+export function readStringLiteral(text, k) {
+    let value = '';
+    let next = k + 1;
+    let closed = false;
+    const n = text.length;
+    while (next < n) {
+        const c = text[next];
+        if (c === "'") {
+            if (next + 1 < n && text[next + 1] === "'") {
+                value += "'";
+                next += 2;
+                continue;
+            }
+            next += 1;
+            closed = true;
+            break;
+        }
+        value += c;
+        next += 1;
+    }
+    return { value, next, closed };
+}
+
+// ===========================================================================
 // Split TEXT at the commas that are not inside brackets and not inside a string. The
 // transpose test runs against the part the scan is carrying, so a quote that opens a part
 // always opens a string even when the text before the part ends in a quote.
@@ -355,6 +387,73 @@ export function codePartOf(line) {
     return at === -1 ? line : line.slice(0, at);
 }
 
+// ===========================================================================
+/**
+ * Split one line into the code its statements read and the rest: { code, rawCode, comment,
+ * continued, unterminated }.
+ *
+ * CODE is the text before the line's comment or its continuation, with every single-quote
+ * string replaced by its opening and closing quotes around blanks - one blank per character of
+ * the string's value, so 'it''s' becomes '    ' - which keeps the line's keywords visible and
+ * nothing that stands inside a string. RAWCODE is the same text with the strings as the file
+ * writes them: a doubled quote stays a doubled quote.
+ *
+ * COMMENT is the text from the '%' that ended the scan to the end of the line, the mark
+ * included, and '' when the line carries none. CONTINUED is true when the scan stopped at a
+ * '...' outside a string: the rest of the line is commented out and the next line belongs to
+ * the same statement. UNTERMINATED is true when a string opened and never closed; the rest of
+ * the line is its content.
+ *
+ * The scan is stateless. The %{ and %} block markers are carried state and stay in the caller
+ * (parseComponents' scanLines); this function answers a line as it stands.
+ *
+ * A quote that follows a name, a number, a closer, a dot or another quote is a transpose and
+ * not a string opener - the same whitespace-skipping rule the readers run today. The string
+ * scan skips a doubled '' escape, and a '%' or a '...' inside a string is content, not a cut.
+ */
+export function splitCode(line) {
+    let code = '';
+    let rawCode = '';
+    let comment = '';
+    let continued = false;
+    let unterminated = false;
+    const n = line.length;
+    let k = 0;
+    while (k < n) {
+        const c = line[k];
+        if (c === '%') {
+            comment = line.slice(k);
+            break;
+        }
+        if (c === '.' && k + 2 < n && line[k + 1] === '.' && line[k + 2] === '.') {
+            continued = true;
+            break;
+        }
+        if (c === "'") {
+            if (isTransposeChar(lastSignificant(code))) {
+                code += c;
+                rawCode += c;
+                k += 1;
+                continue;
+            }
+            const { value, next, closed } = readStringLiteral(line, k);
+            code += `'${' '.repeat(value.length)}'`;
+            rawCode += `'${line.slice(k + 1, closed ? next - 1 : next)}'`;
+            k = next;
+            if (!closed) {
+                unterminated = true;
+                break;
+            }
+            continue;
+        }
+        code += c;
+        rawCode += c;
+        k += 1;
+    }
+    return { code, rawCode, comment, continued, unterminated };
+}
+
+// ===========================================================================
 /**
  * True when C may be part of a MATLAB identifier.
  */
