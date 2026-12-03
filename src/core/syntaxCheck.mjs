@@ -1,7 +1,7 @@
 // The tool's own syntax gate: no node: import, no DOM, and nothing of a file's text is ever
 // evaluated - the text is only read, token by token.
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
-import { splitCode } from './matlabLex.mjs';
+import { splitCode, blockStep } from './matlabLex.mjs';
 
 /**
  * [OK, MESSAGES] = syntaxCheck(TEXT) gates a text before anything is done with the file that
@@ -20,7 +20,9 @@ import { splitCode } from './matlabLex.mjs';
  * properties, methods, events and enumeration open a block only when a classdef is open and
  * no function is open: they are functions of MATLAB too, and 'p = properties(app);' inside a
  * method is a call, not a block. Comments - line comments and %{ %} block comments, which
- * open and close only when the line holds exactly that - and quoted strings are never
+ * open and close only when the line holds exactly that and NEST (a lone %{ inside an open
+ * block deepens it, a lone %} pops one level, as MATLAB reads them) - and quoted strings are
+ * never
  * counted, an 'end' inside parentheses or brackets is an index and not a block end, and a
  * keyword after a '.' or an '@' is a field or a handle, not a block. A statement continued
  * with '...' keeps counting on the next line: the rest of its own line is a comment, and its
@@ -46,7 +48,10 @@ import { splitCode } from './matlabLex.mjs';
  * a bracket (v1 mis-read such a line, and never noticed because it reported no bracket
  * complaints). A %{ or a %} opens or closes a block comment only when the line holds exactly
  * that, whitespace apart: v1 opened a block on any line that began with %{, so a line '%{ a
- * note' swallowed the rest of the file, where MATLAB reads it as a line comment. The class
+ * note' swallowed the rest of the file, where MATLAB reads it as a line comment. The blocks
+ * nest (v1 toggled one flat flag: a lone %{ inside an open block deepens it and a lone %}
+ * pops one level, as MATLAB reads them; the never-closed report names the OUTERMOST %{ still
+ * open). The class
  * blocks open only under the rule above: v1 counted properties anywhere, and refused a file
  * MATLAB runs. The backslash of a double-quoted string is a literal character, as MATLAB
  * reads it - no escape is recognized here. A function block that is never closed is not a complaint: a function file may
@@ -79,24 +84,22 @@ function balanceOf(text) {
     const problems = [];
     const lines = text.split(/\r\n|\n/);
 
-    let inBlock = false;                 // inside a %{ %} block comment
-    let blockCommentLine = 0;            // the line the %{ opened on
+    let depth = 0;                       // the block-comment nesting depth (MATLAB's %{ %} nest)
+    const openBlockLine = [];            // the open %{ lines, outermost first
     const openKw = [];                   // the block openers, in the order they were opened
     const openLine = [];
     const openBracket = [];              // the brackets, as { ch, line }, in the order they were opened
 
     for (let k = 1; k <= lines.length; k += 1) {
         const raw = lines[k - 1];
-        if (inBlock) {
-            if (raw.trim() !== '%}') continue;
-            inBlock = false;
-            continue;
-        }
-        if (raw.trim() === '%{') {
-            inBlock = true;
-            blockCommentLine = k;
-            continue;
-        }
+        // The depth rule is the module's, not a copy: blockStep answers the depth after one
+        // line, and blockMarkerOf says which role stepped it (push the %{ on a deepen, pop
+        // on a pop - the bookkeeping for the never-closed report).
+        const before = depth;
+        depth = blockStep(depth, raw);
+        if (depth > before) openBlockLine.push(k);
+        else if (depth < before) openBlockLine.pop();
+        if (depth > 0) continue;
 
         const [code, unterminated] = stripLine(raw);
         if (unterminated) {
@@ -136,9 +139,10 @@ function balanceOf(text) {
 
     // The brackets that nothing closed, innermost first, then the blocks, innermost first -
     // the order v1 reported its open blocks in. A block comment still open at the end of the
-    // text is reported with the line its %{ opened on.
-    if (inBlock) {
-        problems.push({ line: blockCommentLine, message: 'the block comment opened at this line is never closed' });
+    // text is ONE complaint, naming the OUTERMOST %{ still open (the nesting is real - a lone
+    // %{ inside an open block deepens it, as MATLAB reads it).
+    if (openBlockLine.length > 0) {
+        problems.push({ line: openBlockLine[0], message: 'the block comment opened at this line is never closed' });
     }
     while (openBracket.length > 0) {
         const top = openBracket.pop();

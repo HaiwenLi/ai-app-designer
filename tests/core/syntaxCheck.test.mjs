@@ -35,6 +35,25 @@ for (const [name, text, line, message] of refused) {
     });
 }
 
+// MATLAB block comments NEST (live-probe-proven): a lone %{ inside an open block deepens it,
+// a lone %} pops exactly one level. The gate rides the module's stepper (blockStep), so the
+// inner %} does not end the block and an unbalanced nested open is reported at the OUTERMOST
+// %{. At base (before the gate rode the stepper) the first was refused with a bracket
+// complaint and the second was accepted.
+test('an inner %} does not end the block: what is behind it is comment', () => {
+    const [ok, messages] = syntaxCheck('a = 1;\n%{\n%{\n%}\n( ]\nb = 2;\n%}\n');
+    assert.equal(ok, true);
+    assert.deepEqual(messages, []);
+});
+
+test('a still-open nested block is reported at the OUTERMOST %{', () => {
+    const [ok, messages] = syntaxCheck('a = 1;\n%{\n%{\n%}\nb = 2;\n');
+    assert.equal(ok, false);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].line, 2);
+    assert.equal(messages[0].message, 'the block comment opened at this line is never closed');
+});
+
 test('says nothing about what it cannot see', () => {
     for (const text of [
         "s = 'a(b}%''c'; t = \"x)y\"; u = [1 2]'; v = w.';",   // brackets inside strings, the transpose operator
