@@ -15,7 +15,7 @@
 // the control outside that run is a split the delete refuses (makeDeleteControl), because it
 // would dangle after the block was taken out.
 
-import { isBlankLine, isCommentLine } from './matlabLex.mjs';
+import { codePartOf, isBlankLine, isCommentLine } from './matlabLex.mjs';
 
 /**
  * SPANS = controlSpans(MODEL, NAME) answers where a control lives in the file that MODEL
@@ -288,38 +288,7 @@ function ownedLineOf(line, name) {
 }
 
 // ===========================================================================
-// The code part of a line: the text up to its first % comment, outside strings - the copy of
-// place.mjs's own helper, kept here so this reader stays self-contained.
-function codePartOf(line) {
-    let out = '';
-    let inString = false;
-    for (let k = 0; k < line.length; k += 1) {
-        const c = line[k];
-        if (inString) {
-            out += c;
-            if (c === "'") {
-                if (line[k + 1] === "'") {
-                    out += "'";
-                    k += 1;
-                } else {
-                    inString = false;
-                }
-            }
-            continue;
-        }
-        if (c === "'") {
-            inString = true;
-            out += c;
-            continue;
-        }
-        if (c === '%') break;
-        out += c;
-    }
-    return out;
-}
-
-// ===========================================================================
-// The first keyword of the line's code, or '' - place.mjs's helper, copied.
+// The first keyword of the line's code, or '' - place.mjs keeps its own copy of this.
 function firstWordOf(line) {
     const t = codePartOf(line).trim();
     const hit = /^([A-Za-z]\w*)/.exec(t);

@@ -104,9 +104,9 @@ in the typed column and in a comment keeps its own identifier; a bare old name i
 trailing comment keeps the old name (D3, the binding comments' rule); the block's lines
 take the app.New token; a rename moves no line.
 
-- Sites: `spansInLines` and `codePartOf` (src/core/opsSpans.mjs), `declarationPattern`
-  and `appPattern` (src/core/applyOps.mjs), `makeRenameControl` (src/core/makeOp.mjs),
-  `renameAppTokens` (src/web/sessionValues.mjs).
+- Sites: `spansInLines` (src/core/opsSpans.mjs), `codePartOf` (src/core/matlabLex.mjs),
+  `declarationPattern` and `appPattern` (src/core/applyOps.mjs), `makeRenameControl`
+  (src/core/makeOp.mjs), `renameAppTokens` (src/web/sessionValues.mjs).
 - Pins: tests/core/opsRename.test.mjs, tests/core/opsRenameClassToken.test.mjs.
 
 ## 7. The one-announcement rule

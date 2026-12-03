@@ -343,6 +343,19 @@ export function commentStart(text, from) {
 }
 
 /**
+ * The code part of LINE: the text before its line comment, or the whole line when it carries
+ * none.
+ *
+ * The cut goes through commentStart, so the same string and transpose rules the readers use
+ * apply: a % inside a quoted string is not a comment, and a quote that follows a name is a
+ * transpose and not a string opener.
+ */
+export function codePartOf(line) {
+    const at = commentStart(line, 0);
+    return at === -1 ? line : line.slice(0, at);
+}
+
+/**
  * True when C may be part of a MATLAB identifier.
  */
 export function isIdentChar(c) {

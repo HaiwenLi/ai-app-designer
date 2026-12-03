@@ -8,7 +8,7 @@ import { rectsOf, positionOf } from './rectsOf.mjs';
 import { controlRects } from './controlRects.mjs';
 import { propertyTable } from './propertyTable.mjs';
 import { drawableAreaOf, drawableOriginOf } from './drawable.mjs';
-import { isCommentLine } from './matlabLex.mjs';
+import { codePartOf, isCommentLine } from './matlabLex.mjs';
 
 // A parent whose drawable area is under this many pixels in a direction refuses the drop
 // (the shelved design's rule of 7.2: too small to hold a 20 px control).
@@ -696,37 +696,7 @@ function declarationLine(comp, style) {
 }
 
 // ===========================================================================
-// The code part of a line: the text up to its first % comment, outside strings. Positions in
-// the answer are positions in the line, so a column measured here is a column of the file.
-function codePartOf(line) {
-    let out = '';
-    let inString = false;
-    for (let k = 0; k < line.length; k += 1) {
-        const c = line[k];
-        if (inString) {
-            out += c;
-            if (c === "'") {
-                if (line[k + 1] === "'") {
-                    out += "'";
-                    k += 1;
-                } else {
-                    inString = false;
-                }
-            }
-            continue;
-        }
-        if (c === "'") {
-            inString = true;
-            out += c;
-            continue;
-        }
-        if (c === '%') break;
-        out += c;
-    }
-    return out;
-}
-
-// The first keyword of the line's code, or ''.
+// The first keyword of the line's code, or '' - the code part is matlabLex's shared cut.
 function firstWordOf(line) {
     const t = codePartOf(line).trim();
     const hit = /^([A-Za-z]\w*)/.exec(t);
