@@ -4,7 +4,7 @@
 import { literalInfo } from './literalInfo.mjs';
 import { sizeListLiteral, assignedValueText } from './rectsOf.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
-import { lastSignificant, withoutSemicolon } from './matlabLex.mjs';
+import { lastSignificant, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * MODEL = parseComponents(SRC) parses the app class that SRC describes - SRC is the Source
@@ -1049,23 +1049,13 @@ function splitAssignment(text) {
     let depth = 0;
     let inString = false;
     while (k < n) {
+        const [next, inStringNow, quoted] = stringStep(text, k, inString);
+        if (quoted) {
+            k = next;
+            inString = inStringNow;
+            continue;
+        }
         const c = text[k];
-        if (inString) {
-            if (c === "'") {
-                if (k + 1 < n && text[k + 1] === "'") {
-                    k += 2;
-                    continue;
-                }
-                inString = false;
-            }
-            k += 1;
-            continue;
-        }
-        if (c === "'") {
-            if (!isTransposeChar(lastSignificant(text.slice(0, k)))) inString = true;
-            k += 1;
-            continue;
-        }
         if (c === '(' || c === '[' || c === '{') {
             depth += 1;
         } else if (c === ')' || c === ']' || c === '}') {
@@ -1101,23 +1091,13 @@ function callArguments(text) {
     let close = n - 1;
     let k = open;
     while (k < n) {
+        const [next, inStringNow, quoted] = stringStep(text, k, inString);
+        if (quoted) {
+            k = next;
+            inString = inStringNow;
+            continue;
+        }
         const c = text[k];
-        if (inString) {
-            if (c === "'") {
-                if (k + 1 < n && text[k + 1] === "'") {
-                    k += 2;
-                    continue;
-                }
-                inString = false;
-            }
-            k += 1;
-            continue;
-        }
-        if (c === "'") {
-            if (!isTransposeChar(lastSignificant(text.slice(0, k)))) inString = true;
-            k += 1;
-            continue;
-        }
         if (c === '(' || c === '[' || c === '{') {
             depth += 1;
         } else if (c === ')' || c === ']' || c === '}') {
@@ -1134,46 +1114,8 @@ function callArguments(text) {
 }
 
 // ===========================================================================
-// Split TEXT at the commas that are not inside brackets.
-function splitTopLevel(text) {
-    const parts = [];
-    if (text.trim() === '') return parts;
-    const n = text.length;
-    let depth = 0;
-    let inString = false;
-    let start = 0;
-    let k = 0;
-    while (k < n) {
-        const c = text[k];
-        if (inString) {
-            if (c === "'") {
-                if (k + 1 < n && text[k + 1] === "'") {
-                    k += 2;
-                    continue;
-                }
-                inString = false;
-            }
-            k += 1;
-            continue;
-        }
-        if (c === "'") {
-            if (!isTransposeChar(lastSignificant(text.slice(start, k)))) inString = true;
-            k += 1;
-            continue;
-        }
-        if (c === '(' || c === '[' || c === '{') {
-            depth += 1;
-        } else if (c === ')' || c === ']' || c === '}') {
-            depth -= 1;
-        } else if (c === ',' && depth === 0) {
-            parts.push(text.slice(start, k));
-            start = k + 1;
-        }
-        k += 1;
-    }
-    parts.push(text.slice(start));
-    return parts;
-}
+// Split TEXT at the commas that are not inside brackets: the shared splitTopLevel of
+// matlabLex.mjs, imported at the head of this file.
 
 // ===========================================================================
 // True when VALUE is a number or an array of rows of numbers.

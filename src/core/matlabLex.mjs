@@ -239,6 +239,74 @@ export function namedValue(tok) {
 }
 
 // ===========================================================================
+// Step over one character of TEXT at K in the single-quote string state, and answer
+// [next, inStringNow, quoted].
+//
+// This is the string-state rule the splitters share, in one place: inside a string a quote
+// closes it, unless it is the doubled '' escape, which stays inside; outside a string a
+// quote opens it only when the last significant character before it is not a transpose
+// character - the transpose test runs against TEXT.slice(BASE, K), so a caller that wants
+// the whole-text test passes 0 and a splitter that tests within the part it is carrying
+// passes the part's start.
+//
+// QUOTED is true when the character at K is the string state's business - a quote the
+// rules handled, or any character inside a string: the caller skips its own delimiter
+// test for it and continues at NEXT with the state INSTRINGNOW. When QUOTED is false,
+// the character is outside a string and no quote: the caller tests it and advances
+// itself.
+export function stringStep(text, k, inString, base = 0) {
+    const c = text[k];
+    if (inString) {
+        if (c === "'") {
+            if (k + 1 < text.length && text[k + 1] === "'") return [k + 2, true, true];
+            return [k + 1, false, true];
+        }
+        return [k + 1, true, true];
+    }
+    if (c === "'") {
+        if (!isTransposeChar(lastSignificant(text.slice(base, k)))) return [k + 1, true, true];
+        return [k + 1, false, true];
+    }
+    return [k, false, false];
+}
+
+// ===========================================================================
+// Split TEXT at the commas that are not inside brackets and not inside a string. The
+// transpose test runs against the part the scan is carrying, so a quote that opens a part
+// always opens a string even when the text before the part ends in a quote.
+//
+// Text that carries spaces only splits into no parts at all.
+export function splitTopLevel(text) {
+    const parts = [];
+    if (text.trim() === '') return parts;
+    const n = text.length;
+    let depth = 0;
+    let inString = false;
+    let start = 0;
+    let k = 0;
+    while (k < n) {
+        const [next, inStringNow, quoted] = stringStep(text, k, inString, start);
+        if (quoted) {
+            k = next;
+            inString = inStringNow;
+            continue;
+        }
+        const c = text[k];
+        if (c === '(' || c === '[' || c === '{') {
+            depth += 1;
+        } else if (c === ')' || c === ']' || c === '}') {
+            depth -= 1;
+        } else if (c === ',' && depth === 0) {
+            parts.push(text.slice(start, k));
+            start = k + 1;
+        }
+        k += 1;
+    }
+    parts.push(text.slice(start));
+    return parts;
+}
+
+// ===========================================================================
 // True when a quote after C is a transpose and not a string.
 export function isTransposeChar(c) {
     if (c === '' || c === undefined) return false;
@@ -262,24 +330,13 @@ export function commentStart(text, from) {
     let k = from;
     let inString = false;
     while (k < n) {
-        const c = text[k];
-        if (inString) {
-            if (c === "'") {
-                if (k + 1 < n && text[k + 1] === "'") {
-                    k += 2;
-                    continue;
-                }
-                inString = false;
-            }
-            k += 1;
+        const [next, inStringNow, quoted] = stringStep(text, k, inString);
+        if (quoted) {
+            k = next;
+            inString = inStringNow;
             continue;
         }
-        if (c === "'") {
-            if (!isTransposeChar(lastSignificant(text.slice(0, k)))) inString = true;
-            k += 1;
-            continue;
-        }
-        if (c === '%') return k;
+        if (text[k] === '%') return k;
         k += 1;
     }
     return -1;
