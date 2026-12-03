@@ -162,6 +162,13 @@ test('the commands map the port reasons, the applyEdits sentence, and default to
     assert.equal(commandsZh('no control is selected'), '没有选中控件');
     assert.equal(commandsZh('a selected control is not on the canvas'), '所选控件不在画布上');
     assert.equal(commandsZh(LATER(806, 'UIFigure', 'Position')), LATER_ZH);
+    // the continuation-line Position refusal (the cross-review's finding 4): an align or a
+    // distribute of a selection holding a canMove-checked control whose Position spans `...`
+    // lines reaches makeSetPosition's edited tail - the same words the other three tables map
+    assert.equal(
+        commandsZh('the Position of One is written across continuation lines, '
+            + 'so it must stand on one line before it can be edited'),
+        '控件 One 的 Position 跨行书写，须写成一行后才能修改');
     // A reason that can never reach the command says the default, in Chinese.
     assert.equal(commandsZh('a reason nothing produces'), '无法执行该命令');
     assert.equal(commandsZh(''), '无法执行该命令');

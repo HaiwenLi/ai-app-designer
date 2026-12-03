@@ -43,20 +43,29 @@ const REFUSALS = new Map([
     ['the parent of the selected control is not on the canvas', NOT_ON_CANVAS],
 ]);
 
-// The refusal a command says, in Chinese: a port's reason through REFUSALS, and the one
-// reason applyEdits can answer beyond them - a later unowned assignment that is not a
-// literal (makeSetPosition; every other refusal of the edits is gated above, the selection
-// being canMove-checked and the values computed numbers, so they cannot reach here) - with
-// the same words the inspector and the status bar map it to. What can never reach the
-// command - the port's caller-mistake reasons, the replay's skip net - says the default
-// 无法执行该命令. Exported for the Node test that pins the mappings
+// The refusal a command says, in Chinese: a port's reason through REFUSALS, and the two
+// reasons applyEdits can answer beyond them - a later unowned assignment that is not a
+// literal, and the continuation-line Position refusal of makeSetPosition - with the same
+// words the inspector, the status bar and the gestures map them to. The continuation
+// refusal is reachable although the selection is canMove-checked: a control whose Position
+// spans continuation lines is movable (positionOf reads the joined literal, so it stands on
+// the canvas), and every toolbar command - the align and distribute roads and the two
+// same-size commands alike - lands its edits through the shared loop as setPosition edits,
+// so a selection holding it can reach this sentence. The 'edited' tail is the only tail a
+// command can produce: the 'reparented' tail of the family belongs to the session's
+// structural move, which rewrites a parent, never to the toolbar's edits. What can never
+// reach the command - the port's caller-mistake reasons, the replay's skip net - says the
+// default 无法执行该命令. Exported for the Node test that pins the mappings
 // (tests/web/refusals.test.mjs).
 const LATER_OVERRIDE = /^a later statement \(line (\d+)\) assigns \S+ a value that is not a literal, so this edit could be overridden at run time$/;
+const CONTINUATION_EDITED = /^the Position of (\S+) is written across continuation lines, so it must stand on one line before it can be edited$/;
 
 export function refusalZh(reason) {
     if (typeof reason !== 'string' || reason === '') return REFUSED;
     const later = reason.match(LATER_OVERRIDE);
     if (later !== null) return `第 ${later[1]} 行的语句会在运行时由别的语句覆盖`;
+    const continuation = reason.match(CONTINUATION_EDITED);
+    if (continuation !== null) return `控件 ${continuation[1]} 的 Position 跨行书写，须写成一行后才能修改`;
     return REFUSALS.get(reason) ?? REFUSED;
 }
 
