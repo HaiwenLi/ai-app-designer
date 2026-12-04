@@ -504,6 +504,15 @@ export function applyOps(model, ops) {
                             + 'so the whole operation is skipped');
                     break;
                 }
+                // the replay net of the cursor round-2 fix: a block line that carries a
+                // neighbor's statement is not the reparent's to rewrite, the planner's own
+                // words - never the lying "has no Position line" skip of the shared shape
+                if (found.neighborLine > 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} shares its line with another statement, so it `
+                            + 'must stand on its own line before it can be reparented');
+                    break;
+                }
                 const figure = model.controls.find((entry) => entry.type === 'uifigure');
                 const parentProblem = reparentParentProblem(lines, op.parent,
                     figure === undefined ? '' : figure.name);

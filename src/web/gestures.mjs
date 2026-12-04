@@ -1044,6 +1044,8 @@ export function structuralRefusalZh(reason) {
     if (hit !== null) return `控件 ${hit[1]} 与其他语句同行，须独占一行后才能删除`;
     hit = reason.match(/the control (\S+) shares its line with another statement, so it must stand on its own line before it can be renamed/);
     if (hit !== null) return `控件 ${hit[1]} 与其他语句同行，须独占一行后才能重命名`;
+    hit = reason.match(/the control (\S+) shares its line with another statement, so it must stand on its own line before it can be reparented/);
+    if (hit !== null) return `控件 ${hit[1]} 与其他语句同行，须独占一行后才能重挂`;
     hit = reason.match(/the parent (\S+) is the control (\S+) itself or one of its descendants/);
     if (hit !== null) return `不能把 ${hit[2]} 移入它自己或它的子控件 ${hit[1]} 中`;
     hit = reason.match(/the control (\S+) is placed by a grid/);

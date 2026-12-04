@@ -409,7 +409,7 @@ function textEditor(controlName, row, valueText, session, pv) {
     input.dataset.inspEditor = row.name;
     const commit = () => {
         const raw = input.value;
-        const matlab = matlabTextFor(row, raw);
+        const matlab = matlabTextFor(row, raw, valueText);
         const fail = validateMatlab(row, matlab);
         if (fail !== '') {
             input.value = displayValue(row, valueText);
@@ -720,12 +720,17 @@ function displayValue(row, valueText) {
     return valueText;
 }
 
-// Unwrap exactly ONE pair of wrapping quotes, then the doubled quotes inside become one:
-// the literal '''' (a single quote character) and '''hello' (a quote then hello) round-trip
-// back to themselves through quoteMatlab, while stripping every leading and trailing quote
-// of the old form took pieces of them away and a no-op Enter saved the damaged value.
+// Unwrap exactly ONE pair of wrapping quotes - of EITHER kind, the apostrophe or the double
+// quote - then the doubled quotes of that kind become one: the literal '''' (a single quote
+// character) and '''hello' (a quote then hello) round-trip back to themselves through
+// quoteMatlab, and so do the double-quoted literals, while stripping every leading and
+// trailing quote of the old form took pieces of them away and a no-op Enter saved the
+// damaged value.
 export function stripQuotes(text) {
     let s = text;
+    if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
+        return s.slice(1, -1).replace(/""/g, '"');
+    }
     if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
         s = s.slice(1, -1);
     }
@@ -748,13 +753,15 @@ function colorSwatch(valueText) {
 // Exported for the round-trip pin (tests/web/inspectorQuoteRoundTrip.test.mjs), the way
 // stripQuotes and quoteMatlab are: the Node harness has no DOM, so the commit's text rule
 // is pinned at this seam.
-export function matlabTextFor(row, raw) {
+export function matlabTextFor(row, raw, valueText = '') {
     const text = raw.trim();
     if (row.kind === 'number') return text;
     // a text row wraps the field text exactly as typed: the spaces the field shows are part
     // of the literal, and trimming them here would break the round-trip rule (INVARIANTS 5) -
-    // a no-op Enter on ' hello ' must keep ' hello ', not save 'hello'
-    if (row.kind === 'text') return quoteMatlab(raw);
+    // a no-op Enter on ' hello ' must keep ' hello ', not save 'hello'. The delimiter is the
+    // one the value came wrapped in: a value the file wrote as "..." re-wraps with ", so a
+    // no-op Enter on it is a byte no-op (the cursor round-2 fix).
+    if (row.kind === 'text') return quoteMatlab(raw, delimiterOf(valueText));
     if (row.kind === 'textlist') return text;
     if (row.kind === 'color') return text;
     // a span is a number or a [row column] vector, both already MATLAB as typed
@@ -762,8 +769,16 @@ export function matlabTextFor(row, raw) {
     return text;
 }
 
-export function quoteMatlab(text) {
-    return `'${text.replace(/'/g, "''")}'`;
+export function quoteMatlab(text, quote = "'") {
+    const doubled = quote === '"' ? text.replace(/"/g, '""') : text.replace(/'/g, "''");
+    return `${quote}${doubled}${quote}`;
+}
+
+// The delimiter the VALUE came wrapped in: a double quote when the value's literal opens and
+// closes with ", the apostrophe otherwise - quoteMatlab's own default.
+function delimiterOf(valueText) {
+    return typeof valueText === 'string' && valueText.length >= 2
+        && valueText.startsWith('"') && valueText.endsWith('"') ? '"' : "'";
 }
 
 function validateMatlab(row, valueText) {

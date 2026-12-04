@@ -879,6 +879,17 @@ export function makeReparentControl(model, name, parent) {
         return [op, reason];
     }
 
+    // the shared-line honesty (the cursor round-2 fix): the apply's replay rewrites the
+    // creation line's parent argument and the Position line in place, so a control whose
+    // block line carries a neighbor's statement - the second creation of a two-creation
+    // line, continued or not - refuses before the Position machinery: the lying skip
+    // "has no Position line" would send the user hunting a line that is not the problem
+    if (controlSpans(model, name).neighborLine > 0) {
+        reason = `the control ${name} shares its line with another statement, so it must `
+            + 'stand on its own line before it can be reparented';
+        return [op, reason];
+    }
+
     // the Position line, the last assignment by line number, never by matching text - the line
     // the apply rewrites; a later unowned statement that assigns it would override the rebase
     // at run time, as for makeSetPosition. An auto-placed child has no Position line of its

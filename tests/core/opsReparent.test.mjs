@@ -414,3 +414,52 @@ test('reparenting a factory-created control refuses with the family sentence', (
     assert.equal(reason,
         'the control FactoryLabel is created by a call the tool does not own, so it cannot be reparented');
 });
+
+// ===========================================================================
+// The cursor round-2 fix (ruling C2): the reparent reads neighborLine. At base the reparent
+// of the second control on a two-creation line refused with the lying skip - the planner
+// said "has no Position line" and the replay skipped with the same false words - sending the
+// user hunting a Position line that is not the problem. Both refuse now with the shared-line
+// family's reparented sentence.
+
+const TWO_CREATION_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        P',
+    '        Btn',
+    '        Lbl',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.P = uipanel(app.UIFigure);',
+    '            app.Btn = uibutton(app.P); app.Lbl = uilabel(app.P);',
+    '            app.Btn.Position = [10 20 30 40];',
+    '            app.P.Position = [1 1 400 300];',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+const SHARED_SENTENCE = 'the control Lbl shares its line with another statement, '
+    + 'so it must stand on its own line before it can be reparented';
+
+test('reparenting the second control of a two-creation line refuses with the family sentence', () => {
+    // Red at base: the planner answered "the control Lbl has no Position line".
+    const m = modelOf(TWO_CREATION_LINES.join('\n'));
+    const [op, reason] = makeReparentControl(m, 'Lbl', 'P');
+    assert.equal(op, null);
+    assert.equal(reason, SHARED_SENTENCE);
+});
+
+test('the replay skips the two-creation reparent with the same words', () => {
+    // Red at base: the skip said "the control Lbl has no Position line in the file as it
+    // stands now" - the lying skip dies.
+    const m = modelOf(TWO_CREATION_LINES.join('\n'));
+    const [m2, report] = applyOps(m, [{ kind: 'reparentControl', name: 'Lbl', parent: 'P' }]);
+    assert.deepEqual(report.applied, [false]);
+    assert.equal(report.skipped[0].reason, SHARED_SENTENCE);
+    assert.equal(m2.lines.length, m.lines.length, 'no line moved');
+});

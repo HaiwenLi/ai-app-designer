@@ -15,7 +15,7 @@
 // the control outside that run is a split the delete refuses (makeDeleteControl), because it
 // would dangle after the block was taken out.
 
-import { codePartOf, isBlankLine, isCommentLine, splitStatements } from './matlabLex.mjs';
+import { codePartOf, isBlankLine, isCommentLine, splitCode, splitStatements } from './matlabLex.mjs';
 
 /**
  * SPANS = controlSpans(MODEL, NAME) answers where a control lives in the file that MODEL
@@ -211,15 +211,27 @@ export function spansInLines(lines, name) {
 
     // the creation line, by content: app.NAME = and never app.NAME.Prop =. A multi-statement
     // line can carry the creation as its second statement (the two-creation line
-    // `app.Btn = uibutton(app.Grid); app.Lbl = uilabel(app.Grid);`), so the test reads the
-    // line through matlabLex's splitStatements - the module's split, never re-implemented
-    // here - and every statement of the line may name the creation.
+    // `app.Btn = uibutton(app.Grid); app.Lbl = uilabel(app.Grid);`), and a statement can
+    // continue across lines with `...` - including the corrupting shape where the continued
+    // statement carries a second creation whose tail sits on the next physical line. So the
+    // scan reads JOINED statements (logicalStatements below): the `...` continuations are
+    // joined first, the way parseComponents joins them, and the JOINED text is then split
+    // with matlabLex's splitStatements - the module's split, never re-implemented here. A
+    // continued two-creation line becomes two statements and the neighbor scan fires below;
+    // a single continued creation stays ONE statement, exactly as the reader sees it.
+    // splitStatements' own rule (a continued line is one statement) is untouched: the join
+    // is this consumer's.
     const creation = new RegExp(`^app\\.${escapeRegExpText(name)}[ \\t]*=[ \\t]*[^=]`);
-    for (let n = fn.start + 1; n <= fn.end - 1; n += 1) {
-        if (splitStatements(lines[n - 1]).some((s) => creation.test(s.trim()))) {
-            answer.createLineCount += 1;
-            if (answer.createLine === 0) answer.createLine = n;
+    const statements = logicalStatements(lines, fn.start + 1, fn.end - 1);
+    const creationLines = new Set();
+    for (const statement of statements) {
+        for (const part of statementParts(statement)) {
+            if (creation.test(part.text.trim())) creationLines.add(part.line);
         }
+    }
+    answer.createLineCount = creationLines.size;
+    if (creationLines.size > 0) {
+        answer.createLine = Math.min(...creationLines);
     }
     if (answer.createLineCount !== 1) {
         answer.createLine = answer.createLineCount === 0 ? 0 : answer.createLine;
@@ -242,14 +254,23 @@ export function spansInLines(lines, name) {
     // the neighbor lines: a line of the block whose statements are not ALL the control's own
     // - another control's statement or an unowned statement shares the line the delete would
     // take out or the rename would rewrite. The structural consumers refuse on it
-    // (makeDeleteControl, makeRenameControl, applyOps's replay net). The same-control
-    // statements that share a line (the six calib Layout lines) are NOT neighbors.
-    for (let n = answer.createLine; n <= answer.blockEnd; n += 1) {
-        const statements = splitStatements(lines[n - 1]).map((s) => s.trim());
-        if (statements.some((s) => s !== '' && !ownedStatementOf(s, name))) {
-            answer.neighborLine = n;
-            break;
+    // (makeDeleteControl, makeRenameControl, makeReparentControl, applyOps's replay net). The
+    // same-control statements that share a line (the six calib Layout lines) are NOT
+    // neighbors. The scan reads the JOINED statements (logicalStatements below), so a
+    // statement continued with `...` that hides a neighbor's statement - the second creation
+    // of a continued two-creation line, or an unowned if-head - names its line too. The scan
+    // stays inside the block: a statement that STARTS beyond the block's end is another
+    // control's own block line, never this delete's to judge.
+    for (const statement of statements) {
+        for (const part of statementParts(statement)) {
+            if (part.line < answer.createLine || part.line > answer.blockEnd) continue;
+            const text = part.text.trim();
+            if (text !== '' && !ownedStatementOf(text, name)) {
+                answer.neighborLine = part.line;
+                break;
+            }
         }
+        if (answer.neighborLine > 0) break;
     }
 
     // the declarations: above createComponents, a line whose code part starts with the name -
@@ -332,6 +353,51 @@ const BLOCK_OPENERS = new Set([
     'classdef', 'properties', 'methods', 'events', 'enumeration', 'function',
     'if', 'for', 'while', 'switch', 'try', 'parfor', 'arguments',
 ]);
+
+// ===========================================================================
+// The statements of the createComponents body, the `...` continuations JOINED: each entry is
+// { startLine, text } - the first physical line of the statement and the statement's raw text
+// (the continuation marks and the trailing comments left out, splitCode's own cut), the
+// physical lines joined with a newline. The join is the way parseComponents joins a continued
+// statement; the consumer's split below is always matlabLex's splitStatements, so a continued
+// line that hides a second statement (a two-creation line) splits, while a single continued
+// creation stays the one statement the reader sees.
+function logicalStatements(lines, from, to) {
+    const statements = [];
+    let n = from;
+    while (n <= to) {
+        const parts = [];
+        let last = n - 1;
+        let k = n;
+        for (; k <= to; k += 1) {
+            const split = splitCode(lines[k - 1]);
+            parts.push(split.rawCode);
+            last = k;
+            if (!split.continued) break;
+        }
+        statements.push({ startLine: n, text: parts.join('\n') });
+        n = last + 1;
+    }
+    return statements;
+}
+
+// ===========================================================================
+// The parts of one joined statement: matlabLex's splitStatements over the JOINED text, each
+// part with the physical line its text starts on - the newlines of the join counted back to
+// the statement's first line. splitStatements' parts concatenate to the whole text, so the
+// walk by length is exact.
+function statementParts(statement) {
+    const parts = [];
+    let offset = 0;
+    for (const text of splitStatements(statement.text)) {
+        const joined = statement.text.slice(0, offset);
+        const line = statement.startLine
+            + (joined.length - joined.replace(/\n/g, '').length);
+        parts.push({ text, line });
+        offset += text.length;
+    }
+    return parts;
+}
 
 // ===========================================================================
 // TEXT with every character a regular expression reads specially escaped.

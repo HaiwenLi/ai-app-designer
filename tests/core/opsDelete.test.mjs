@@ -584,3 +584,125 @@ test('a delete whose block line carries a neighbor prop refuses', () => {
         'the control A shares its line with another statement, so it must '
             + 'stand on its own line before it can be deleted');
 });
+
+// ===========================================================================
+// The cursor round-2 fix (ruling C1): the `...` continuation used to defeat the neighbor
+// net - the reader's join makes a continued line one statement, so a continued two-creation
+// line and a continued unowned if-head shared no line with anyone and the delete applied,
+// leaving the orphan continuation behind (the file no longer parses). The scan now joins the
+// continuations first (the way parseComponents joins them) and then splits the JOINED text
+// with matlabLex's splitStatements, so the hidden statement names its line. A single
+// continued creation stays ONE statement - its delete behaves exactly as at base (a green
+// guard, the bytes pinned).
+
+const CONT_TWO_CREATION_APP = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        Btn',
+    '        Lbl',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.Btn = uibutton(app.UIFigure); app.Lbl = uilabel(app.UIFigure, ...',
+    "                'Text', 'Hi');",
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a delete on the continued two-creation line refuses', () => {
+    // At base the delete of Btn planned and applied, took the shared line out and left the
+    // orphan continuation behind - the file stopped parsing (SourceHasSyntaxError). The
+    // joined split makes the second creation a statement of its own and the neighbor fires.
+    const m = parseComponents(readAppSource(new TextEncoder().encode(CONT_TWO_CREATION_APP.join('\n'))));
+
+    const [op, reason] = makeDeleteControl(m, ['Btn']);
+    assert.equal(op, null);
+    assert.equal(reason,
+        'the control Btn shares its line with another statement, so it must '
+            + 'stand on its own line before it can be deleted');
+
+    const [m2, report] = applyOps(m, [{ kind: 'deleteControl', names: ['Btn'] }]);
+    assert.deepEqual(report.applied, [false]);
+    assert.equal(report.skipped[0].reason,
+        'the control Btn shares its line with another statement, so it must '
+            + 'stand on its own line before it can be deleted');
+    assert.equal(m2.lines.length, m.lines.length, 'no line moved');
+});
+
+test('a delete whose block line hides an unowned if-head refuses', () => {
+    // At base the if-head statement read as the control's own (the whole line one statement),
+    // the delete took the line out and left the if's `x = 1;` and `end` dangling behind. The
+    // joined split makes the if a statement of its own and the delete refuses.
+    const app = [
+        'classdef sample_app < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        Btn',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Btn = uibutton(app.UIFigure);',
+        '            app.Btn.Position = [10 20 30 40]; if true ...',
+        '                x = 1;',
+        '            end',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ];
+    const m = parseComponents(readAppSource(new TextEncoder().encode(app.join('\n'))));
+    const [op, reason] = makeDeleteControl(m, ['Btn']);
+    assert.equal(op, null);
+    assert.equal(reason,
+        'the control Btn shares its line with another statement, so it must '
+            + 'stand on its own line before it can be deleted');
+});
+
+test('a single continued creation still deletes, the base bytes byte for byte', () => {
+    // The green guard (ruling C1): the join must never turn every `...` line into a
+    // neighbor - a single continued creation is one statement, and its delete behaves
+    // exactly as at base. The bytes below are the base behavior, probed at 5a5281f.
+    const app = [
+        'classdef sample_app < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        Btn',
+        '        Lbl',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Btn = uibutton(app.UIFigure, ...',
+        "                'Text', 'Ok');",
+        '            app.Lbl = uilabel(app.UIFigure);',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ];
+    const m = parseComponents(readAppSource(new TextEncoder().encode(app.join('\n'))));
+    const [op, reason] = makeDeleteControl(m, ['Btn']);
+    assert.notEqual(op, null, reason);
+    const [m2, report] = applyOps(m, [op]);
+    assert.deepEqual(report.applied, [true]);
+    assert.equal(m2.lines.join('\n'), [
+        'classdef sample_app < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        Lbl',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        "                'Text', 'Ok');",
+        '            app.Lbl = uilabel(app.UIFigure);',
+        '        end',
+        '    end',
+        'end',
+    ].join('\n'));
+});

@@ -201,3 +201,12 @@ test('the structural shared-line refusals map on the table that speaks them', ()
     assert.equal(structuralZh(deleted), '控件 Btn 与其他语句同行，须独占一行后才能删除');
     assert.equal(structuralZh(renamed), '控件 Lbl 与其他语句同行，须独占一行后才能重命名');
 });
+
+test('the reparented shared-line refusal maps on the structural table', () => {
+    // The cursor round-2 fix (ruling C2): the reparent joins the family - a control whose
+    // block line carries a neighbor statement refuses the reparent, the family's
+    // reparented tail, and the structural table maps it beside the delete and rename tails.
+    const sentence = 'the control Lbl shares its line with another statement, '
+        + 'so it must stand on its own line before it can be reparented';
+    assert.equal(structuralZh(sentence), '控件 Lbl 与其他语句同行，须独占一行后才能重挂');
+});

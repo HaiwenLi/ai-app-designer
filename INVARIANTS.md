@@ -84,9 +84,10 @@ which plans on the renames-only replay (the new name on the opened file's line n
 
 ## 5. The literal round-trip rule
 
-`stripQuotes` unwraps exactly one wrapping pair then de-doubles; `quoteMatlab` doubles
-and wraps; the literals '''' (one quote character) and '''hello' (a quote then hello)
-round-trip through the pair; `literalInfo` is strict (text after the string is not a
+`stripQuotes` unwraps exactly one wrapping pair - of either quote kind, `'` or `"` -
+then de-doubles per that kind; `quoteMatlab` doubles and wraps with the same delimiter
+the value came wrapped in; the literals '''' (one quote character) and '''hello' (a quote
+then hello) round-trip through the pair, and the double-quoted literals do too; `literalInfo` is strict (text after the string is not a
 literal).
 
 - Sites: `stripQuotes`, `quoteMatlab`, `matlabTextFor`, `displayValue` (and
