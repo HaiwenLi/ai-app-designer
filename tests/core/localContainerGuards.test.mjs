@@ -328,3 +328,13 @@ test('the page says the origin refusal in Chinese', () => {
             + 'so its parent cannot be rewritten'),
         '控件 Btn 创建于局部容器 $p，其父级无法改写');
 });
+
+// ===========================================================================
+// The factory-RHS slice: the factory reparent refusal's zh mapping. The structural move's
+// mapper is the only table the sentence can reach: the press refuses before any edit, so
+// the inspector, the status bar and the toolbar's mapper never see it.
+test('the factory reparent refusal says the zh sentence', () => {
+    assert.equal(
+        structuralRefusalZh('the control FlBtn is created by a call the tool does not own, so it cannot be reparented'),
+        '控件 FlBtn 由工具不拥有的调用创建，不能重挂');
+});

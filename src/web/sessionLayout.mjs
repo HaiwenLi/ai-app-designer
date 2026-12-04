@@ -109,6 +109,9 @@ export function layoutOf(model, shown, solve) {
 
     for (const control of model.controls) {
         if (control.type === 'uifigure') continue;
+        // a factory-created unknown-type control is never laid out: no rect, no diagnostics -
+        // the layout skips it unheard (the factory-RHS slice, ruling Q3)
+        if (control.type === 'unknown') continue;
         const parentIsRoot = control.parent === '' || control.parent === figure.name;
         const parentHasRect = parentIsRoot || hasRect(control.parent);
 

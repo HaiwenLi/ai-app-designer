@@ -1004,6 +1004,10 @@ export function structuralRefusalZh(reason) {
     // names the bare variable, which no rewrite may replace
     hit = reason.match(/the control (\S+) is created in the local container (\S+), so its parent cannot be rewritten/);
     if (hit !== null) return `控件 ${hit[1]} 创建于局部容器 ${hit[2]}，其父级无法改写`;
+    // the factory-RHS slice: a factory-created control's reparent would rewrite the parent
+    // argument inside a call the tool does not own - the reparented family's new sentence
+    hit = reason.match(/the control (\S+) is created by a call the tool does not own, so it cannot be reparented/);
+    if (hit !== null) return `控件 ${hit[1]} 由工具不拥有的调用创建，不能重挂`;
     hit = reason.match(/the callback method (\S+) is referenced at line (\d+), outside/);
     if (hit !== null) {
         return `回调方法 ${hit[1]} 在第 ${hit[2]} 行还有绑定之外的引用，无法决定它的去留`;

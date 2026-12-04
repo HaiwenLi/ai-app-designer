@@ -173,3 +173,46 @@ function rectOf(rects, name) {
     return [rowOut.x, rowOut.y, rowOut.w, rowOut.h];
 
 }
+
+// ===========================================================================
+// The factory-RHS slice: a factory-created unknown-type control exists in the model, the
+// canvas draws nothing for it, and it breaks no layout (the measured gates, pinned).
+const FACTORY_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        FactoryLabel',
+    '        Button',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    "            app.FactoryLabel = app.makeLabel(app.UIFigure, 'text');",
+    "            app.FactoryLabel.Tag = 'x';",
+    '            app.Button = uibutton(app.UIFigure);',
+    '            app.Button.Position = [30 40 100 22];',
+    '        end',
+    '',
+    '        function l = makeLabel(parent, text)',
+    '            l = uilabel(parent);',
+    '            l.Text = text;',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a factory-created unknown-type control draws nothing and breaks no layout', () => {
+    const m = parseComponents(readAppSource(new TextEncoder().encode(FACTORY_LINES.join('\n')), 'factory app'));
+    assert.ok(m.controls.some((c) => c.name === 'FactoryLabel'), 'the control exists (red at base: no control)');
+    const frames = controlRects(rectsOf(m));
+    assert.ok(!frames.some((r) => r.name === 'FactoryLabel'), 'the canvas draws nothing for the unknown type');
+    // the layout is untouched: the positioned control answers its frame exactly as before
+    const button = frames.find((r) => r.name === 'Button');
+    assert.ok(button, 'the layout still answers the drawable controls');
+    assert.deepEqual([button.x, button.y, button.w, button.h], [30, 40, 100, 22]);
+});

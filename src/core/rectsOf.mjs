@@ -98,6 +98,9 @@ export function rectsOf(model, cells = null) {
     const deferredGrids = [];
     for (const control of controls) {
         if (control.type === 'uifigure') continue;
+        // a factory-created unknown-type control is never drawn: no row, so no rect, so the
+        // canvas and the placement skip it (the factory-RHS slice, ruling Q3)
+        if (control.type === 'unknown') continue;
 
         if (control.gridPlaced || control.autoPlaced === true) {
             // A control its grid places - by its literal Layout, or auto into the next free

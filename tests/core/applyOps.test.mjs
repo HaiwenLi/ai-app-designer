@@ -771,3 +771,44 @@ test('the flip reads a creation line that carries the idiom and a trailing comme
     assert.equal(report.applied[0], true);
     assert.equal(m2.lines[op.line - 1], op.text);
 });
+
+// ===========================================================================
+// The factory-RHS slice: a factory-created control's property edit rides the owned prop
+// line - the unchanged machinery of any control (the write-path probe, pinned).
+const FACTORY_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        FactoryLabel',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    "            app.FactoryLabel = app.makeLabel(app.UIFigure, 'text');",
+    "            app.FactoryLabel.Tag = 'x';",
+    '        end',
+    '',
+    '        function l = makeLabel(parent, text)',
+    '            l = uilabel(parent);',
+    '            l.Text = text;',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a property edit of a factory-created control rewrites the owned prop line alone', () => {
+    const m = parseComponents(readAppSource(new TextEncoder().encode(FACTORY_LINES.join('\n')), 'factory app'));
+    const [op, reason] = makeOp(m, 'setProperty', 'FactoryLabel', 'Tag', "'y'");
+    assert.equal(reason, '');
+    const [m2, report] = applyOps(m, JSON.parse(JSON.stringify(op)));
+    assert.deepEqual(report.applied, [true]);
+    assert.equal(report.skipped.length, 0);
+    assert.equal(m2.lines[13], "            app.FactoryLabel.Tag = 'y';");
+    assert.equal(m2.lines.length, m.lines.length, 'no other line moved');
+    assert.ok(m2.lines[12] !== m2.lines[13], 'the creation line keeps its own bytes');
+});

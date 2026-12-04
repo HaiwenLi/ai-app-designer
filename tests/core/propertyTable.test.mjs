@@ -439,3 +439,10 @@ function kindAccepts(kind, value) {
             return false;
     }
 }
+// ===========================================================================
+// The factory-RHS slice: the unknown type of a factory-created control is not in KINDS, so
+// the props table answers its generic behavior - the empty table (measured, pinned).
+test('an unknown-type control answers the generic empty table', () => {
+    assert.deepEqual(propertyTable('unknown', false), []);
+    assert.deepEqual(propertyTable('unknown', true), []);
+});

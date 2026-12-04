@@ -152,6 +152,10 @@ export function parseComponents(src) {
 
     // --- the methods of the class ----------------------------------------------
     const methodInfo = findMethods(stmts, methodDepths);
+    // the methods list the classifier consults: it is collected BEFORE createComponents's
+    // body is classified, so the factory-RHS shape can bound itself on the class's own
+    // method names (the factory-RHS slice, ruling Q2 - one collection, never a second scan)
+    const methodNames = new Set(methodInfo.map((info) => info.name));
     let createIdx = -1;
     for (let m = 0; m < methodInfo.length; m += 1) {
         if (methodInfo[m].name === 'createComponents') {
@@ -193,11 +197,11 @@ export function parseComponents(src) {
                 recs = rawParts.length === codeParts.length
                     ? codeParts.map((part, i) => classifyStatement(
                         { firstLine: stmt.firstLine, lastLine: stmt.lastLine, code: part.trim(), raw: rawParts[i].trim() },
-                        topLevel, locals))
+                        topLevel, locals, methodNames))
                     : null;
                 recs = (recs !== null && recs.every((rec) => rec.kind !== 'unowned')) ? recs : null;
             }
-            if (recs === null) recs = [classifyStatement(stmt, topLevel, locals)];
+            if (recs === null) recs = [classifyStatement(stmt, topLevel, locals, methodNames)];
             for (const rec of recs) {
                 if (rec.kind === 'unowned') {
                     // the span of the statement: the lines it covers, and the lines of the block
@@ -663,7 +667,7 @@ function findMethods(stmts, methodDepths) {
 //
 // A property is owned only when its value is a literal, and a statement that stands in a block
 // of createComponents is never owned.
-function classifyStatement(stmt, topLevel, locals) {
+function classifyStatement(stmt, topLevel, locals, methodNames) {
     const rec = {
         kind: 'unowned',
         name: '',
@@ -784,6 +788,47 @@ function classifyStatement(stmt, topLevel, locals) {
                 rec.reason = 'the parent is not a tracked variable or an app property';
                 return rec;
             }
+        }
+    }
+
+    // --- a factory-RHS creation ---------------------------------------------------
+    // app.X = app.m(...), where m names a METHOD of the class: the app-bound assignment
+    // hands its name to something the tool cannot type. The tool owns the NAME without
+    // claiming the TYPE: X becomes a control of type 'unknown' - name-resolvable,
+    // prop-bindable, never drawn, never measured, never laid out. The boundary is the
+    // model's own methods list: a call to a name that is not a class method is never a
+    // factory creation and falls through, exactly as at base. The parent must resolve -
+    // an app property or a tracked local - or the statement stays unowned; a local target
+    // stays 'statement' too (the local factory creations are not this shape).
+    const factory = /^app\.([A-Za-z][A-Za-z0-9_]*)\s*\(/.exec(rhs);
+    if (factory !== null && methodNames.has(factory[1])) {
+        const target = /^app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(lhs);
+        if (target !== null) {
+            const args = callArguments(rhs);
+            let parentName = '';
+            if (args.length > 0) {
+                const parent = /^\s*app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
+                if (parent !== null) parentName = parent[1];
+                else {
+                    const bare = /^\s*([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
+                    if (bare !== null && locals.has(bare[1])) parentName = locals.get(bare[1]);
+                }
+            }
+            // A factory creation with a parent that resolves to nothing - a bare untracked
+            // variable, any expression - still owns the app-bound NAME (the ruling's truth
+            // is the shape, not the parent's resolution; e.g. a parent held by a local the
+            // tool does not track). The parent answers '' then: the control is never drawn,
+            // measured or laid out, so nothing reads the empty parent.
+            if (!topLevel) {
+                rec.unownedKind = 'nested';
+                rec.reason = 'the statement is inside a block of createComponents';
+                return rec;
+            }
+            rec.kind = 'creation';
+            rec.name = target[1];
+            rec.type = 'unknown';
+            rec.parent = parentName;
+            return rec;
         }
     }
 

@@ -374,3 +374,43 @@ test('a Position written across continuation lines refuses at the press', () => 
     assert.equal(plainReason, '');
     assert.deepEqual(plainOp, { kind: 'reparentControl', name: 'Button', parent: 'PanelB' });
 });
+
+// ===========================================================================
+// The factory-RHS slice: reparenting a factory-created control REFUSES - the move would
+// rewrite the parent argument inside a call the tool does not own. The refusal joins the
+// reparent refusal family, the verb 'reparented'.
+const FACTORY_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        FactoryLabel',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    "            app.FactoryLabel = app.makeLabel(app.UIFigure, 'text');",
+    "            app.FactoryLabel.Tag = 'x';",
+    '        end',
+    '',
+    '        function l = makeLabel(parent, text)',
+    '            l = uilabel(parent);',
+    '            l.Text = text;',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('reparenting a factory-created control refuses with the family sentence', () => {
+    const m = modelOf(FACTORY_LINES.join('\n'));
+    assert.ok(m.controls.some((c) => c.name === 'FactoryLabel'),
+        'the control exists in the model (red at base: no control, the planner answers its unknown-name sentence instead)');
+    const [op, reason] = makeReparentControl(m, 'FactoryLabel', '$root');
+    assert.equal(op, null);
+    assert.equal(reason,
+        'the control FactoryLabel is created by a call the tool does not own, so it cannot be reparented');
+});

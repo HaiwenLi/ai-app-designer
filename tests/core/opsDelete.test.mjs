@@ -446,3 +446,49 @@ test('validateSave accepts the post-delete file', () => {
     assert.deepEqual(reportGroup.problems, []);
     assert.equal(reportGroup.ok, true);
 });
+
+// ===========================================================================
+// The factory-RHS slice: deleting a factory-created control removes the creation line and
+// its prop lines - the same machinery as any control (the write-path probe, pinned).
+const FACTORY_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        FactoryLabel',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    "            app.FactoryLabel = app.makeLabel(app.UIFigure, 'text');",
+    "            app.FactoryLabel.Tag = 'x';",
+    '        end',
+    '',
+    '        function l = makeLabel(parent, text)',
+    '            l = uilabel(parent);',
+    '            l.Text = text;',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+function factoryModel() {
+    return parseComponents(readAppSource(new TextEncoder().encode(FACTORY_LINES.join('\n')), 'factory app'));
+}
+
+test('deleting a factory-created control removes its creation line and its prop lines', () => {
+    const m = factoryModel();
+    assert.ok(m.controls.some((c) => c.name === 'FactoryLabel'), 'the control exists (red at base: no control)');
+    const [op, reason] = makeDeleteControl(m, ['FactoryLabel']);
+    assert.equal(reason, '');
+    const [m2, report] = applyOps(m, JSON.parse(JSON.stringify(op)));
+    assert.deepEqual(report.applied, [true]);
+    assert.equal(report.skipped.length, 0);
+    const text = m2.lines.join('\n');
+    assert.ok(!text.includes('app.FactoryLabel'), 'the creation line and its prop lines go');
+    assert.ok(text.includes('app.UIFigure = uifigure'), 'the rest of the file stands');
+});

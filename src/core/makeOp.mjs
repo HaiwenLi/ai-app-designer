@@ -836,6 +836,15 @@ export function makeReparentControl(model, name, parent) {
         return [op, reason];
     }
 
+    // a factory-created control refuses before the Position machinery: the reparent would
+    // rewrite the parent argument inside a call the tool does not own (the continuation-
+    // refusal family's structural tail, the verb 'reparented'; the page's structural mapper
+    // carries the zh mapping - the press refuses before any edit, so no other table speaks it)
+    if (control.type === 'unknown') {
+        reason = `the control ${name} is created by a call the tool does not own, so it cannot be reparented`;
+        return [op, reason];
+    }
+
     if (control.type === 'uifigure') {
         reason = `the control ${name} is the app root itself, so the reparent is refused`;
         return [op, reason];

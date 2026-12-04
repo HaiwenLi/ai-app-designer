@@ -10,6 +10,7 @@ import { positionOf } from '../../src/core/rectsOf.mjs';
 import { readAppSource } from '../../src/core/readAppSource.mjs';
 import { parseComponents } from '../../src/core/parseComponents.mjs';
 import { fixtureBytes } from '../helpers/env.mjs';
+import { kindOf } from '../../src/core/kinds.mjs';
 
 test('the literal parser accepts the literals', () => {
     const number = literalInfo('13');
@@ -820,4 +821,74 @@ test('a line with an unownable statement stays one unowned entry', () => {
     assert.ok(entries[0].text.includes('l.Layout.Column = 1'),
         'the entry text is the whole line');
     assert.equal(entries[0].line, entries[0].endLine, 'the span is the line, unchanged');
+});
+
+// ===========================================================================
+// The factory-RHS shape (the factory-RHS slice, FA1): app.X = app.m(...), where app.m names
+// a METHOD of the class, owns the control X with the type 'unknown' - the tool owns the
+// NAME without claiming the TYPE. The boundary is the methods list: a call to a name that
+// is not a class method is never a factory creation.
+const FACTORY_LINES = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        FactoryLabel',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 480 320];',
+    "            app.FactoryLabel = app.makeLabel(app.UIFigure, 'text');",
+    "            app.FactoryLabel.Tag = 'x';",
+    '        end',
+    '',
+    '        function l = makeLabel(parent, text)',
+    '            l = uilabel(parent);',
+    '            l.Text = text;',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a factory-RHS creation owns an unknown-type control; the boundary is the methods list', () => {
+    const m = parseComponents(readAppSource(new TextEncoder().encode(FACTORY_LINES.join('\n')), 'factory app'));
+    const label = m.controls.find((c) => c.name === 'FactoryLabel');
+    assert.ok(label, 'the factory-RHS creation owns the control (red at base: kind statement, no control)');
+    assert.equal(label.type, 'unknown');
+    assert.equal(label.parent, 'UIFigure');
+    assert.equal(label.createLine, 13);
+    assert.ok(!m.unowned.some((entry) => entry.line === 13), 'the creation line leaves unowned');
+    // the unknown type is the literal 'unknown': KINDS lacks it, so kindOf answers null
+    assert.equal(kindOf('unknown'), null);
+});
+
+test('a call to a name that is not a class method is never a factory creation', () => {
+    // the boundary fixture: idt_presets is a function, not a method of the class - both
+    // lines stay unowned 'statement' exactly as at base (a green guard)
+    const boundary = FACTORY_LINES.slice();
+    boundary[12] = '            app.NotFactory = idt_presets();';
+    boundary[13] = '            p = idt_presets();';
+    const m = parseComponents(readAppSource(new TextEncoder().encode(boundary.join('\n')), 'boundary app'));
+    assert.equal(m.controls.find((c) => c.name === 'NotFactory'), undefined);
+    const entry = m.unowned.find((e) => e.line === 13);
+    assert.ok(entry, 'the non-method app-bound call stays unowned');
+    assert.equal(entry.kind, 'statement');
+    const bare = m.unowned.find((e) => e.line === 14);
+    assert.ok(bare, 'the bare local call stays unowned');
+    assert.equal(bare.kind, 'statement');
+});
+
+test('a later property line of a factory-created control lands its prop and fires no unknownControl', () => {
+    const m = parseComponents(readAppSource(new TextEncoder().encode(FACTORY_LINES.join('\n')), 'factory app'));
+    const label = m.controls.find((c) => c.name === 'FactoryLabel');
+    assert.ok(label, 'the control exists (red at base)');
+    const tag = label.props.find((p) => p.name === 'Tag');
+    assert.ok(tag, 'the Tag prop lands on the control (red at base: the unknownControl problem fires)');
+    assert.equal(tag.valueText, "'x'");
+    assert.equal(tag.line, 14);
+    assert.ok(!m.problems.some((p) => p.kind === 'unknownControl'), 'no unknownControl problem fires');
 });
