@@ -153,6 +153,7 @@ export function withoutSemicolon(text) {
  */
 export function readNumberToken(text, k) {
     const n = text.length;
+    const start0 = k;
     if (k >= n) return ['', k];
     let sign = '';
     if (text[k] === '+' || text[k] === '-') {
@@ -180,7 +181,9 @@ export function readNumberToken(text, k) {
         fracDigits = text.slice(fracStart, k);
     }
     if (intDigits === '' && fracDigits === '') {
-        return ['', k - sign.length];
+        // a failed read rewinds to the ORIGINAL offset - any sign and the dot it consumed
+        // are put back, so a caller that rejects the token reads on from where it started
+        return ['', start0];
     }
     let tok = sign + intDigits + (dotSeen ? `.${fracDigits}` : '');
     if (k < n && (text[k] === 'e' || text[k] === 'E')) {
@@ -572,6 +575,10 @@ export function splitCode(line) {
             k = next;
             if (!closed) {
                 unterminated = true;
+                // no closing quote is fabricated: the code keeps the opener and the masked
+                // contents, and the raw code is exactly the source slice
+                code = code.slice(0, -1);
+                rawCode = rawCode.slice(0, -1);
                 break;
             }
             continue;
@@ -588,6 +595,10 @@ export function splitCode(line) {
             k = next;
             if (!closed) {
                 unterminated = true;
+                // no closing quote is fabricated: the code keeps the opener and the masked
+                // contents, and the raw code is exactly the source slice
+                code = code.slice(0, -1);
+                rawCode = rawCode.slice(0, -1);
                 break;
             }
             continue;

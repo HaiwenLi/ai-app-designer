@@ -4,7 +4,7 @@
 import { literalInfo } from './literalInfo.mjs';
 import { sizeListLiteral, assignedValueText } from './rectsOf.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
-import { blockMarkerOf, blockStep, lastSignificant, splitCode, splitStatements, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
+import { blockMarkerOf, blockStep, isIdentChar, lastSignificant, splitCode, splitStatements, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * MODEL = parseComponents(SRC) parses the app class that SRC describes - SRC is the Source
@@ -194,12 +194,28 @@ export function parseComponents(src) {
                 // parts come back in the same order; a count that disagrees leaves the
                 // line to the whole-statement fallback below.
                 const rawParts = splitStatements(stmt.raw);
-                recs = rawParts.length === codeParts.length
-                    ? codeParts.map((part, i) => classifyStatement(
-                        { firstLine: stmt.firstLine, lastLine: stmt.lastLine, code: part.trim(), raw: rawParts[i].trim() },
-                        topLevel, locals, methodNames))
-                    : null;
-                recs = (recs !== null && recs.every((rec) => rec.kind !== 'unowned')) ? recs : null;
+                if (rawParts.length === codeParts.length) {
+                    // the parts classify SEQUENTIALLY against a tentative locals map: a
+                    // part's local creation is the next part's parent now. The updates
+                    // commit only when EVERY part is owned; a line with any unownable part
+                    // demotes the whole line, the tentative map is discarded and the
+                    // whole-statement fallback below sees the map as the line found it.
+                    const tentative = new Map(locals);
+                    recs = codeParts.map((part, i) => {
+                        const rec = classifyStatement(
+                            { firstLine: stmt.firstLine, lastLine: stmt.lastLine, code: part.trim(), raw: rawParts[i].trim() },
+                            topLevel, tentative, methodNames);
+                        if (rec.kind === 'creation' && rec.localVar !== '') {
+                            tentative.set(rec.localVar, rec.name);
+                        }
+                        return rec;
+                    });
+                    if (recs.every((rec) => rec.kind !== 'unowned')) {
+                        for (const [name, held] of tentative) locals.set(name, held);
+                    } else {
+                        recs = null;
+                    }
+                }
             }
             if (recs === null) recs = [classifyStatement(stmt, topLevel, locals, methodNames)];
             for (const rec of recs) {
@@ -588,21 +604,44 @@ function countBlockKeywords(code) {
     let nEnd = 0;
     let depth = 0;
     let prev = '';
-    for (const tok of tokens) {
+    for (let t = 0; t < tokens.length; t += 1) {
+        const tok = tokens[t];
         if (tok === '(' || tok === '[' || tok === '{') {
             depth += 1;
         } else if (tok === ')' || tok === ']' || tok === '}') {
             depth -= 1;
         } else if (depth === 0) {
-            if (isBlockOpener(tok) && prev !== '.' && prev !== '@') {
+            if (isBlockOpener(tok) && prev !== '.' && prev !== '@' && sectionKeywordHere(tokens, t)) {
                 nOpen += 1;
-            } else if (tok === 'end') {
+            } else if (tok === 'end' && prev !== '.' && prev !== '@') {
+                // an end after a dot or an @ is a field or a handle token, not a closer
                 nEnd += 1;
             }
         }
         prev = tok;
     }
     return [nOpen, nEnd];
+}
+
+// ===========================================================================
+// True when the block opener at INDEX counts from this statement. A class-section keyword -
+// properties, methods, events, enumeration - counts only in statement-keyword position: the
+// statement's first word, and a following parenthesized group is an attribute clause (it
+// holds an '='), never a call's argument list such as properties(app). Every other opener
+// counts wherever isBlockOpener puts it.
+function sectionKeywordHere(tokens, index) {
+    const tok = tokens[index];
+    if (tok !== 'properties' && tok !== 'methods' && tok !== 'events'
+            && tok !== 'enumeration') {
+        return true;
+    }
+    if (index !== 0) return false;
+    if (tokens[index + 1] !== '(') return true;
+    for (let t = index + 2; t < tokens.length; t += 1) {
+        if (tokens[t] === ')') return false;
+        if (tokens[t] === '=') return true;
+    }
+    return false;
 }
 
 // ===========================================================================
@@ -614,18 +653,33 @@ function firstToken(code) {
 
 // ===========================================================================
 // The name of the function that CODE starts with.
+//
+// Every declaration form names its function: the argument list (function foo(a, b), the name
+// the token before the first '('), the output assignment with or without an argument list
+// (function out = foo, function [a, b] = foo(x) - the name the token after the '='), and the
+// parameterless form (function foo - the token after 'function'). Punctuation and an output
+// variable are never the name.
 function functionName(code) {
     const tokens = tokensOf(code);
     if (tokens.length === 0 || tokens[0] !== 'function') return '';
-    let open = -1;
+    let eq = -1;
     for (let t = 1; t < tokens.length; t += 1) {
-        if (tokens[t] === '(') {
-            open = t;
+        if (tokens[t] === '=') {
+            eq = t;
             break;
         }
+        if (tokens[t] === '(') break;
     }
-    if (open < 1) return '';
-    return tokens[open - 1];
+    if (eq > 0) return nameToken(tokens[eq + 1]);
+    for (let t = 1; t < tokens.length; t += 1) {
+        if (tokens[t] === '(') return nameToken(tokens[t - 1]);
+    }
+    return nameToken(tokens[1]);
+}
+
+// The token as a function name, '' when it is not one.
+function nameToken(tok) {
+    return typeof tok === 'string' && tok.length >= 1 && isIdentChar(tok[0]) ? tok : '';
 }
 
 // ===========================================================================

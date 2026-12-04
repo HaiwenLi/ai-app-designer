@@ -4,7 +4,7 @@ import { METRICS } from './metrics.mjs';
 import { literalInfo } from './literalInfo.mjs';
 import { drawableAreaOf as drawableOf } from './drawable.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
-import { splitTopLevel, withoutSemicolon } from './matlabLex.mjs';
+import { codePartOf, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * ROWS = rectsOf(MODEL, CELLS?) turns the model that parseComponents read from an app file into
@@ -554,9 +554,36 @@ function cellSizes(text) {
 // elements are read through cellSizes, the pure reader sizeList uses.
 export function sizeListLiteral(text) {
     if (typeof text !== 'string') return null;
-    const trimmed = text.trim();
+    // The trailing comment is stripped string-aware (splitCode's cut: a % inside a string is
+    // content, a quote after a name is a transpose), so a comment's braces have no lexical
+    // role and a quoted % stays content. The comment alone is cut away; the cell's own text
+    // stays raw for the value reader below.
+    const trimmed = codePartOf(text).trim();
     if (trimmed === '' || trimmed[0] !== '{') return null;
-    if (!trimmed.includes('}')) return null;      // the cell never closes: no sizes at all
+    // Exactly ONE closed outer cell plus nothing but whitespace: the outer cell must close
+    // at the last significant character. The brace scan rides the shared string stepper, so
+    // a brace or a % inside a string is never a brace, and a second cell, a trailing
+    // operator, an identifier or any other garbage never passes.
+    let depth = 0;
+    let close = -1;
+    let quoteState = false;
+    for (let k = 0; k < trimmed.length;) {
+        const [next, inString, quoted] = stringStep(trimmed, k, quoteState);
+        if (!quoted) {
+            if (trimmed[k] === '{') depth += 1;
+            else if (trimmed[k] === '}') {
+                depth -= 1;
+                if (depth === 0) {
+                    close = k;
+                    break;
+                }
+            }
+        }
+        quoteState = inString;
+        // a character that is neither a quote nor inside a string answers the same index
+        k = next === k ? k + 1 : next;
+    }
+    if (close !== trimmed.length - 1) return null;
     const sizes = cellSizes(trimmed);
     let number = false;
     for (const size of sizes) {

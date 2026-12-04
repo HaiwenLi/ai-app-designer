@@ -218,7 +218,9 @@ test("generateApp emits the writer's shape and re-parses to the plan", () => {
     assert.equal(model.problems.length, 0, JSON.stringify(model.problems));
     assert.equal(model.unowned.length, 0, JSON.stringify(model.unowned));
     assert.deepEqual(model.methods.map((method) => method.name),
-        ['startupFcn', 'UIFigureCloseRequest', 'delete'],
+        // the constructor `function app = IDT_mock` is an output form without an argument
+        // list: the reader names it, as it names every declaration form
+        ['startupFcn', 'UIFigureCloseRequest', 'IDT_mock', 'delete'],
         'the startup and close-request methods of Decision N are there');
 
     // every control of the plan is created, parented and positioned as the plan says
@@ -336,7 +338,7 @@ test('the committed corpus golden re-parses to the corpus app', async () => {
     assert.equal(model.problems.length, 0, JSON.stringify(model.problems));
     assert.equal(model.unowned.length, 0, JSON.stringify(model.unowned));
     assert.deepEqual(model.methods.map((method) => method.name),
-        ['startupFcn', 'UIFigureCloseRequest', 'delete']);
+        ['startupFcn', 'UIFigureCloseRequest', 'annotated', 'delete']);
     assert.deepEqual(model.controls.map((control) => control.name), [
         'UIFigure', 'TabGroup', 'ShowTab', 'SideBar', 'ParamsPanel', 'RunButton', 'SampleField',
         'ThresholdField', 'ViewSlider', 'ViewAxes', 'LogArea', 'CalTab', 'Panel', 'Label',

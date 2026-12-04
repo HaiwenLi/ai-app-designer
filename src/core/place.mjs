@@ -8,7 +8,8 @@ import { rectsOf, positionOf } from './rectsOf.mjs';
 import { controlRects } from './controlRects.mjs';
 import { propertyTable } from './propertyTable.mjs';
 import { drawableAreaOf, drawableOriginOf } from './drawable.mjs';
-import { codePartOf, isCommentLine } from './matlabLex.mjs';
+import { codePartOf, isCommentLine, blockMarkerOf, blockStep } from './matlabLex.mjs';
+import { isBlockOpener } from './matlabTokens.mjs';
 
 // A parent whose drawable area is under this many pixels in a direction refuses the drop
 // (the shelved design's rule of 7.2: too small to hold a 20 px control).
@@ -703,21 +704,23 @@ function firstWordOf(line) {
     return hit === null ? '' : hit[1];
 }
 
-const BLOCK_OPENERS = new Set([
-    'classdef', 'properties', 'methods', 'events', 'enumeration', 'function',
-    'if', 'for', 'while', 'switch', 'try', 'parfor', 'arguments',
-]);
-
 // ===========================================================================
 // Every properties block of the file, found with a light scan: the blocks open with their
 // keyword as the line's first code word and close with an end as the first code word, so the
-// scan never needs MATLAB's parser. Each block carries its header line, its first and last
+// scan never needs MATLAB's parser. The openers are the shared opener rule (matlabTokens
+// isBlockOpener, spmd included), and the lines inside a %{ %} block comment are no code at
+// all: the comment depth is the shared stepper's (matlabLex blockStep), the scanLine pattern
+// the reader itself uses. Each block carries its header line, its first and last
 // line numbers, and its declarations - the name, the line, the class token of a typed
 // declaration, the class of a comment-style declaration, the indent.
 function propertiesBlocks(lines) {
     const blocks = [];
     const stack = [];
+    let commentDepth = 0;
     for (let i = 0; i < lines.length; i += 1) {
+        const role = blockMarkerOf(lines[i]);
+        commentDepth = blockStep(commentDepth, lines[i]);
+        if (role !== 'none' || commentDepth > 0) continue;
         const word = firstWordOf(lines[i]);
         if (word === '') continue;
         if (word === 'end') {
@@ -728,7 +731,7 @@ function propertiesBlocks(lines) {
             }
             continue;
         }
-        if (BLOCK_OPENERS.has(word)) {
+        if (isBlockOpener(word)) {
             stack.push(word === 'properties'
                 ? { kind: 'properties', header: codePartOf(lines[i]).trim(), firstLine: i + 1, decls: [] }
                 : { kind: word });
@@ -826,10 +829,19 @@ function commonColumnOf(columns) {
 
 // ===========================================================================
 // The lines of the createComponents method: its function line and its matching end, found with
-// the same light scan. Answers null when the file has no such method or its block never ends.
+// the same light scan opsSpans.mjs uses for the control spans - the blocks open with their
+// keyword as the line's first code word and close with an end as the first code word, over
+// the shared opener rule and the shared block-comment stepper. Answers null when the file has
+// no such method or its block never ends.
 function createComponentsSpan(lines) {
+    // the start scan rides the shared block-comment stepper from the very first line, so a
+    // fake `function createComponents` inside a %{ %} block comment is never chosen
     let start = -1;
+    let commentDepth = 0;
     for (let i = 0; i < lines.length; i += 1) {
+        const role = blockMarkerOf(lines[i]);
+        commentDepth = blockStep(commentDepth, lines[i]);
+        if (role !== 'none' || commentDepth > 0) continue;
         if (/^\s*function\s+createComponents\s*\(/.test(lines[i])) {
             start = i;
             break;
@@ -838,11 +850,14 @@ function createComponentsSpan(lines) {
     if (start < 0) return null;
     let depth = 1;
     for (let i = start + 1; i < lines.length; i += 1) {
+        const role = blockMarkerOf(lines[i]);
+        commentDepth = blockStep(commentDepth, lines[i]);
+        if (role !== 'none' || commentDepth > 0) continue;
         const word = firstWordOf(lines[i]);
         if (word === 'end') {
             depth -= 1;
             if (depth === 0) return { start: start + 1, end: i + 1 };
-        } else if (BLOCK_OPENERS.has(word)) {
+        } else if (isBlockOpener(word)) {
             depth += 1;
         }
     }

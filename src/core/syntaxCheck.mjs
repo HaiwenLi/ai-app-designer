@@ -124,7 +124,8 @@ function balanceOf(text) {
                 if (opensBlockHere(tok, prev, openKw)) {
                     openKw.push(tok);
                     openLine.push(k);
-                } else if (tok === 'end') {
+                } else if (tok === 'end' && prev !== '.' && prev !== '@') {
+                    // an end after a dot or an @ is a field or a handle token, not a closer
                     if (openKw.length === 0) {
                         problems.push({ line: k, message: 'this end closes no open block' });
                     } else {
@@ -194,11 +195,11 @@ function opensBlockHere(tok, prev, openKw) {
  * comment cuts the line at its '%'; a %{ block comment is handled by balanceOf; the '...' of a
  * continuation comments out the rest of its line. An unterminated string swallows the rest of
  * the line, as the string does in MATLAB, and UNTERMINATED is true then - checkcode's STRIN,
- * which balanceOf reports with the line of the string. splitCode appends a synthetic closing
- * quote to an unterminated string's code; the contract here carries none, so the adapter
- * drops it.
+ * which balanceOf reports with the line of the string. splitCode fabricates no closing quote
+ * for an unterminated string's code, and neither does this adapter: the masked code is used
+ * as splitCode answered it.
  */
 function stripLine(line) {
     const { code, unterminated } = splitCode(line);
-    return [unterminated ? code.slice(0, -1) : code, unterminated];
+    return [code, unterminated];
 }

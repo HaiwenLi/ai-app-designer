@@ -15,7 +15,8 @@
 // the control outside that run is a split the delete refuses (makeDeleteControl), because it
 // would dangle after the block was taken out.
 
-import { codePartOf, isBlankLine, isCommentLine, splitCode, splitStatements } from './matlabLex.mjs';
+import { codePartOf, isBlankLine, isCommentLine, splitCode, splitStatements, blockMarkerOf, blockStep } from './matlabLex.mjs';
+import { isBlockOpener } from './matlabTokens.mjs';
 
 /**
  * SPANS = controlSpans(MODEL, NAME) answers where a control lives in the file that MODEL
@@ -320,11 +321,20 @@ function lineRange(from, to) {
 // ===========================================================================
 // The lines of the createComponents method: its function line and its matching end, found with
 // the same light scan place.mjs uses for its anchors - the blocks open with their keyword as
-// the line's first code word and close with an end as the first code word. Null when the file
-// has no such method or its block never ends.
+// the line's first code word and close with an end as the first code word. The openers are the
+// shared opener rule (matlabTokens isBlockOpener, spmd included), and the lines inside a
+// %{ %} block comment are no code at all: the comment depth is the shared stepper's
+// (matlabLex blockStep), the scanLine pattern the reader itself uses. Null when the file has
+// no such method or its block never ends.
 function createComponentsSpan(lines) {
+    // the start scan rides the shared block-comment stepper from the very first line, so a
+    // fake `function createComponents` inside a %{ %} block comment is never chosen
     let start = -1;
+    let commentDepth = 0;
     for (let i = 0; i < lines.length; i += 1) {
+        const role = blockMarkerOf(lines[i]);
+        commentDepth = blockStep(commentDepth, lines[i]);
+        if (role !== 'none' || commentDepth > 0) continue;
         if (/^\s*function\s+createComponents\s*\(/.test(lines[i])) {
             start = i;
             break;
@@ -333,11 +343,14 @@ function createComponentsSpan(lines) {
     if (start < 0) return null;
     let depth = 1;
     for (let i = start + 1; i < lines.length; i += 1) {
+        const role = blockMarkerOf(lines[i]);
+        commentDepth = blockStep(commentDepth, lines[i]);
+        if (role !== 'none' || commentDepth > 0) continue;
         const word = firstWordOf(lines[i]);
         if (word === 'end') {
             depth -= 1;
             if (depth === 0) return { start: start + 1, end: i + 1 };
-        } else if (BLOCK_OPENERS.has(word)) {
+        } else if (isBlockOpener(word)) {
             depth += 1;
         }
     }
@@ -362,13 +375,6 @@ function firstWordOf(line) {
     const hit = /^([A-Za-z]\w*)/.exec(t);
     return hit === null ? '' : hit[1];
 }
-
-// ===========================================================================
-// The block openers the end-matching counts - place.mjs's set, copied.
-const BLOCK_OPENERS = new Set([
-    'classdef', 'properties', 'methods', 'events', 'enumeration', 'function',
-    'if', 'for', 'while', 'switch', 'try', 'parfor', 'arguments',
-]);
 
 // ===========================================================================
 // The statements of the createComponents body, the `...` continuations JOINED: each entry is

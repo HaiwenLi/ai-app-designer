@@ -24,7 +24,9 @@ test('the template reads as one control, the figure', () => {
     assert.equal(model.unowned.length, 0, JSON.stringify(model.unowned));
     assert.deepEqual(
         model.methods.map((method) => method.name),
-        ['startupFcn', 'UIFigureCloseRequest', 'delete'],
+        // the constructor `function app = Blank1` is an output form without an argument
+        // list: the reader names it, as it names every declaration form
+        ['startupFcn', 'UIFigureCloseRequest', 'Blank1', 'delete'],
         'createComponents aside, the skeleton methods are there');
 });
 

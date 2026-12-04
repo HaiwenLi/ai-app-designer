@@ -146,8 +146,12 @@ function readCell(text) {
         k = next;
         if (!sok) return [false, [], k, 'a string in the cell is not closed'];
         items.push(s);
+        // the separators: a comma or a semicolon consumes one; whitespace between the
+        // elements needs none - the loop head reads the next string. Zero characters are
+        // no separator: without space, comma or the closing brace the cell is not closed.
+        const beforeSpace = k;
         k = skipSpace(text, k);
-        if (k < n && text[k] === ',') {
+        if (k < n && (text[k] === ',' || text[k] === ';')) {
             k += 1;
             continue;
         }
@@ -155,7 +159,8 @@ function readCell(text) {
             k += 1;
             break;
         }
-        return [false, [], k, 'the cell is not closed'];
+        if (k === beforeSpace) return [false, [], k, 'the cell is not closed'];
+        continue;
     }
     return [true, items, k, ''];
 }
