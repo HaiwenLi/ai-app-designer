@@ -21,7 +21,7 @@ test('the figure Visible checkbox derives from the string pair and writes the st
     const tool = await startTool({ fixture: 'canvas_app.m' });
     t.after(() => tool.close());
 
-    await clickElement(tool, '[data-name="UIFigure"]');
+    await clickElement(tool, '#tree [data-tree="UIFigure"]');
     // ('Visible', 'off') in the creation pair: unchecked
     assert.equal(await checkboxState(tool), false);
     assert.equal((await stateOf(tool)).dirty, false);
