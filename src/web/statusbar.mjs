@@ -103,41 +103,45 @@ export function attachPositionInput(input, index, session, doc = document) {
         }
         if (event.key === 'Enter') {
             event.preventDefault();
-            commitPositionField(session, input, index, baseline, doc);
+            // C2: the commit's answer is the baseline the closure keeps, so a later Escape
+            // restores the value the file holds, not the value the focus caught.
+            baseline = commitPositionField(session, input, index, baseline, doc);
             input.blur();
         }
     });
 }
 
-// Parse, clamp to slice-2 rules, and apply one position edit for the primary selection.
+// Parse, clamp to slice-2 rules, and apply one position edit for the primary selection. The
+// answer is the baseline the caller keeps: the committed value when the edit applied, the
+// given baseline when it refused (the field already shows it again).
 export function commitPositionField(session, input, index, baseline, doc = document) {
     const view = session.state();
     if (view.selection.length === 0) {
         input.value = baseline;
-        return;
+        return baseline;
     }
     const controlName = view.selection[view.selection.length - 1];
     const model = session.current();
     if (model === null) {
         input.value = baseline;
-        return;
+        return baseline;
     }
     const control = model.controls.find((entry) => entry.name === controlName);
     if (control === undefined || !canMove(control)) {
         input.value = baseline;
-        return;
+        return baseline;
     }
     const current = positionOf(control);
     if (current === null) {
         input.value = baseline;
-        return;
+        return baseline;
     }
     const raw = input.value.trim();
     const num = Number(raw);
     if (raw === '' || !Number.isFinite(num)) {
         input.value = baseline;
         showFieldError(input, REFUSAL_NUMBER, doc);
-        return;
+        return baseline;
     }
     const next = current.slice();
     next[index] = num;
@@ -145,16 +149,16 @@ export function commitPositionField(session, input, index, baseline, doc = docum
     if (fail !== '') {
         input.value = baseline;
         showFieldError(input, fail, doc);
-        return;
+        return baseline;
     }
     const answer = session.applyEdit({ kind: 'setPosition', control: controlName, value: next });
     if (answer.ok !== true) {
         input.value = baseline;
         showFieldError(input, reasonToChinese(answer.why), doc);
-        return;
+        return baseline;
     }
     clearFieldError(input);
-    baseline = String(next[index]);
+    return String(next[index]);
 }
 
 // ===========================================================================

@@ -61,8 +61,9 @@ export function bindReload({
         dismissedHash = null;
         if (choice === 'discard') {
             session.revert();
-            session.open(file, view);
-            setReloadDiagnostics([]);
+            // C3: the discard reloads through the page's openFile hook - the same path
+            // loadFromDisk takes - so the page-level open side effects fire.
+            await loadFromDisk(file);
             setStatus('已重新加载');
             render();
             return;

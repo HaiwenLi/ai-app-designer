@@ -181,6 +181,7 @@ export function bindInspector(root, session) {
             && body.contains(active)) {
             return;
         }
+        for (const close of [...enumClosers]) close();
         body.replaceChildren();
         const view = session.state();
         const model = session.current();
@@ -233,13 +234,29 @@ export function bindInspector(root, session) {
             body.append(sec);
             for (const row of grouped.get(group)) {
                 if (row.name === 'Position' && group === '位置和大小') {
-                    appendPositionRows(body, control, row, model, name, session, autoCell);
+                    appendPositionRows(body, control, row, model, name, session, autoCell, enumClosers);
                 } else {
-                    appendRow(body, control, row, model, name, session, autoCell);
+                    appendRow(body, control, row, model, name, session, autoCell, enumClosers);
                 }
             }
         }
     }
+
+    // C2: a committed Enter on a position field blurs before the page can redraw, and the
+    // draw guard above skips a focused field - so the row draws once the field lets the
+    // focus go, from the state the commit left. The listener is named so destroy() can take
+    // it off the body (the coordinator's correction: an anonymous listener would survive).
+    const onFieldBlur = (event) => {
+        const target = event.target;
+        if (target instanceof HTMLInputElement && target.dataset.inspField !== undefined) {
+            setTimeout(draw, 0);
+        }
+    };
+    body.addEventListener('focusout', onFieldBlur);
+
+    // C5: the close of every enum list now open - a redraw or the destroy takes the open
+    // lists and their document listeners down with the rows that held them.
+    const enumClosers = new Set();
 
     const stop = session.subscribe(draw);
     draw();
@@ -249,6 +266,8 @@ export function bindInspector(root, session) {
             if (stopped) return;
             stopped = true;
             stop();
+            for (const close of [...enumClosers]) close();
+            body.removeEventListener('focusout', onFieldBlur);
             body.replaceChildren();
             if (cap !== null) {
                 const cnt = cap.querySelector('.cnt');
@@ -293,9 +312,9 @@ function valueGroupOf(name) {
 }
 
 // ===========================================================================
-function appendPositionRows(parent, control, row, model, controlName, session, autoCell) {
+function appendPositionRows(parent, control, row, model, controlName, session, autoCell, closers = null) {
     if (row.name === 'Row' || row.name === 'Column') {
-        appendRow(parent, control, row, model, controlName, session, autoCell);
+        appendRow(parent, control, row, model, controlName, session, autoCell, closers);
         return;
     }
     const pos = positionOf(control);
@@ -338,7 +357,7 @@ function isDraftOf(session, name) {
 }
 
 // ===========================================================================
-function appendRow(parent, control, row, model, controlName, session, autoCell) {
+function appendRow(parent, control, row, model, controlName, session, autoCell, closers = null) {
     const arow = document.createElement('div');
     arow.className = 'arow attr';
     arow.dataset.inspProp = row.name;
@@ -393,7 +412,7 @@ function appendRow(parent, control, row, model, controlName, session, autoCell) 
     } else if (row.kind === 'bool') {
         pv.append(boolEditor(controlName, row, valueText, session, pv));
     } else if (row.kind === 'enum') {
-        pv.append(enumEditor(controlName, row, valueText, session, pv));
+        pv.append(enumEditor(controlName, row, valueText, session, pv, closers));
     } else if (row.kind === 'color') {
         pv.append(colorEditor(controlName, row, valueText, session, pv));
     } else {
@@ -508,7 +527,7 @@ function boolEditor(controlName, row, valueText, session, pv) {
 // words (spec 9.9), a pick commits the value and closes the list, and a click outside closes it.
 // A refusal keeps the old value and says why in the row, showFieldError's way. The list lives
 // inside the field, so a redraw that replaces the row takes both away together.
-function enumEditor(controlName, row, valueText, session, pv) {
+function enumEditor(controlName, row, valueText, session, pv, closers = null) {
     const wrap = document.createElement('div');
     wrap.className = 'dd pdd w';
     wrap.tabIndex = 0;
@@ -531,7 +550,9 @@ function enumEditor(controlName, row, valueText, session, pv) {
             list = null;
         }
         document.removeEventListener('click', onDocumentClick, true);
+        if (closers !== null) closers.delete(close);
     }
+    if (closers !== null) closers.add(close);   // C5: a redraw or the destroy closes it
     function commit(value) {
         close();
         const answer = session.applyEdit({
@@ -558,7 +579,12 @@ function enumEditor(controlName, row, valueText, session, pv) {
             const item = document.createElement('div');
             item.className = 'dd-item';
             item.textContent = wordOf(value);
-            item.addEventListener('click', () => commit(value));
+            item.addEventListener('click', (event) => {
+                // C5: the pick's click must not bubble into the wrap's opener - a refused
+                // commit leaves the list closed, not reopened by its own click.
+                event.stopPropagation();
+                commit(value);
+            });
             list.append(item);
         }
         wrap.append(list);

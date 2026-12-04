@@ -29,10 +29,12 @@ export function bootState(params, stored) {
         };
     }
     const token = params.get('token') ?? '';
-    const hasFile = params.has('file');
+    // C4: a `file=` with an empty value is absent - the file id is null, never '', so the
+    // page never asks for GET /api/file/.
+    const fileId = params.has('file') && params.get('file') !== '' ? params.get('file') : null;
     return {
         token,
-        fileId: hasFile ? params.get('file') : null,
-        store: { token, fileId: hasFile ? params.get('file') : null },
+        fileId,
+        store: { token, fileId },
     };
 }

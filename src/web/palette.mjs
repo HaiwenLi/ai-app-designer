@@ -50,7 +50,8 @@ export function bindPalette(palette, { canvas, place, zoom }) {
     }
 
     function disarm() {
-        armed = null;
+        if (endDrag !== null) endDrag();    // C1: a disarm ends the live press-drag too -
+        armed = null;                       // the document listeners off, the outline down
         mark(null);
         say(canvas, '');
     }
@@ -89,7 +90,8 @@ export function bindPalette(palette, { canvas, place, zoom }) {
     // kind's default size follows the pointer while it is over the canvas viewport, the release
     // over the viewport places, and the release anywhere else - and a cancelled pointer -
     // leaves the tool armed. A press on a leaf that is not placeable is said by the click.
-    palette.addEventListener('pointerdown', (event) => {
+    const onPaletteDown = (event) => {
+        if (endDrag !== null) endDrag();    // C1: a second press ends the first, live drag
         if (event.button !== 0) return;
         const leaf = leafOf(event);
         if (leaf === null) return;
@@ -98,6 +100,7 @@ export function bindPalette(palette, { canvas, place, zoom }) {
         arm(leaf, kind);
 
         const move = (moveEvent) => {
+            if (armed === null) return;     // C1: a move of a drag that no longer lives acts not
             const box = canvas.getBoundingClientRect();
             const over = overCanvas(moveEvent.clientX, moveEvent.clientY);
             removePlaceOutline(canvas);
@@ -127,13 +130,14 @@ export function bindPalette(palette, { canvas, place, zoom }) {
         doc.addEventListener('pointerup', up, true);
         doc.addEventListener('pointercancel', endTracking, true);
         endDrag = endTracking;
-    });
+    };
+    palette.addEventListener('pointerdown', onPaletteDown);
 
     // A click on a placeable leaf arms the kind again - the pointerdown of the same click did
     // that already, so this is the leaf's answer to a click that reaches it by any other way.
     // A click on a leaf that is not placeable keeps today's mark and says so; while armed it
     // disarms first, for the leaf it names is not a kind the page can place.
-    palette.addEventListener('click', (event) => {
+    const onPaletteClick = (event) => {
         const leaf = leafOf(event);
         if (leaf === null) return;
         const kind = kindOfLeaf(leaf);
@@ -144,7 +148,8 @@ export function bindPalette(palette, { canvas, place, zoom }) {
         disarm();
         mark(leaf);
         say(canvas, NOT_PLACEABLE_OF((leaf.textContent ?? '').trim()));
-    });
+    };
+    palette.addEventListener('click', onPaletteClick);
 
     // Esc disarms while the tool is armed, the way the canvas's keyboard keeps its guards: no
     // key with Ctrl, Alt or Meta, no key of a field, and no key while a dialog has the page.
@@ -181,6 +186,8 @@ export function bindPalette(palette, { canvas, place, zoom }) {
         },
         destroy() {
             if (endDrag !== null) endDrag();
+            palette.removeEventListener('pointerdown', onPaletteDown);
+            palette.removeEventListener('click', onPaletteClick);
             doc.removeEventListener('keydown', onKeydown);
             doc.removeEventListener('pointerdown', onElsewhere, true);
             if (armed !== null) disarm();
