@@ -663,10 +663,12 @@ test('a delete whose block line hides an unowned if-head refuses', () => {
             + 'stand on its own line before it can be deleted');
 });
 
-test('a single continued creation still deletes, the base bytes byte for byte', () => {
-    // The green guard (ruling C1): the join must never turn every `...` line into a
-    // neighbor - a single continued creation is one statement, and its delete behaves
-    // exactly as at base. The bytes below are the base behavior, probed at 5a5281f.
+test('a single continued creation still deletes, the whole statement', () => {
+    // The green guard of ruling C1, carried into the orphan-delete slice: the join must
+    // never turn every `...` line into a neighbour - a single continued creation is one
+    // statement. Its delete removes the WHOLE statement span (both physical lines, the
+    // span the reader's own statement model computes), never only the creation line with
+    // the orphan continuation left behind - the file still parses after the delete.
     const app = [
         'classdef sample_app < matlab.apps.AppBase',
         '    properties (Access = public)',
@@ -690,6 +692,52 @@ test('a single continued creation still deletes, the base bytes byte for byte', 
     assert.notEqual(op, null, reason);
     const [m2, report] = applyOps(m, [op]);
     assert.deepEqual(report.applied, [true]);
+    const remains = m2.lines.join('\n');
+    assert.equal(remains, [
+        'classdef sample_app < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        Lbl',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Lbl = uilabel(app.UIFigure);',
+        '        end',
+        '    end',
+        'end',
+    ].join('\n'));
+    assert.equal(remains.includes("'Text'"), false, 'no orphan continuation stays');
+    // the saved bytes re-read clean
+    parseComponents(readAppSource(new TextEncoder().encode(m2.lines.join('\n'))));
+});
+
+test('a single NON-continued creation deletes one line, as at base', () => {
+    // The second green guard of the orphan-delete slice: a creation with no continuation
+    // keeps the base span (one line) - the whole-statement extension touches only the
+    // continued shape.
+    const app = [
+        'classdef sample_app < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        Btn',
+        '        Lbl',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.Btn = uibutton(app.UIFigure);',
+        '            app.Lbl = uilabel(app.UIFigure);',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ];
+    const m = parseComponents(readAppSource(new TextEncoder().encode(app.join('\n'))));
+    const [op, reason] = makeDeleteControl(m, ['Btn']);
+    assert.notEqual(op, null, reason);
+    const [m2, report] = applyOps(m, [op]);
+    assert.deepEqual(report.applied, [true]);
     assert.equal(m2.lines.join('\n'), [
         'classdef sample_app < matlab.apps.AppBase',
         '    properties (Access = public)',
@@ -699,7 +747,6 @@ test('a single continued creation still deletes, the base bytes byte for byte', 
         '    methods (Access = public)',
         '        function createComponents(app)',
         "            app.UIFigure = uifigure('Visible', 'off');",
-        "                'Text', 'Ok');",
         '            app.Lbl = uilabel(app.UIFigure);',
         '        end',
         '    end',

@@ -273,6 +273,23 @@ export function spansInLines(lines, name) {
         if (answer.neighborLine > 0) break;
     }
 
+    // the whole logical statement the creation line opens goes with the block: a continued
+    // creation's tail line carries no `app.<Name>` token, so the contiguous run above stops
+    // short of it, and a delete that took only the run out would leave the orphan
+    // continuation behind - the file no longer parses. The reader's own statement model
+    // joins the continuation (parseComponents' statementsOf), so the block holds the
+    // statement's last physical line too. Only when the statement is the control's own: a
+    // joined statement that hides a neighbour's statement is named above, and the
+    // structural consumers refuse on it before any line moves.
+    if (answer.neighborLine === 0) {
+        for (const statement of statements) {
+            if (statement.startLine > answer.createLine) break;
+            const last = statement.startLine
+                + (statement.text.length - statement.text.replace(/\n/g, '').length);
+            if (last > answer.blockEnd) answer.blockEnd = last;
+        }
+    }
+
     // the declarations: above createComponents, a line whose code part starts with the name -
     // the bare name, the name with its class, or the name with the class in a comment
     const declared = new RegExp(`^${escapeRegExpText(name)}(?:\\s|$)`);
