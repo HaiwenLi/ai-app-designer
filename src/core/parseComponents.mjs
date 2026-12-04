@@ -692,8 +692,12 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
     const raw = stmt.raw;
 
     // --- an axes label ----------------------------------------------------------
+    // The block rule (the gemini round-2 core family, ruling C3) gates the label match:
+    // a title/xlabel/ylabel/zlabel inside if/for/while/switch/try is an unowned
+    // statement of the block - only a top-level label is an axesLabel. The reader's
+    // block contract wins over the label match.
     const label = /^\s*(title|xlabel|ylabel|zlabel)\s*\(/.exec(code);
-    if (label !== null) {
+    if (label !== null && topLevel) {
         const args = callArguments(raw);
         if (args.length >= 2) {
             const parent = /^\s*app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);

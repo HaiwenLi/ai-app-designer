@@ -941,8 +941,10 @@ function pickComponentsAnchor(lines, span) {
 // assignment that starts app.<Name>.<anything>, SHOW_FIGURE the line that shows the figure,
 // and APP_NAME every app.<Name> the file names. Static patterns only: a pattern built by
 // interpolating a name would hold backslash runs that read like a machine's paths.
+// SHOW_FIGURE speaks both quotes (the DQ slice's truth, ruling C4): MATLAB's Visible is
+// written 'on' or "on" alike.
 const CREATION = /^\s*app\.([A-Za-z]\w*)\s*=\s*(u\w+)\s*\(/;
 const FIGURE_CREATION = /^\s*app\.([A-Za-z]\w*)\s*=\s*uifigure\s*\(/;
 const OWN_ASSIGNMENT = /^\s*app\.([A-Za-z]\w*)(?:\.\w+)+\s*=/;
-const SHOW_FIGURE = /^\s*app\.([A-Za-z]\w*)\.Visible\s*=\s*'on'/;
+const SHOW_FIGURE = /^\s*app\.([A-Za-z]\w*)\.Visible\s*=\s*(['"])on\2/;
 const APP_NAME = /\bapp\.([A-Za-z]\w*)/g;

@@ -526,6 +526,17 @@ export function applyOps(model, ops) {
                     noteSkip(skipped, applied, i + 1, parentProblem);
                     break;
                 }
+                // the replay net of the descendant cycle (ruling C2): a move into the control
+                // itself or one of its descendants skips, with the planner's standing
+                // sentence - the chain is read from THE LINES THE REPLAY HOLDS, so a stale
+                // op cannot ride a parent chain the replay has already rewritten (the zh
+                // mapping rides the drag path's existing entry)
+                if (descendantCycleInLines(lines, op.name, op.parent)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the parent ${op.parent} is the control ${op.name} itself or one of `
+                            + 'its descendants, so the reparent is refused');
+                    break;
+                }
 
                 // the Position line: the LAST assignment inside the creation block, by line
                 // number - the line the rebase rewrites. An auto-placed child has no Position
@@ -534,7 +545,11 @@ export function applyOps(model, ops) {
                 // edit.
                 const positionPattern = new RegExp(
                     `^([ \\t]*app\\.${escapeRegExpText(op.name)}\\.Position[ \\t]*=[ \\t]*)`
-                        + '\\[[^\\]]*\\]([ \\t]*;.*)$');
+                        // the terminator is optional (the gemini round-2 core family, ruling
+                        // C2): the planner plans a semicolonless one-line Position, so the
+                        // apply must rebase it too - a lying "has no Position line" skip
+                        // would send the user hunting a line that is not the problem
+                        + '\\[[^\\]]*\\]([ \\t]*;.*)?$');
                 let positionLine = 0;
                 for (let n = found.blockStart; n <= found.blockEnd; n += 1) {
                     if (positionPattern.test(lines[n - 1])) positionLine = n;
@@ -890,4 +905,27 @@ function localDeleteTarget(model, names) {
     }
     const hit = set.find((name) => isLocalName(name));
     return hit === undefined ? '' : hit;
+}
+
+// ===========================================================================
+// True when PARENT is NAME itself or one of NAME's descendants, the chain read from THE
+// REPLAYED LINES (ruling C2): every creation line's parent argument, first match wins, and
+// the walk stops with a seen set so a broken chain cannot loop. '' and '$root' name the
+// figure, which is no one's descendant.
+function descendantCycleInLines(lines, name, parent) {
+    if (parent === '' || parent === '$root') return false;
+    const parentOf = new Map();
+    const creation = /^\s*app\.([A-Za-z]\w*)\s*=\s*[A-Za-z]\w*\s*\(\s*app\.([A-Za-z]\w*)/;
+    for (const line of lines) {
+        const hit = creation.exec(line);
+        if (hit !== null && !parentOf.has(hit[1])) parentOf.set(hit[1], hit[2]);
+    }
+    let row = parent;
+    const seen = new Set();
+    while (typeof row === 'string' && row !== '' && !seen.has(row)) {
+        seen.add(row);
+        if (row === name) return true;
+        row = parentOf.get(row);
+    }
+    return false;
 }

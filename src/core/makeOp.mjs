@@ -177,6 +177,15 @@ function makeSetProperty(model, control, propName, valueText) {
         : Math.max(...props.map((prop) => prop.line));
 
     if (props.length === 0) {
+        // the splice rewrites ONE physical line - the creation line - so a line that
+        // carries another statement refuses with the props arm's own sentence (the
+        // gemini round-2 core family, ruling C1): the mirror-argument neighbor case
+        // can no longer be rewritten into a spurious refusal at the save gate - the
+        // edit refuses here, at the press.
+        if (splitStatements(model.lines[control.createLine - 1]).length > 1) {
+            reason = sharedLineRefusal(control.name, propName);
+            return [op, reason];
+        }
         const spliced = spliceCreationPair(model, control, propName, valueText);
         if (spliced === null) {
             reason = `the control ${control.name} has no line that assigns the property ${propName}, so there is no line to anchor the operation on`;
