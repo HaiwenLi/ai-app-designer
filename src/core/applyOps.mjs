@@ -548,8 +548,10 @@ export function applyOps(model, ops) {
                         // the terminator is optional (the gemini round-2 core family, ruling
                         // C2): the planner plans a semicolonless one-line Position, so the
                         // apply must rebase it too - a lying "has no Position line" skip
-                        // would send the user hunting a line that is not the problem
-                        + '\\[[^\\]]*\\]([ \\t]*;.*)?$');
+                        // would send the user hunting a line that is not the problem. The
+                        // no-';' arm captures the trailing spaces byte for byte, so the
+                        // rewrite keeps the line's own tail.
+                        + '\\[[^\\]]*\\]([ \\t]*;.*|[ \\t]*)$');
                 let positionLine = 0;
                 for (let n = found.blockStart; n <= found.blockEnd; n += 1) {
                     if (positionPattern.test(lines[n - 1])) positionLine = n;

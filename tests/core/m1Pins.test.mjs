@@ -146,6 +146,28 @@ test('C2: a stale op whose parent is the control\'s descendant skips with the pl
     assert.equal(report.skipped[0]?.reason, sentence, 'the planner\'s standing sentence');
 });
 
+test('C2: a trailing-space semicolonless Position reparents AND applies, the tail kept', () => {
+    const lines = SEMI_LINES.split('\n');
+    const at = lines.indexOf('            app.Button.Position = [30 40 100 22]');
+    assert.ok(at > 0, 'the fixture carries the semicolonless Position line');
+    lines[at] = '            app.Button.Position = [30 40 100 22]   ';
+    const m = modelOf(lines.join('\n'));
+    const [op, reason] = makeReparentControl(m, 'Button', 'PanelB');
+    assert.equal(reason, '', 'the planner plans the move');
+    const [out, report] = applyOps(m, [op]);
+    assert.equal(report.applied[0], true, JSON.stringify(report.skipped));
+
+    const after = parseComponents(out.src);
+    const button = after.controls.find((c) => c.name === 'Button');
+    assert.equal(button.parent, 'PanelB', 'the creation line names the new parent');
+    assert.ok(button.props.find((p) => p.name === 'Position') !== undefined,
+        'the Position line is still read');
+    assert.equal(after.lines[button.createLine - 1].includes('app.PanelB'), true,
+        'the replayed line carries the new parent');
+    assert.equal(after.lines[at], '            app.Button.Position = [-11 9 100 22]   ',
+        'the rebased numbers and the trailing spaces ride the rewrite byte for byte');
+});
+
 // ---------------------------------------------------------------------------
 // C3 (#5): axes labels obey the block rule.
 //
