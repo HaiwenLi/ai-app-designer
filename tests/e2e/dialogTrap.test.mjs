@@ -91,12 +91,13 @@ test('a Shift+Tab from the first focusable wraps to the last', async (t) => {
     t.after(() => tool.close());
     await openEmptyPage(tool);
 
-    // The 打开 button holds the focus; the trap's first focusable is 新建空白应用.
-    await tool.page.key('Tab', { modifiers: ['shift'] });
-    assert.equal(await tool.page.evaluate('document.activeElement.id'), 'emptyOpen');
-
+    // The 打开 button holds the focus (index 1); a Shift+Tab steps back to the first
+    // focusable, 新建空白应用, and the next wraps to the last, 打开.
     await tool.page.key('Tab', { modifiers: ['shift'] });
     assert.equal(await tool.page.evaluate('document.activeElement.id'), 'emptyNew');
+
+    await tool.page.key('Tab', { modifiers: ['shift'] });
+    assert.equal(await tool.page.evaluate('document.activeElement.id'), 'emptyOpen');
 });
 
 test('the import report is a modal: Tab stays inside and its Esc reaches nothing else', async (t) => {
