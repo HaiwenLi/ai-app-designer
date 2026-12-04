@@ -7,7 +7,7 @@ import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
-import { commentStart, isTransposeAt, isCommentLine, splitCode, splitStatements } from './matlabLex.mjs';
+import { commentStart, codeOutsideStrings, isTransposeAt, isCommentLine, splitCode, splitStatements } from './matlabLex.mjs';
 
 // True when NAME is a local container's synthetic name - '$' plus the file's variable, counted
 // on a rebind ('$gMain', '$gMain$2'). The parse never answers '$root', so a plain '$' prefix is
@@ -786,9 +786,11 @@ export function makeRenameControl(model, from, to) {
     // guard's scanner.
     const probe = new RegExp(
         `(?<![A-Za-z0-9_])app\\.${escapeRegExpText(from)}(?![A-Za-z0-9_])`);
+    // The probe sees the code head only, outside quoted strings (INVARIANTS 6): an
+    // app.<from> inside a string is data, not a reference.
     for (let n = 1; n <= model.lines.length; n += 1) {
         if (owned.has(n)) continue;
-        if (probe.test(model.lines[n - 1])) {
+        if (probe.test(codeOutsideStrings(model.lines[n - 1]))) {
             reason = `an app.${from} reference sits at line ${n}, outside the regions the `
                 + 'rename owns, so the whole rename is refused and nothing is rewritten';
             return [op, reason];

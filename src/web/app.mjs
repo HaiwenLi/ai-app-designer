@@ -75,7 +75,7 @@ import { bindGestures, isField } from './gestures.mjs';
 import { bindPalette } from './palette.mjs';
 import { bindCommands } from './commands.mjs';
 import { bindInspector } from './inspector.mjs';
-import { confirmSave, confirmReload, confirmJournal, showEmptyState, dialogLive,
+import { confirmSave, confirmReload, confirmNew, confirmJournal, showEmptyState, dialogLive,
     claimDialog } from './dialogs.mjs';
 import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
 import { bindReload } from './reload.mjs';
@@ -557,15 +557,17 @@ async function newFromDialog() {
     if (opening) return;
     opening = true;
     try {
-        // The dirty guard (Task 43): the reload path's own 重新应用/放弃 ask. Pending records and
-        // an unsaved draft alike sit in session.pending, so one check covers both. 放弃 throws
-        // the records away and the flow runs on; 重新应用 keeps them and cancels the flow; 取消
-        // (Esc) cancels. The empty state arrives here with nothing pending, so its New never
-        // asks.
+        // The dirty guard (Task 43, ruling C2 of the G2C2 slice): the New flow's own
+        // 重新应用/放弃 ask - the reload wording names the wrong cause, so the guard wears
+        // its own copy (confirmNew). Pending records and an unsaved draft alike sit in
+        // session.pending, so one check covers both. 放弃 lets the flow run on WITHOUT
+        // reverting: the new file's open replaces the session, and a cancel or a refusal
+        // from the save dialog below leaves every pending edit and the undo history
+        // intact. 重新应用 keeps the records and cancels the flow; 取消 (Esc) cancels. The
+        // empty state arrives here with nothing pending, so its New never asks.
         if (session.pending.size > 0) {
-            const choice = await confirmReload(document.body);
+            const choice = await confirmNew(document.body);
             if (choice !== 'discard') return;
-            session.revert();
         }
         const answer = await client.dialog({ mode: 'save' });
         if (answer === null || typeof answer !== 'object' || typeof answer.path !== 'string') {

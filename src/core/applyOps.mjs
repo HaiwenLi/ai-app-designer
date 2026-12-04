@@ -6,7 +6,7 @@ import {
 } from './place.mjs';
 import { positionText } from './makeOp.mjs';
 import { spansInLines, solelyBoundMethods, blockGroupInLines } from './opsSpans.mjs';
-import { isBlankLine, isCommentLine } from './matlabLex.mjs';
+import { codeOutsideStrings, replaceInCode, isBlankLine, isCommentLine } from './matlabLex.mjs';
 
 // ===========================================================================
 // TEXT with every character a regular expression reads specially escaped - the copy of
@@ -417,7 +417,9 @@ export function applyOps(model, ops) {
                 // written in the look-around shape the noTrace guard's own rules use - the
                 // backslash-b word-boundary spelling of the token would read as a UNC path to
                 // the guard's scanner. The probe carries no 'g': a global pattern's lastIndex
-                // would walk across the scan's lines.
+                // would walk across the scan's lines. Both see the code head only, outside
+                // quoted strings (INVARIANTS 6): a string literal keeps app.<from> as data, and
+                // a trailing comment keeps it as the comment does.
                 const probe = new RegExp(
                     `(?<![A-Za-z0-9_])app\\.${escapeRegExpText(op.from)}(?![A-Za-z0-9_])`);
                 const appPattern = new RegExp(
@@ -434,7 +436,7 @@ export function applyOps(model, ops) {
                 let outside = 0;
                 for (let n = 1; n <= lines.length && outside === 0; n += 1) {
                     if (owned.has(n)) continue;
-                    if (probe.test(lines[n - 1])) outside = n;
+                    if (probe.test(codeOutsideStrings(lines[n - 1]))) outside = n;
                 }
                 if (outside !== 0) {
                     noteSkip(skipped, applied, i + 1,
@@ -444,11 +446,15 @@ export function applyOps(model, ops) {
                 }
                 // the rewrite is in place: no line moves, no terminator changes, no method
                 // shifts - the declarations take the bare name, the block's lines the app.<to>
-                // token, so the method names and the binding comments keep the old name (D3)
+                // token, so the method names and the binding comments keep the old name (D3).
+                // The block rewrite runs on the code head, outside quoted strings: the string
+                // and the comment tails, cut off by codeOutsideStrings, stand again after it.
                 for (const n of owned) {
-                    lines[n - 1] = found.declarationLines.includes(n)
-                        ? lines[n - 1].replace(declarationPattern, `$1${op.to}`)
-                        : lines[n - 1].replace(appPattern, `app.${op.to}`);
+                    if (found.declarationLines.includes(n)) {
+                        lines[n - 1] = lines[n - 1].replace(declarationPattern, `$1${op.to}`);
+                    } else {
+                        lines[n - 1] = replaceInCode(lines[n - 1], appPattern, `app.${op.to}`);
+                    }
                 }
                 applied[i] = true;
                 break;

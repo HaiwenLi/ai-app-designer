@@ -12,7 +12,7 @@ import { controlRects } from '../core/controlRects.mjs';
 import { makeOp, makeRenameControl, makeDeleteControl, makeReparentControl, makeReorderControl, positionText } from '../core/makeOp.mjs';
 import { rebasedPosition } from '../core/place.mjs';
 import { applyOps } from '../core/applyOps.mjs';
-import { drawableOriginOf } from '../core/drawable.mjs';
+import { drawableAreaOf, drawableOriginOf } from '../core/drawable.mjs';
 import { parseComponents } from '../core/parseComponents.mjs';
 import { leavesPropertyAsOpened, openedValue, valueWritten, sameValue, renameAppTokens, callbackMethodOf } from './sessionValues.mjs';
 
@@ -165,8 +165,9 @@ export function applyOne(ctx, edit) {
         };
     }
 
-    if (edit.kind !== 'addCallback' && leavesPropertyAsOpened(ctx.opened().model, edit, prop)) {
-        // The property's value is the opened model's again: there is nothing to save.
+    if (edit.kind !== 'addCallback' && leavesPropertyAsOpened(modelForPlanning(ctx, edit.control), edit, prop)) {
+        // The property's value is the planning model's again (INVARIANTS 4 - the renamed
+        // model, when a pending rename holds the control's new name): there is nothing to save.
         ctx.pending.delete(key);
         ctx.recordValues.delete(key);
     } else {
@@ -386,17 +387,25 @@ export function applyRenameControl(ctx, edit) {
             change: null,
         };
     }
-    // a control a pending delete holds is on its way out: the rename would skip at the
-    // replay, so it refuses at the press. A rename CHAIN folds - the op is planned on
+    // the hold check is the delete trio (ruling C3): a pending delete, reparent OR reorder
+    // of FROM refuses - the migration re-keys only records whose `control` is FROM, so a
+    // reparent or a reorder record (keyed by `name`) would silently skip at the save's
+    // replay. A pending rename of FROM stays allowed: the chain folds, the op is planned on
     // the renames-only replay (modelForPlanning), which knows the earlier rename's new
     // name on the opened file's line numbers.
-    if (pendingDeleteHolds(ctx, edit.from)) {
-        return { ok: false, why: PENDING_DELETE_WHY, change: null };
-    }
+    const holdWhy = pendingDeleteHolds(ctx, edit.from) ? PENDING_DELETE_WHY
+        : pendingReparentOf(ctx, edit.from) !== null ? PENDING_REPARENT_WHY
+        : pendingReorderOf(ctx, edit.from) !== null ? PENDING_REORDER_WHY
+        : '';
+    if (holdWhy !== '') return { ok: false, why: holdWhy, change: null };
     const [op, reason] = makeRenameControl(modelForPlanning(ctx, edit.from), edit.from, edit.to);
     if (op === null) return { ok: false, why: reason, change: null };
 
-    const ops = [...ctx.pending.values(), op];
+    // THE STORED ORDER FIRST (ruling C3): the migration and the insertion are built before
+    // the trial, so the composition the trial validates is exactly the composition that is
+    // stored - the rename before the non-rename records, the records re-keyed onto TO.
+    const stored = renamePendingMap(ctx, edit.from, edit.to, op);
+    const ops = [...stored.map.values()];
     const [, report] = applyOps(ctx.opened().model, ops);
     if (report.applied[ops.length - 1] !== true) {
         const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
@@ -407,25 +416,16 @@ export function applyRenameControl(ctx, edit) {
         };
     }
 
-    renamePendingRecords(ctx, edit.from, edit.to);
-    // the op joins after any pending rename - the replay re-lands the chain in order,
-    // the first rename's rewrite being what the second's spans are found on - and before
-    // the records the migration re-keyed
-    const migrated = new Map();
-    const nextKey = pendingKeyOf(op);
-    let inserted = false;
-    for (const [key, record] of ctx.pending) {
-        if (!inserted
-                && !(record !== null && typeof record === 'object'
-                    && record.kind === 'renameControl')) {
-            migrated.set(nextKey, op);
-            inserted = true;
+    // the trial passed: commit the stored composition and its record values
+    for (const [oldKey, newKey] of stored.valueMoves) {
+        if (ctx.recordValues.has(oldKey)) {
+            const value = ctx.recordValues.get(oldKey);
+            ctx.recordValues.delete(oldKey);
+            ctx.recordValues.set(newKey, value);
         }
-        migrated.set(key, record);
     }
-    if (!inserted) migrated.set(nextKey, op);
     ctx.pending.clear();
-    for (const [key, record] of migrated) ctx.pending.set(key, record);
+    for (const [key, record] of stored.map) ctx.pending.set(key, record);
 
     // the pending set changed without the version growing yet (the caller grows it), so
     // the current model's version-keyed cache is stale within this batch - the canvas
@@ -433,41 +433,59 @@ export function applyRenameControl(ctx, edit) {
     ctx.currentVersion = -1;
     ctx.undoStack.length = 0;
     ctx.redoStack.length = 0;
+    // the selection follows the renamed control (ruling C3): every selected name that was
+    // FROM stands as TO
+    ctx.selection = ctx.selection.map((name) => (name === edit.from ? edit.to : name));
     return { ok: true, why: '', change: null };
 }
 
-// THE RENAME MIGRATION (design 7.3): every pending record whose control is FROM is re-keyed
-// onto TO - the record's control field and its anchored expect/text re-written with the
-// same whole-word app.<from> rule the op applies - so a replay (in the pending order, the
-// rename first) re-lands the record on the renamed control, and pendingEdits() - what the
-// journal stores - carries the record under the new name. The value the record holds keeps
-// its key moved with it. A draft addControl record carries no control of its own and is
-// left as it is (the page's fold rules are Task 5's).
-function renamePendingRecords(ctx, from, to) {
-    const migrated = new Map();
+// THE RENAME MIGRATION (design 7.3), built as a map the caller trials and then stores: the
+// op stands FIRST - before the records the migration re-keys, the order the replay needs -
+// and every pending record keyed onto the old name is re-keyed onto the new one - the
+// record's control field and its anchored expect/text re-written with the same
+// code-scoped, string-aware app.<from> rule the op applies (INVARIANTS 6) - so a replay
+// (in the pending order, the rename first) re-lands the record on the renamed control, and
+// pendingEdits() - what the journal stores - carries the record under the new name. The
+// record values' key moves travel in valueMoves (old key -> new key) and are applied only
+// after the trial passes, so a refused rename leaves the values as they were. A draft
+// addControl record carries no control of its own and is left as it is (the page's fold
+// rules are Task 5's).
+function renamePendingMap(ctx, from, to, op) {
+    const map = new Map();
+    const valueMoves = [];
+    const nextKey = pendingKeyOf(op);
+    let inserted = false;
+    // the op joins before the first record that is not a pending rename - the replay
+    // re-lands the chain in order, the first rename's rewrite being what the second's
+    // spans are found on, and the migrated records carry the new name already
+    const insert = () => {
+        if (!inserted) {
+            map.set(nextKey, op);
+            inserted = true;
+        }
+    };
     for (const [key, record] of ctx.pending) {
         const isOwn = record !== null && typeof record === 'object'
             && record.kind !== 'addControl' && record.kind !== 'renameControl'
             && record.control === from;
         if (!isOwn) {
-            migrated.set(key, record);
+            if (!(record !== null && typeof record === 'object'
+                    && record.kind === 'renameControl')) insert();
+            map.set(key, record);
             continue;
         }
-        const nextKey = `${to}:${record.prop}`;
-        migrated.set(nextKey, {
+        insert();
+        const movedKey = `${to}:${record.prop}`;
+        map.set(movedKey, {
             ...record,
             control: to,
             expect: renameAppTokens(record.expect, from, to),
             text: renameAppTokens(record.text, from, to),
         });
-        if (ctx.recordValues.has(key)) {
-            const value = ctx.recordValues.get(key);
-            ctx.recordValues.delete(key);
-            ctx.recordValues.set(nextKey, value);
-        }
+        if (ctx.recordValues.has(key)) valueMoves.push([key, movedKey]);
     }
-    ctx.pending.clear();
-    for (const [key, record] of migrated) ctx.pending.set(key, record);
+    if (!inserted) map.set(nextKey, op);
+    return { map, valueMoves };
 }
 
 // ===========================================================================
@@ -768,6 +786,22 @@ function foldReparentIntoDraft(ctx, draft, parent) {
             why: `the file has no control ${parent} to place the control in`,
             change: null,
         };
+    }
+    // THE DRAWABLE-AREA REFUSAL (INVARIANTS 1, ruling C5): a parent with no drawable area
+    // would answer a silent [0, 0] origin below - the re-expression would move the draft to
+    // the app root's corner - so the fold refuses here, where the opened path's planner
+    // (makeReparentControl) refuses, with the planner's own sentence.
+    if (parent !== '') {
+        const rows = controlRects(rectsOf(ctx.opened().model));
+        const parentRow = rows.find((entry) => entry.name === parent);
+        if (drawableAreaOf(parentRow) === null) {
+            return {
+                ok: false,
+                why: `the parent ${parent} is not a container that positions its children by `
+                    + 'pixels, so the reparent is refused',
+                change: null,
+            };
+        }
     }
     const ownParent = draft.parent === '$root' ? '' : draft.parent;
     const [oldX, oldY] = originOfParent(ctx.opened().model, ownParent);

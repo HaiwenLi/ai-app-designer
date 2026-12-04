@@ -606,3 +606,72 @@ export function splitCode(line) {
 export function isIdentChar(c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c === '_';
 }
+
+// ===========================================================================
+/**
+ * The code head of LINE, outside quoted strings: the text before its comment
+ * (commentStart's own cut - a '...' continuation ends the code too), with every string
+ * literal's interior masked to spaces. The answer is a prefix of LINE and holds LINE's
+ * length up to that cut, so a caller can rewrite the masked head in place and append
+ * LINE.slice(head.length) to keep the string contents and the comment whole.
+ *
+ * The string scan keeps the transpose rules of stringStep: a quote that follows a name, a
+ * number, a closer, a dot or another quote is a transpose and not a string opener. A
+ * token a scanner must not see - an app.<Name> inside a string - is masked away here, in
+ * one place, instead of per scanner (the rename rewrite's rule, INVARIANTS 6).
+ */
+export function codeOutsideStrings(line) {
+    const at = commentStart(line, 0);
+    const head = at === -1 ? line : line.slice(0, at);
+    const out = head.split('');
+    let k = 0;
+    while (k < head.length) {
+        const c = head[k];
+        if ((c === "'" || c === '"') && !isTransposeAt(head, k)) {
+            const quote = c;
+            k += 1;                          // the opening quote stays
+            while (k < head.length) {
+                if (head[k] === quote) {
+                    if (k + 1 < head.length && head[k + 1] === quote) {
+                        out[k] = ' ';        // the doubled escape is content: mask both
+                        out[k + 1] = ' ';
+                        k += 2;
+                        continue;
+                    }
+                    k += 1;                  // the closing quote stays
+                    break;
+                }
+                out[k] = ' ';
+                k += 1;
+            }
+            continue;
+        }
+        k += 1;
+    }
+    return out.join('');
+}
+
+// ===========================================================================
+/**
+ * TEXT with every match the GLOBAL PATTERN finds in its code head - the text
+ * codeOutsideStrings answers - replaced by REPLACEMENT, spliced into TEXT itself: the
+ * string interiors the mask blanks and the comment tail are copied through unchanged. The
+ * pattern must carry the 'g' flag; the caller keeps owning it. The rename rewrite's shape
+ * (INVARIANTS 6): a reference in code is rewritten, the same token inside a string or a
+ * comment stands.
+ */
+export function replaceInCode(text, pattern, replacement) {
+    const head = codeOutsideStrings(text);
+    const ranges = [];
+    pattern.lastIndex = 0;
+    let m;
+    while ((m = pattern.exec(head)) !== null) {
+        ranges.push([m.index, m.index + m[0].length]);
+        if (m.index === pattern.lastIndex) pattern.lastIndex += 1;    // a zero-width match steps on
+    }
+    let out = text;
+    for (let r = ranges.length - 1; r >= 0; r -= 1) {
+        out = out.slice(0, ranges[r][0]) + replacement + out.slice(ranges[r][1]);
+    }
+    return out;
+}

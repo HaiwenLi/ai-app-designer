@@ -414,7 +414,9 @@ function spanBounds(span, count) {
 // ===========================================================================
 // Whether the file leaves a control visible: the creation's Visible argument first, then a
 // property assignment, the last value the app would have - a control the file creates as
-// uilabel(parent, 'Visible', 'off') is hidden until a line shows it again.
+// uilabel(parent, 'Visible', 'off') is hidden until a line shows it again. The file's two
+// bool vocabularies both hide (ruling C1): 'off', false and 0 hide; true, 'on' and 1 show;
+// an unset Visible stays visible.
 function isVisible(control) {
     let value = null;
     for (const arg of control.args) {
@@ -423,5 +425,5 @@ function isVisible(control) {
     for (const prop of control.props) {
         if (prop.name === 'Visible' && prop.isLiteral) value = prop.literal;
     }
-    return value !== 'off';
+    return value !== 'off' && value !== false && value !== 0;
 }

@@ -19,7 +19,9 @@ container around it.
 
 - Sites: `parentUnderPointer` (src/core/place.mjs), `pixelAbove` (src/web/gestures.mjs),
   `makeReparentControl` (src/core/makeOp.mjs), `addControlParentProblem` and
-  `reparentParentProblem` (src/core/place.mjs).
+  `reparentParentProblem` (src/core/place.mjs), and - since the G2C2 slice (2026-12-04) -
+  `foldReparentIntoDraft` (src/web/sessionOps.mjs), whose parent re-expression refuses a
+  drawable-less parent with the planner's sentence instead of a silent [0, 0] origin.
 - Re-read 2026-12-01 for local containers. Those five sites are unchanged. A synthetic
   name is a pixel container only when its type is a uipanel or a uitab; a grid, a button
   group, and a tab group are still walked past. `addControlParentProblem` and
@@ -105,10 +107,12 @@ in the typed column and in a comment keeps its own identifier; a bare old name i
 trailing comment keeps the old name (D3, the binding comments' rule); the block's lines
 take the app.New token; a rename moves no line.
 
-- Sites: `spansInLines` (src/core/opsSpans.mjs), `codePartOf` (src/core/matlabLex.mjs),
-  `declarationPattern` and `appPattern` (src/core/applyOps.mjs), `makeRenameControl`
-  (src/core/makeOp.mjs), `renameAppTokens` (src/web/sessionValues.mjs).
-- Pins: tests/core/opsRename.test.mjs, tests/core/opsRenameClassToken.test.mjs.
+- Sites: `spansInLines` (src/core/opsSpans.mjs), `codePartOf` and - since the G2C2 slice
+  (2026-12-04, the string-aware scope) - `codeOutsideStrings` and `replaceInCode`
+  (src/core/matlabLex.mjs), `declarationPattern` and `appPattern` (src/core/applyOps.mjs),
+  `makeRenameControl` (src/core/makeOp.mjs), `renameAppTokens` (src/web/sessionValues.mjs).
+- Pins: tests/core/opsRename.test.mjs, tests/core/opsRenameClassToken.test.mjs,
+  tests/core/opsRenameStrings.test.mjs.
 
 ## 7. The one-announcement rule
 

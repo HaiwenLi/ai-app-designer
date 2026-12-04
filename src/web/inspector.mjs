@@ -461,15 +461,33 @@ function textEditor(controlName, row, valueText, session, pv) {
     return wrap;
 }
 
+// THE BOOL VOCABULARY (ruling C1, the G2C2 slice): the file writes bools in two
+// vocabularies - the string literals 'on'/'off' (the creation pairs, and what App Designer
+// exports) and the logicals true/false. The checkbox's checked state derives from the
+// value, and the write-back preserves the current literal's kind, so a no-op round trip is
+// byte-identical. Both helpers are exported pure: the unit pins read the table where it
+// lives. An unset property (or a non-literal) takes the tool's own vocabulary - the
+// property table's true/false.
+export function boolCheckedOf(valueText) {
+    const lit = literalInfo(valueText);
+    if (!lit.isLiteral) return false;
+    return lit.value === true || lit.value === 'on' || lit.value === 1;
+}
+
+export function boolWriteOf(valueText, checked) {
+    const lit = literalInfo(valueText);
+    if (lit.isLiteral && typeof lit.value === 'string') return checked ? "'on'" : "'off'";
+    return checked ? 'true' : 'false';
+}
+
 function boolEditor(controlName, row, valueText, session, pv) {
     const wrap = document.createElement('label');
     wrap.className = 'chk';
     const input = document.createElement('input');
     input.type = 'checkbox';
-    const lit = literalInfo(valueText);
-    input.checked = lit.isLiteral && lit.value === true;
+    input.checked = boolCheckedOf(valueText);
     input.addEventListener('change', () => {
-        const matlab = input.checked ? 'true' : 'false';
+        const matlab = boolWriteOf(valueText, input.checked);
         const answer = session.applyEdit({
             kind: 'setProperty',
             control: controlName,

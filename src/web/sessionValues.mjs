@@ -4,6 +4,7 @@
 // parameter - no session state, no DOM - so session.mjs and sessionOps.mjs import them as
 // they are.
 import { positionOf } from '../core/rectsOf.mjs';
+import { replaceInCode } from '../core/matlabLex.mjs';
 import { isSizeListProp } from '../core/makeOp.mjs';
 
 // ===========================================================================
@@ -65,13 +66,15 @@ export function sameValue(a, b) {
 // ===========================================================================
 // TEXT with every whole-word app.<from> token replaced by app.<to> - the same rule the
 // renameControl op applies to the lines it owns, so a migrated record's anchored expect and
-// text match the lines the rename writes.
+// text match the lines the rename writes. The scope is the rename's own (INVARIANTS 6): the
+// code head only, outside quoted strings - a string literal and a trailing comment keep
+// app.<from> as the data they carry.
 export function renameAppTokens(text, from, to) {
     if (typeof text !== 'string') return text;
     const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // the look-around shape the noTrace guard's own rules use: the backslash-b word-boundary
     // spelling of the token would read as a UNC path to the guard's scanner
-    return text.replace(
+    return replaceInCode(text,
         new RegExp(`(?<![A-Za-z0-9_])app\\.${escaped}(?![A-Za-z0-9_])`, 'g'), `app.${to}`);
 }
 

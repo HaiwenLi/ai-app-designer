@@ -90,7 +90,9 @@ test('the toolbar 新建 asks when edits are pending', async (t) => {
     assert.equal((await stateOf(tool)).dirty, true);
     await assert.rejects(access(fresh), 'the refused flow wrote nothing');
 
-    // 放弃 throws the records away and the flow runs on: the ask again, then the template.
+    // 放弃 lets the flow run on: the save ask, then the template. The pending records never
+    // reach a file - the new file's open replaces the session (the G2C2 ruling: no premature
+    // revert, so a cancel at the save dialog loses nothing).
     await clickElement(tool, '#btnNew');
     await waitForReloadDialog(tool);
     await clickElement(tool, '#dlgReloadDiscard');

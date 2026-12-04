@@ -67,6 +67,34 @@ export function isDialogLive() {
  * with 重新应用 `#dlgReloadReapply`, 放弃 `#dlgReloadDiscard`, 取消 `#dlgReloadCancel`.
  */
 export function confirmReload(root) {
+    return askThreeWay(root, {
+        aria: '重新加载文件',
+        title: '文件已在磁盘上更改',
+        message: '磁盘上的文件已更新。重新应用会保留仍能匹配的未保存修改；放弃会丢弃未保存的修改并从磁盘重新加载。',
+    });
+}
+
+/**
+ * CHOICE = await confirmNew(ROOT) is the New flow's own ask (the G2C2 slice, ruling C2): the
+ * file has edits pending and 新建 was pressed. The reload wording names the wrong cause, so
+ * the guard wears its own copy - the title and the message name 新建 and the unsaved edits.
+ * The three-way shape and the element ids are confirmReload's (the same buttons the page's
+ * tests click): CHOICE is 'reapply' (keeps the records and cancels the flow), 'discard'
+ * (the flow runs on) or 'cancel'. Esc is 取消. 放弃 here does not throw the records away:
+ * the new file's open replaces the session, and a refusal from the save dialog later leaves
+ * every pending edit intact.
+ */
+export function confirmNew(root) {
+    return askThreeWay(root, {
+        aria: '新建文件',
+        title: '新建：当前文件有未保存的修改',
+        message: '新建会打开一个新文件。重新应用会保留未保存的修改并留在当前文件；放弃会继续新建，未保存的修改不会写入文件；取消会留在当前文件。',
+    });
+}
+
+// The three-way ask the reload guard and the New guard share: the same layer, the same
+// buttons and the same answers, with the copy the caller names.
+function askThreeWay(root, copy) {
     const doc = root.ownerDocument ?? document;
     if (liveDialog !== null) return Promise.resolve('cancel');
     installStyles(doc);
@@ -76,7 +104,7 @@ export function confirmReload(root) {
     layer.className = 'dlg-layer';
     layer.setAttribute('role', 'dialog');
     layer.setAttribute('aria-modal', 'true');
-    layer.setAttribute('aria-label', '重新加载文件');
+    layer.setAttribute('aria-label', copy.aria);
 
     const box = doc.createElement('div');
     box.className = 'dlg-box dlg-reload-box';
@@ -85,12 +113,12 @@ export function confirmReload(root) {
     head.className = 'dlg-head';
     const title = doc.createElement('span');
     title.className = 'dlg-title';
-    title.textContent = '文件已在磁盘上更改';
+    title.textContent = copy.title;
     head.append(title);
 
     const msgBox = doc.createElement('div');
     msgBox.className = 'dlg-reload-msg';
-    msgBox.textContent = '磁盘上的文件已更新。重新应用会保留仍能匹配的未保存修改；放弃会丢弃未保存的修改并从磁盘重新加载。';
+    msgBox.textContent = copy.message;
 
     const actions = doc.createElement('div');
     actions.className = 'dlg-actions';
