@@ -95,4 +95,9 @@ async function main() {
 
 // The suite runs only when verify.mjs is the script node was started with; a test file imports
 // this module for its functions and must not start a nested run.
-if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href) main();
+if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href) {
+    main().catch((err) => {
+        console.error(`verify failed: ${err instanceof Error ? err.message : String(err)}`);
+        process.exitCode = 1;
+    });
+}

@@ -102,6 +102,11 @@ export function detachedServer({ stateFile }) {
         stdio: 'ignore',
         env: { ...process.env, DESIGNER_STATE_FILE: path.resolve(stateFile) },
     });
+    // A spawn failure - an executable that does not exist, for one - is an 'error' event with
+    // no listener, which crashes the process; report it instead and let launch time out.
+    child.on('error', (err) => {
+        console.error(`the server could not be started: ${messageOf(err)}`);
+    });
     child.unref();
 }
 
@@ -116,6 +121,11 @@ export function defaultOpenBrowser(url) {
         detached: true,
         windowsHide: true,
         stdio: 'ignore',
+    });
+    // As with the server spawn: a failed spawn is an 'error' event, and without a listener
+    // the error would take the launcher down. The tab not opening is the symptom enough.
+    child.on('error', (err) => {
+        console.error(`the browser could not be started: ${messageOf(err)}`);
     });
     child.unref();
 }

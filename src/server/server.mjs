@@ -50,10 +50,10 @@ const CONTENT_TYPES = {
  * test's stub answers a fixed path without showing anything.
  *
  * The token travels in the header x-designer-token. A call of the API without it is answered
- * `403 { code: 'NoToken' }` and nothing else happens; only the health call and the static files are
- * answered without it. Every API answer is JSON.
+ * `403 { code: 'NoToken' }` and nothing else happens; only the static files are answered
+ * without it. Every API answer is JSON.
  *
- *   GET  /api/health                 200 { ok: true, pid }                   (no token)
+ *   GET  /api/health                 200 { ok: true, pid }                   (with the token)
  *   POST /api/open   { path }        200 { id, name, size, sha256, bytes }   (bytes in base64)
  *                                    400 { code: 'NotAFile' }   not absolute, not ending .m, not a file
  *                                    415 { code: 'NotUtf8' }
@@ -138,7 +138,11 @@ const CONTENT_TYPES = {
  *
  * Errors:
  *   StartFailed   the port cannot be bound, or the state file cannot be written; the server is
- *                 closed again before the error is thrown.
+ *                 closed again before the error is thrown. With a stateFile the server
+ *                 writes `{ port, token, pid, startedAt }` to a temporary beside it,
+ *                 restricts the temporary's ACL so Users and Everyone cannot read it, and
+ *                 only then renames it over the state file's path - the file the launcher
+ *                 reads never sits there unrestricted - and removes it in close().
  *   BadHost       the Host header is not 127.0.0.1 (with or without this port) or [::1]; 403
  *                 before the token is read. InternalError is 500 { code } with no message.
  *
@@ -248,24 +252,30 @@ export async function startServer({
     // --- one request ------------------------------------------------------------
     async function handle(req, res) {
         if (!hostIsLoopback(req)) return sendJson(res, 403, { code: 'BadHost' });
-        let pathname;
+        let rawSegments;
         try {
             // The URL constructor inside the try: a request target it refuses is a bad
-            // request, the same answer as a target decodeURIComponent refuses.
-            pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+            // request, the same answer as a segment decodeURIComponent refuses.
+            rawSegments = new URL(req.url, 'http://127.0.0.1').pathname.split('/');
         } catch {
             return sendJson(res, 400, { code: 'BadRequest' });
         }
-        const seg = pathname.split('/').filter((part) => part !== '');
+        // The segments decode AFTER the split: an encoded %2F stays inside its segment and
+        // cannot become a route boundary. A segment the decode refuses is a bad request.
+        let seg;
+        try {
+            seg = rawSegments.filter((part) => part !== '').map((part) => decodeURIComponent(part));
+        } catch {
+            return sendJson(res, 400, { code: 'BadRequest' });
+        }
 
         // --- the token ----------------------------------------------------------
         const isApi = seg[0] === 'api';
-        const isHealth = isApi && seg.length === 2 && seg[1] === 'health';
-        if (isApi && !isHealth && !tokenMatches(req.headers['x-designer-token'], token)) {
+        if (isApi && !tokenMatches(req.headers['x-designer-token'], token)) {
             return sendJson(res, 403, { code: 'NoToken' });
         }
 
-        if (isHealth) return routeHealth(req, res);
+        if (isApi && seg.length === 2 && seg[1] === 'health') return routeHealth(req, res);
         if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'open') return routeOpen(req, res, seg);
         if (isApi && req.method === 'GET' && seg.length === 3 && seg[1] === 'file') return routeFileGet(req, res, seg);
         if (isApi && req.method === 'GET' && seg.length === 4 && seg[1] === 'file' && seg[3] === 'stat') return routeFileStat(req, res, seg);
@@ -373,8 +383,13 @@ export async function startServer({
         };
         const tail = saveQueues.get(entry.queueKey) ?? Promise.resolve();
         const mine = tail.then(run, run);
-        saveQueues.set(entry.queueKey, mine.then(() => {}, () => {}));
+        const settled = mine.then(() => {}, () => {});
+        saveQueues.set(entry.queueKey, settled);
         await mine;
+        // This entry stands in the map only while it is the queue's end: once it has settled
+        // and no later save chained behind it, the key goes, so one quiet file leaves no
+        // entry behind for the server whole life.
+        if (saveQueues.get(entry.queueKey) === settled) saveQueues.delete(entry.queueKey);
     }
 
     // --- POST /api/dialog --------------------------------------------------------
@@ -587,15 +602,22 @@ export async function startServer({
     const origin = `http://127.0.0.1:${actualPort}`;
 
     if (stateFile !== null) {
+        // The file never appears at its path unrestricted: the state is written to a
+        // temporary beside the target, the temporary is the thing that gets restricted, and
+        // the rename - atomic - carries it over the target. So whatever a reader on a
+        // multi-user machine sees at the path always carries the restriction.
+        const temporary = `${stateFile}.${crypto.randomBytes(6).toString('hex')}.tmp`;
         try {
-            await fs.writeFile(stateFile, JSON.stringify({
+            await fs.writeFile(temporary, JSON.stringify({
                 port: actualPort,
                 token,
                 pid: process.pid,
                 startedAt: new Date().toISOString(),
             }));
-            await restrictStateFile(stateFile);
+            await restrictStateFile(temporary);
+            await fs.rename(temporary, stateFile);
         } catch (err) {
+            await fs.unlink(temporary).catch(() => {});
             await new Promise((resolve) => {
                 server.close(() => resolve());
                 server.closeAllConnections?.();
@@ -835,7 +857,14 @@ async function main() {
     }
     const stateFile = path.resolve(named);
     await fs.mkdir(path.dirname(stateFile), { recursive: true });
-    await startServer({ stateFile });
+    const server = await startServer({ stateFile });
+    // The detached server dies on a console signal like every other process; a kill that
+    // bypasses these handlers still leaves the stale file, and the launcher replaces it.
+    function closeOnSignal() {
+        server.close().catch(() => {});
+    }
+    process.on('SIGINT', closeOnSignal);
+    process.on('SIGTERM', closeOnSignal);
 }
 
 if (import.meta.url === pathToFileURL(path.resolve(process.argv[1] ?? '')).href) {

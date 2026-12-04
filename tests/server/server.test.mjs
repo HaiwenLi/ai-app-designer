@@ -82,10 +82,10 @@ function hashOf(bytes) {
 }
 
 // ===========================================================================
-test('health answers without the token', async (t) => {
+test('health answers with the token', async (t) => {
     const server = await serverOn(t);
 
-    const response = await get(server, '/api/health', null);
+    const response = await get(server, '/api/health');
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true, pid: process.pid });
 });
@@ -690,7 +690,7 @@ test('a request target the URL constructor refuses is answered 400 BadRequest, a
     assert.equal(bad.status, 400);
     assert.deepEqual(bad.body, { code: 'BadRequest' });
 
-    const after = await get(server, '/api/health', null);
+    const after = await get(server, '/api/health');
     assert.equal(after.status, 200);
 });
 

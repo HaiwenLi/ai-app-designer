@@ -114,23 +114,25 @@ Start-Sleep -Milliseconds 300
 $t0 = Get-Date
 $rc = 0
 try {
-    # the remaining tokens ('-Mock', 'B') become named arguments of the command
-    $cmdParams = @{}
+    # the remaining tokens ('-Mock', 'B') become the command's arguments. A leading '-' starts
+    # a named parameter only when the token is not a negative number ('-40' is a value); the
+    # arguments go out as one ordered array, so position stays position.
+    $cmdArgs = @()
     $tokens = @($CmdArgs)
     for ($i = 0; $i -lt $tokens.Count; $i++) {
-        if ($tokens[$i] -like '-*') {
-            $key = $tokens[$i].TrimStart('-')
-            if ($i + 1 -lt $tokens.Count -and $tokens[$i + 1] -notlike '-*') {
+        $isSwitch = $tokens[$i].StartsWith('-') -and ($tokens[$i] -notmatch '^-[\d.]')
+        if ($isSwitch) {
+            if ($i + 1 -lt $tokens.Count -and -not ($tokens[$i + 1].StartsWith('-') -and ($tokens[$i + 1] -notmatch '^-[\d.]'))) {
+                $cmdArgs += $tokens[$i], $tokens[$i + 1]
                 $i++
-                $cmdParams[$key] = $tokens[$i]
             } else {
-                $cmdParams[$key] = $true
+                $cmdArgs += $tokens[$i]
             }
         } else {
-            $cmdParams[$i] = $tokens[$i]     # positional
+            $cmdArgs += $tokens[$i]
         }
     }
-    & $Command @cmdParams
+    & $Command @cmdArgs
     $rc = $LASTEXITCODE
 } catch {
     Write-Host ("COMMAND FAILED: " + $_.Exception.Message)

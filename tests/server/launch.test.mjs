@@ -163,7 +163,9 @@ test('the state file of a dead server is replaced', async (t) => {
     assert.equal(result.reused, false);
     const state = await stateOf(stateFile);
     assert.notEqual(state.port, deadPort);
-    const answer = await fetch(`http://127.0.0.1:${state.port}/api/health`);
+    const answer = await fetch(`http://127.0.0.1:${state.port}/api/health`, {
+        headers: { 'x-designer-token': state.token },
+    });
     assert.equal(answer.status, 200);
 });
 
@@ -257,7 +259,9 @@ test('the real entry point starts a server that answers health', async (t) => {
     t.after(cleanup);
 
     const state = await waitForState(stateFile);
-    const answer = await fetch(`http://127.0.0.1:${state.port}/api/health`);
+    const answer = await fetch(`http://127.0.0.1:${state.port}/api/health`, {
+        headers: { 'x-designer-token': state.token },
+    });
     assert.equal(answer.status, 200);
     const body = await answer.json();
     assert.equal(body.ok, true);
