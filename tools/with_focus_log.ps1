@@ -114,25 +114,31 @@ Start-Sleep -Milliseconds 300
 $t0 = Get-Date
 $rc = 0
 try {
-    # the remaining tokens ('-Mock', 'B') become the command's arguments. A leading '-' starts
-    # a named parameter only when the token is not a negative number ('-40' is a value); the
-    # arguments go out as one ordered array, so position stays position.
-    $cmdArgs = @()
+    # the remaining tokens ('-Mock', 'B') become the command's arguments, split in two by what
+    # they are: a leading '-' starts a NAMED parameter (collected with its value, or $true
+    # alone) unless the token is a negative number ('-40' is a value), and everything else is
+    # POSITIONAL, kept in order in its own array. One hashtable of named parameters plus one
+    # ordered positional array, splatted together - an array splat alone would hand '-Name'
+    # to the child's first positional slot, and a hashtable keyed by position would lose the
+    # named form; both splats together keep named parameters named and position in order.
+    $named = @{}
+    $positional = @()
     $tokens = @($CmdArgs)
     for ($i = 0; $i -lt $tokens.Count; $i++) {
         $isSwitch = $tokens[$i].StartsWith('-') -and ($tokens[$i] -notmatch '^-[\d.]')
         if ($isSwitch) {
+            $key = $tokens[$i].TrimStart('-')
             if ($i + 1 -lt $tokens.Count -and -not ($tokens[$i + 1].StartsWith('-') -and ($tokens[$i + 1] -notmatch '^-[\d.]'))) {
-                $cmdArgs += $tokens[$i], $tokens[$i + 1]
+                $named[$key] = $tokens[$i + 1]
                 $i++
             } else {
-                $cmdArgs += $tokens[$i]
+                $named[$key] = $true
             }
         } else {
-            $cmdArgs += $tokens[$i]
+            $positional += $tokens[$i]
         }
     }
-    & $Command @cmdArgs
+    & $Command @named @positional
     $rc = $LASTEXITCODE
 } catch {
     Write-Host ("COMMAND FAILED: " + $_.Exception.Message)
