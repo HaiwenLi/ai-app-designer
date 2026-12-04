@@ -238,18 +238,39 @@ export function spansInLines(lines, name) {
         return answer;
     }
 
-    // the block: the comment lines directly above the creation line, then the contiguous run
-    // of the control's own lines below it
+    // the block: the comment lines directly above the creation line, then the control's run,
+    // computed over the statement model (ruling C2): the creation's whole statement, then the
+    // contiguous run of statements the control OWNS, each contributing ALL its physical
+    // lines - a continued creation's property lines below its tail line belong to the run,
+    // which the physical-line walk of the base stopped short of. A statement that is not
+    // wholly the control's ends the run; when one of its parts IS the control's - a statement
+    // sharing its line with the control - the line is a neighbor's to judge, the honesty the
+    // structural consumers refuse on.
     let start = answer.createLine;
     while (start - 2 >= 0 && isCommentLine(lines[start - 2])) start -= 1;
-    let end = answer.createLine;
-    for (let n = answer.createLine + 1; n <= fn.end - 1; n += 1) {
-        if (!ownedLineOf(lines[n - 1], name)) break;
-        end = n;
-    }
     answer.blockStart = start;
-    answer.blockEnd = end;
     answer.blankBefore = start - 2 >= 0 && isBlankLine(lines[start - 2]);
+    const lastLineOf = (statement) => statement.startLine
+        + (statement.text.length - statement.text.replace(/\n/g, '').length);
+    const ownedPartsOf = (statement) => statementParts(statement)
+        .map((part) => ({ line: part.line, owned: ownedStatementOf(part.text.trim(), name) }));
+    const creationAt = statements.findIndex((statement) =>
+        statement.startLine <= answer.createLine && answer.createLine <= lastLineOf(statement));
+    let end = creationAt >= 0 ? lastLineOf(statements[creationAt]) : answer.createLine;
+    let mixed = creationAt >= 0
+        ? ownedPartsOf(statements[creationAt]).find((part) => !part.owned) : undefined;
+    for (let s = creationAt + 1; s >= 0 && s < statements.length; s += 1) {
+        const parts = ownedPartsOf(statements[s]);
+        if (parts.length === 0 || !parts.every((part) => part.owned)) {
+            // a comment or a blank line (no parts) ends the run, as does another control's
+            // own statement; a mixed statement is named for the neighbor scan below
+            const unowned = parts.find((part) => !part.owned);
+            if (parts.some((part) => part.owned) && unowned !== undefined) mixed = unowned;
+            break;
+        }
+        end = lastLineOf(statements[s]);
+    }
+    answer.blockEnd = end;
 
     // the neighbor lines: a line of the block whose statements are not ALL the control's own
     // - another control's statement or an unowned statement shares the line the delete would
@@ -272,22 +293,10 @@ export function spansInLines(lines, name) {
         }
         if (answer.neighborLine > 0) break;
     }
-
-    // the whole logical statement the creation line opens goes with the block: a continued
-    // creation's tail line carries no `app.<Name>` token, so the contiguous run above stops
-    // short of it, and a delete that took only the run out would leave the orphan
-    // continuation behind - the file no longer parses. The reader's own statement model
-    // joins the continuation (parseComponents' statementsOf), so the block holds the
-    // statement's last physical line too. Only when the statement is the control's own: a
-    // joined statement that hides a neighbour's statement is named above, and the
-    // structural consumers refuse on it before any line moves.
-    if (answer.neighborLine === 0) {
-        for (const statement of statements) {
-            if (statement.startLine > answer.createLine) break;
-            const last = statement.startLine
-                + (statement.text.length - statement.text.replace(/\n/g, '').length);
-            if (last > answer.blockEnd) answer.blockEnd = last;
-        }
+    // the mixed statement the run's walk named: its non-owned part sits on the statement's
+    // own line, the same honesty the scan above names for the parts inside the block
+    if (answer.neighborLine === 0 && mixed !== undefined) {
+        answer.neighborLine = mixed.line;
     }
 
     // the declarations: above createComponents, a line whose code part starts with the name -
@@ -333,16 +342,6 @@ function createComponentsSpan(lines) {
         }
     }
     return null;
-}
-
-// ===========================================================================
-// True when LINE belongs to the control NAME: an assignment to one of its properties or
-// callbacks (app.Name.Prop = ...), or an axes-label statement the reader owns
-// (title(app.Name, ...), xlabel and friends).
-function ownedLineOf(line, name) {
-    const n = escapeRegExpText(name);
-    if (new RegExp(`^[ \\t]*app\\.${n}[ \\t]*\\.`).test(line)) return true;
-    return new RegExp(`^[ \\t]*[A-Za-z]\\w*\\([ \\t]*app\\.${n}[ \\t]*[,)]`).test(line);
 }
 
 // ===========================================================================

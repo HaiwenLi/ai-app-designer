@@ -397,7 +397,9 @@ export function splitTopLevel(text) {
  * The statements of one line: the line's code split at the semicolons that stand at bracket
  * depth zero, outside strings, with the comment cut honored - a ';' after the % is the
  * comment's, never a split. A line that continues with '...' is one statement the reader
- * joins, so it never splits: the whole text comes back as the one part.
+ * joins, so it never splits: the whole text comes back as the one part. The tail after the
+ * last top-level ';' is a statement of its own - only a comment-only tail glues onto the
+ * last statement.
  */
 export function splitStatements(text) {
     const cut = commentStart(text, 0);
@@ -430,8 +432,21 @@ export function splitStatements(text) {
         k += 1;
     }
     const tail = code.slice(start) + comment;
-    const lastPart = parts.length > 0 ? parts.pop() + tail : tail;
-    if (lastPart.trim() !== '') parts.push(lastPart);
+    // No top-level ';' came: the whole text is the one statement (a comment-only line keeps
+    // its text, and the parts concatenate to the whole text exactly).
+    if (parts.length === 0) {
+        if (tail.trim() !== '') parts.push(tail);
+        return parts;
+    }
+    // The tail after the last top-level ';': a comment-ONLY tail glues onto the last
+    // statement (the trailing-comment glue a ';'-terminated line keeps), a CODE tail is its
+    // OWN statement, with the line's comment attached to it - `A; B` is two statements, and
+    // a semicolonless second creation is a control the reader sees and the ops refuse on.
+    if (code.slice(start).trim() === '') {
+        parts[parts.length - 1] += tail;
+        return parts;
+    }
+    parts.push(tail);
     return parts;
 }
 
@@ -477,6 +492,10 @@ export function commentStart(text, from) {
             continue;
         }
         if (text[k] === '%') return k;
+        // MATLAB's continuation dots comment the rest of the line out: everything after a
+        // '...' outside a quoted string is comment, exactly like a '%' - the cut the
+        // consumers of this scan inherit (codePartOf, trailingComment, splitStatements).
+        if (text[k] === '.' && text.startsWith('...', k)) return k;
         k += 1;
     }
     return -1;

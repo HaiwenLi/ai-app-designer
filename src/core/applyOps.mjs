@@ -615,6 +615,15 @@ export function applyOps(model, ops) {
                             + 'so the whole operation is skipped');
                     break;
                 }
+                // the replay net of the gemini round-2 core family (ruling C4): a block line
+                // that carries a neighbor's statement is not the reorder's to move, the
+                // planner's own words
+                if (found.neighborLine > 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} shares its line with another statement, so it `
+                            + 'must stand on its own line before it can be reordered');
+                    break;
+                }
 
                 // the siblings, in the records' order - that order is the file's creation
                 // sequence; the neighbour must still be there for the move to step past

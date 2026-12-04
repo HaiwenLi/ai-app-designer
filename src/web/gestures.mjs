@@ -1029,6 +1029,11 @@ export function structuralRefusalZh(reason) {
     if (hit !== null) return `控件 ${hit[1]} 的 Position 跨行书写，须写成一行后才能重挂`;
     hit = reason.match(/the Position of (\S+) is written across continuation lines, so it must stand on one line before it can be edited/);
     if (hit !== null) return `控件 ${hit[1]} 的 Position 跨行书写，须写成一行后才能修改`;
+    // the generic continuation refusal (the gemini round-2 core family): the Position
+    // sentence generalized to every prop - the matcher runs after the Position one above,
+    // whose zh pair stays byte-identical
+    hit = reason.match(/the (\S+) of (\S+) is written across continuation lines, so it must stand on one line before it can be edited/);
+    if (hit !== null) return `控件 ${hit[2]} 的 ${hit[1]} 跨行书写，须写成一行后才能修改`;
     // the shared-line refusal (the multi-statement-lines slice), the continuation family's
     // edited tail: a prop on a line that carries another statement cannot be rewritten alone
     hit = reason.match(/the (\S+) of (\S+) shares its line with another statement, so it must stand on its own line before it can be edited/);
@@ -1046,6 +1051,11 @@ export function structuralRefusalZh(reason) {
     if (hit !== null) return `控件 ${hit[1]} 与其他语句同行，须独占一行后才能重命名`;
     hit = reason.match(/the control (\S+) shares its line with another statement, so it must stand on its own line before it can be reparented/);
     if (hit !== null) return `控件 ${hit[1]} 与其他语句同行，须独占一行后才能重挂`;
+    // the shared-line refusal's reordered tail (the gemini round-2 core family): a reorder
+    // would carry a neighbor's bytes with the moved group, the planner's and the replay's
+    // own sentence - the layer buttons and the tree say it through this belt
+    hit = reason.match(/the control (\S+) shares its line with another statement, so it must stand on its own line before it can be reordered/);
+    if (hit !== null) return `控件 ${hit[1]} 与其他语句同行，须独占一行后才能重排`;
     hit = reason.match(/the parent (\S+) is the control (\S+) itself or one of its descendants/);
     if (hit !== null) return `不能把 ${hit[2]} 移入它自己或它的子控件 ${hit[1]} 中`;
     hit = reason.match(/the control (\S+) is placed by a grid/);

@@ -7,7 +7,7 @@ import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
-import { commentStart, isTransposeAt, isCommentLine, splitStatements } from './matlabLex.mjs';
+import { commentStart, isTransposeAt, isCommentLine, splitCode, splitStatements } from './matlabLex.mjs';
 
 // True when NAME is a local container's synthetic name - '$' plus the file's variable, counted
 // on a rebind ('$gMain', '$gMain$2'). The parse never answers '$root', so a plain '$' prefix is
@@ -194,14 +194,20 @@ function makeSetProperty(model, control, propName, valueText) {
             return [op, reason];
         }
         // the same continuation check the reparent planner makes (the review round's
-        // re-rule): the apply replaces one physical line, so a Position written across
-        // `...` continuation lines would keep its old fragments behind the rewritten line
+        // re-rule): the apply replaces one physical line, so a property written across
+        // `...` continuation lines would keep its old fragments behind the rewritten line.
+        // The Position arm keeps its own heuristic (the joined-bracket shape it judges);
+        // every other prop detects the continuation with splitCode's continued flag - the
+        // sentence names the prop, the Position spelling stays byte-identical.
         if (propName === 'Position') {
             const anchorProp = props.find((prop) => prop.line === line);
             if (positionSpansContinuationLines(model, control.name, anchorProp)) {
                 reason = continuationRefusal(control.name, 'edited');
                 return [op, reason];
             }
+        } else if (statementContinuationLines(model, line)) {
+            reason = continuationRefusal(control.name, 'edited', propName);
+            return [op, reason];
         }
         const expect = model.lines[line - 1];
         op = {
@@ -1015,6 +1021,16 @@ export function makeReorderControl(model, name, direction) {
         return [op, reason];
     }
 
+    // the shared-line refusal (the gemini round-2 core family, ruling C4): a block line
+    // that carries a neighbor's statement would travel with the moved group - the
+    // neighbor's bytes are not the reorder's to take. It refuses before the Position and
+    // the sibling machinery, the same honesty the delete, the rename and the reparent keep.
+    if (controlSpans(model, name).neighborLine > 0) {
+        reason = `the control ${name} shares its line with another statement, so it must `
+            + 'stand on its own line before it can be reordered';
+        return [op, reason];
+    }
+
     // a control with no Position line of its own has no place of its own to order - a tab's
     // place is its group's, the standing words. An auto-placed child has no Position line
     // by definition (slice A), and it still orders: its place IS the creation sequence, so
@@ -1274,9 +1290,23 @@ function positionSpansContinuationLines(model, name, prop) {
 // The continuation refusal's sentences, built here once - the fact is common to all three
 // planners, and the final verb is the only difference: reparented for the structural move,
 // edited for the value and the position edits. The zh tables key on the same two tails.
-function continuationRefusal(name, verb) {
-    return `the Position of ${name} is written across continuation lines, so it must `
+function continuationRefusal(name, verb, prop = 'Position') {
+    return `the ${prop} of ${name} is written across continuation lines, so it must `
         + `stand on one line before it can be ${verb}`;
+}
+
+// ===========================================================================
+// True when the statement that carries LINE continues over `...` continuation lines - the
+// line itself ends in a continuation, or an earlier line's continuation runs into it. The
+// detection is splitCode's continued flag, never a hand-rolled scan.
+function statementContinuationLines(model, line) {
+    const lines = model !== null && typeof model === 'object' ? model.lines : null;
+    if (!Array.isArray(lines)) return false;
+    let start = line;
+    while (start - 2 >= 0 && splitCode(lines[start - 2]).continued) start -= 1;
+    let end = line;
+    while (end < lines.length && splitCode(lines[end - 1]).continued) end += 1;
+    return end > start;
 }
 
 // ===========================================================================

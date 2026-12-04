@@ -117,6 +117,10 @@ test('splitStatements splits a line at its top-level semicolons', () => {
         'a semicolon inside a string is not a split');
     assert.deepEqual(splitStatements('a = 1; b = 2; % note'), ['a = 1;', ' b = 2; % note'],
         'the comment stays with the line, never a part of its own');
-    assert.deepEqual(splitStatements('a = 1; b = 2 ...'), ['a = 1; b = 2 ...'],
-        'a line that continues is one statement, never split');
+    // The gemini round-2 core family (rulings C1+C3): '...' is a comment start, so the line
+    // holds TWO statements - `b = 2 ...` is the continued one. The consumers that must see a
+    // continuation whole (opsSpans' logicalStatements, parseComponents' statementsOf) join
+    // the continued lines BEFORE this split, so a joined statement still comes back one part.
+    assert.deepEqual(splitStatements('a = 1; b = 2 ...'), ['a = 1;', ' b = 2 ...'],
+        'the dots comment the tail out; the statement before the last ; stands alone');
 });
