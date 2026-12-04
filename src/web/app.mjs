@@ -76,7 +76,7 @@ import { bindPalette } from './palette.mjs';
 import { bindCommands } from './commands.mjs';
 import { bindInspector } from './inspector.mjs';
 import { confirmSave, confirmReload, confirmNew, confirmJournal, showEmptyState, dialogLive,
-    claimDialog } from './dialogs.mjs';
+    claimDialog, isDialogLive, trapTab } from './dialogs.mjs';
 import { bindDiagnostics, diagnosticsOf } from './diagnostics.mjs';
 import { bindReload } from './reload.mjs';
 import { journalKey, readJournal, writeJournal, clearJournal } from './journal.mjs';
@@ -714,6 +714,9 @@ let releaseImportDialog = null;
 
 function showImportReport(report) {
     if (document.getElementById('dlgImport') !== null) return;
+    // The one-dialog rule (ruling C2): while a dialog of the page stands, no report is drawn
+    // beside it - the ask on top answers first.
+    if (isDialogLive()) return;
     if (document.getElementById('dlgImportStyle') === null) {
         const style = document.createElement('style');
         style.id = 'dlgImportStyle';
@@ -777,16 +780,29 @@ function showImportReport(report) {
     layer.appendChild(box);
     document.body.appendChild(layer);
     releaseImportDialog = claimDialog(layer);
+    importFocusable = [ok];
+    ok.focus();
     document.addEventListener('keydown', importReportKeys);
 }
 
-// Esc takes the report down, the way it takes the page's own dialogs down.
+// The report's focusables for the shared Tab trap, set while the report stands.
+let importFocusable = [];
+
+// The report's keys: Esc takes it down - stopped, so no handler of the page behind sees it -
+// and a Tab moves inside the report, the shared trap's way.
 function importReportKeys(event) {
-    if (event.key === 'Escape') closeImportReport();
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeImportReport();
+        return;
+    }
+    trapTab(event, document, importFocusable);
 }
 
 function closeImportReport() {
     document.removeEventListener('keydown', importReportKeys);
+    importFocusable = [];
     if (releaseImportDialog !== null) releaseImportDialog();
     releaseImportDialog = null;
     const layer = document.getElementById('dlgImport');

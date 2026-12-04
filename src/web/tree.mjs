@@ -116,6 +116,9 @@ export function renderTree(root, session) {
 
     function onClick(event) {
         if (stopped) return;
+        // A click inside the rename editor stays with the editor: the row's select/reveal
+        // must not run under the input the owner is typing in.
+        if (event.target.closest('.tree-rename') !== null) return;
         const row = event.target.closest('.trow');
         if (row === null || !root.contains(row)) return;
         const name = row.dataset.tree;

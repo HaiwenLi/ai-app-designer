@@ -62,6 +62,36 @@ export function isDialogLive() {
 }
 
 /**
+ * NEXT = focusTrapTarget(FOCUSABLE, ACTIVE, SHIFT) answers the button the Tab (or Shift+Tab)
+ * goes to, out of the dialog's FOCUSABLE list. The wrap is the rule: from the last a Tab
+ * returns to the first, from the first a Shift+Tab takes the last; and an ACTIVE element that
+ * is not one of the list at all - a heading, the box, the body - is taken to the first (or the
+ * last, for Shift+Tab), never let out to the page behind the dialog.
+ */
+export function focusTrapTarget(focusable, activeElement, shiftKey) {
+    const count = focusable.length;
+    if (count === 0) return null;
+    const index = focusable.indexOf(activeElement);
+    if (index < 0) return shiftKey ? focusable[count - 1] : focusable[0];
+    return focusable[shiftKey ? (index + count - 1) % count : (index + 1) % count];
+}
+
+/**
+ * A keydown handler's Tab branch, shared by every dialog site: the key never leaves the
+ * dialog. Answers false when the key is not a Tab (or the dialog has no focusable), so the
+ * caller can go on to its own keys; answers true - with the default prevented and the focus
+ * moved - when the trap took the key.
+ */
+export function trapTab(event, doc, focusable) {
+    if (event.key !== 'Tab') return false;
+    const next = focusTrapTarget(focusable, doc.activeElement, event.shiftKey);
+    if (next === null) return false;
+    event.preventDefault();
+    next.focus();
+    return true;
+}
+
+/**
  * CHOICE = await confirmReload(ROOT) asks what to do when the file on disk changed while edits are
  * pending. CHOICE is 'reapply', 'discard' or 'cancel'. Esc is 取消. The dialog is `#dlgReload`
  * with 重新应用 `#dlgReloadReapply`, 放弃 `#dlgReloadDiscard`, 取消 `#dlgReloadCancel`.
@@ -180,14 +210,7 @@ function askThreeWay(root, copy) {
                 finish('cancel');
                 return;
             }
-            if (event.key !== 'Tab') return;
-            const index = focusable.indexOf(doc.activeElement);
-            if (index < 0) return;
-            event.preventDefault();
-            const next = event.shiftKey
-                ? focusable[(index + focusable.length - 1) % focusable.length]
-                : focusable[(index + 1) % focusable.length];
-            next.focus();
+            trapTab(event, doc, focusable);
         }
 
         cancel.addEventListener('click', onCancel);
@@ -285,14 +308,7 @@ export function confirmJournal(root) {
                 finish('keep');
                 return;
             }
-            if (event.key !== 'Tab') return;
-            const index = focusable.indexOf(doc.activeElement);
-            if (index < 0) return;
-            event.preventDefault();
-            const next = event.shiftKey
-                ? focusable[(index + focusable.length - 1) % focusable.length]
-                : focusable[(index + 1) % focusable.length];
-            next.focus();
+            trapTab(event, doc, focusable);
         }
 
         discard.addEventListener('click', onDiscard);
@@ -401,14 +417,7 @@ export function confirmSave(root, plan) {
                 finish(false);
                 return;
             }
-            if (event.key !== 'Tab') return;
-            const index = focusables.indexOf(doc.activeElement);
-            if (index < 0) return;
-            event.preventDefault();
-            const next = event.shiftKey
-                ? focusables[(index + focusables.length - 1) % focusables.length]
-                : focusables[(index + 1) % focusables.length];
-            next.focus();
+            trapTab(event, doc, focusables);
         }
 
         cancel.addEventListener('click', onCancel);
@@ -503,14 +512,7 @@ export function showEmptyState(root, { onOpen, onNew, onRecent, recents = [] } =
     const focusable = [fresh, open, ...recentButtons];
 
     function onKeyDown(event) {
-        if (event.key !== 'Tab') return;
-        const index = focusable.indexOf(doc.activeElement);
-        if (index < 0) return;
-        event.preventDefault();
-        const next = event.shiftKey
-            ? focusable[(index + focusable.length - 1) % focusable.length]
-            : focusable[(index + 1) % focusable.length];
-        next.focus();
+        trapTab(event, doc, focusable);
     }
 
     const recentClicks = recentButtons.map((button) => () => {

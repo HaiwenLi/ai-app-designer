@@ -60,14 +60,17 @@ export function bindRulers(root, session) {
         if (!on) return;
 
         const view = session.state();
+        // One layout read per tick (ruling C5): the strip boxes and the sizer's margin are
+        // all taken here, before any style is written - so the writes that follow force no
+        // reflow of their own, and no read sits behind a write of the same tick.
         const margin = marginOf(canvas);
+        const stripX = rx.getBoundingClientRect().height;
+        const stripY = ry.getBoundingClientRect().width;
         const zoom = view.zoom;
         const across = canvas.scrollLeft;
         const down = canvas.scrollTop;
         // The ticks: the tile stands for 100 file px, so it scales by the zoom and anchors at
         // the edge its ticks hang from, and its origin sits on the margin less the scroll.
-        const stripX = rx.getBoundingClientRect().height;
-        const stripY = ry.getBoundingClientRect().width;
         rx.style.backgroundSize = `${HUNDRED * zoom}px ${stripX * zoom}px`;
         rx.style.backgroundPosition = `${margin.left - across}px ${stripX * (1 - zoom)}px`;
         ry.style.backgroundSize = `${stripY * zoom}px ${HUNDRED * zoom}px`;
@@ -82,8 +85,18 @@ export function bindRulers(root, session) {
         }
     }
 
+    const unsubscribe = session.subscribe(draw);
     canvas.addEventListener('scroll', draw);
     if (swRulers !== null) swRulers.addEventListener('change', draw);
-    session.subscribe(draw);
     draw();
+
+    // The rulers' teardown (ruling C5): every listener the bind registered goes with it, so a
+    // destroyed rulers draws nothing more.
+    return {
+        destroy() {
+            unsubscribe();
+            canvas.removeEventListener('scroll', draw);
+            if (swRulers !== null) swRulers.removeEventListener('change', draw);
+        },
+    };
 }
