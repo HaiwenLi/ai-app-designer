@@ -797,9 +797,10 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
     // claiming the TYPE: X becomes a control of type 'unknown' - name-resolvable,
     // prop-bindable, never drawn, never measured, never laid out. The boundary is the
     // model's own methods list: a call to a name that is not a class method is never a
-    // factory creation and falls through, exactly as at base. The parent must resolve -
-    // an app property or a tracked local - or the statement stays unowned; a local target
-    // stays 'statement' too (the local factory creations are not this shape).
+    // factory creation and falls through, exactly as at base. The parent resolves to an
+    // app property or a tracked local when it can and stays '' when it cannot - the
+    // control is owned either way (the name is the fact, the parent a claim); a local
+    // target stays 'statement' too (the local factory creations are not this shape).
     const factory = /^app\.([A-Za-z][A-Za-z0-9_]*)\s*\(/.exec(rhs);
     if (factory !== null && methodNames.has(factory[1])) {
         const target = /^app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(lhs);
