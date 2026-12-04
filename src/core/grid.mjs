@@ -11,7 +11,8 @@
  *   columns         the ColumnWidth sizes, the same three forms.
  *   width, height   the grid's outer box in file pixels - its Position's, or the drawable area
  *                   it fills its parent with.
- *   padding         the grid's Padding in file pixels, once at each edge.
+ *   padding         the grid's Padding in file pixels, once at each edge - or the four
+ *                   edges [left, bottom, right, top] through paddingEdges (M4b #15).
  *   rowSpacing      the gap between every pair of neighbouring rows.
  *   columnSpacing   the gap between every pair of neighbouring columns.
  *   children        [{ name, row, column }], where row and column are the file's Layout.Row
@@ -70,16 +71,33 @@ export function solveGrid(grid, measure) {
     const bad = firstBadSize(rows, 'row') ?? firstBadSize(columns, 'column');
     if (bad !== null) return { failed: true, reason: bad };
 
-    const padding = Math.max(0, finiteOf(grid?.padding) ?? 0);
+    // The padding: the four edges [left, bottom, right, top] when the caller carries them
+    // (M4b #15, design C3), the scalar at each edge otherwise. Each edge clamps at zero.
+    const edges = Array.isArray(grid?.paddingEdges) && grid.paddingEdges.length === 4
+        && grid.paddingEdges.every((value) => typeof value === 'number'
+            && Number.isFinite(value))
+        ? grid.paddingEdges.map((value) => Math.max(0, value))
+        : (() => {
+            const scalar = Math.max(0, finiteOf(grid?.padding) ?? 0);
+            return [scalar, scalar, scalar, scalar];
+        })();
     const rowSpacing = Math.max(0, finiteOf(grid?.rowSpacing) ?? 0);
     const columnSpacing = Math.max(0, finiteOf(grid?.columnSpacing) ?? 0);
-    const contentW = Math.max(0, width - 2 * padding);
-    const contentH = Math.max(0, height - 2 * padding);
+    const contentW = Math.max(0, width - edges[0] - edges[2]);
+    const contentH = Math.max(0, height - edges[1] - edges[3]);
 
     const spans = childSpansOf(grid?.children);
+    // One measurement per child for the whole solve (M4b #15, design C4): a child spanning
+    // several fit lines - or both axes - is measured once, and the memo answers what the
+    // measurer answered, null and malformed values included, so the semantics stand.
+    const memo = typeof measure === 'function' ? new Map() : null;
+    const measured = memo === null ? measure : (name) => {
+        if (!memo.has(name)) memo.set(name, measure(name));
+        return memo.get(name);
+    };
     return {
-        rows: linesOf(rows, contentH, rowSpacing, 'row', spans, measure),
-        columns: linesOf(columns, contentW, columnSpacing, 'column', spans, measure),
+        rows: linesOf(rows, contentH, rowSpacing, 'row', spans, measured),
+        columns: linesOf(columns, contentW, columnSpacing, 'column', spans, measured),
         approximate: rows.some(isFlex) || columns.some(isFlex),
     };
 }

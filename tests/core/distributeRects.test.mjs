@@ -105,6 +105,22 @@ test('an unknown axis and an empty selection are refused', () => {
     assert.equal(reasonEmpty, 'no control is selected');
 });
 
+// The M4b #14 refusal (design C2): one selected control holding both outer edges - the
+// least near edge and the greatest far edge - refuses, the table unchanged, on both axes.
+test('a selection whose one control spans both outer edges is refused', () => {
+    const rects = [
+        distTable()[0],
+        { name: 'Wide', parent: '$root', x: 0, y: 0, w: 200, h: 20, gridPlaced: false },
+        { name: 'B', parent: '$root', x: 50, y: 0, w: 10, h: 20, gridPlaced: false },
+        { name: 'C', parent: '$root', x: 100, y: 0, w: 10, h: 20, gridPlaced: false },
+    ];
+    for (const axis of ['horizontal', 'vertical']) {
+        const [out, reason] = distributeRects(rects, ['Wide', 'B', 'C'], axis);
+        assert.equal(reason, 'one selected control spans both outer edges');
+        assert.deepEqual(out, rects, 'the table comes back unchanged');
+    }
+});
+
 // ===========================================================================
 // The shared table of the distribute tests.
 //

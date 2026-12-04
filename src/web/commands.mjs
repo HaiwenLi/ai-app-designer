@@ -38,6 +38,7 @@ const REFUSALS = new Map([
     ['the selected controls are in different parents', DIFFERENT_PARENTS],
     ['a selected control is placed by a grid', GRID_PLACED],
     ['at least three controls are needed to distribute', TOO_FEW],
+    ['one selected control spans both outer edges', '一个选中控件同时占据两端，无法等间距分布'],
     ['no control is selected', NO_SELECTION],
     ['a selected control is not on the canvas', NOT_ON_CANVAS],
     ['the parent of the selected control is not on the canvas', NOT_ON_CANVAS],

@@ -217,15 +217,29 @@ export function planFromRects(tables, className = 'ImportedApp') {
         }
 
         if (item.type === 'uitab') {
-            // a tab's parent is always the tab group, never a container of another page
+            // a tab's parent is always the tab group, never a container of another page.
+            // Before the group node exists (M4b #17b) the parent is the RAW tab-group entry
+            // and the chain holds it provisionally at the group's one level - the raw item
+            // has the group's type - so a child of the shared box sees the same depths as in
+            // the normal order; the repair below re-parents the tab and rebuilds the chains.
             const groupRef = tabGroupNode ?? tabGroups[0];
-            const chain = tabGroupNode === null ? [] : [...tabGroupNode.chain, tabGroupNode];
+            const chain = tabGroupNode === null
+                ? [tabGroups[0]]
+                : [...tabGroupNode.chain, tabGroupNode];
             nodes.push(newNode(item, groupRef, chain));
             containers.push(nodes[nodes.length - 1]);
             continue;
         }
 
         const chain = parent === null ? [] : [...parent.chain, parent];
+
+        // The one tab group's box is the app root (data-m-box="root"), whatever arrived
+        // before it (M4b #17b): an early tab must never become its parent, so its parent is
+        // the root and its chain is empty, as in the normal order.
+        if (item.type === 'uitabgroup') {
+            parent = null;
+            chain.length = 0;
+        }
 
         if (item.type === 'uiradiobutton' && item.group !== '') {
             // the radio's parent is the group; the group's parent is the radio's container
@@ -264,8 +278,34 @@ export function planFromRects(tables, className = 'ImportedApp') {
         group.rect = [x0, y0, x1 - x0, y1 - y0];
     }
 
-    // --- the names: pinned verbatim, else the PLACEABLE base and an index -------------------
+    // --- the early-tab repair (M4b #17b, design C6): a uitab before its uitabgroup took the
+    // RAW tab-group entry as parent and the tab group itself was contained by the tab's own
+    // box, so the group's parent became the tab. Re-parent the early tab to the normalized
+    // group node, free the group from a uitab parent, then rebuild every chain from the
+    // normalized parent references. The one later parent - the tab group - already carries
+    // its root chain from the walk, so the early tab and its descendants rebuild in one
+    // pass. Plan document order never changes; the writer orders creation separately.
+    if (tabGroupNode !== null) {
+        for (const node of nodes) {
+            if (node.parent === tabGroups[0]) node.parent = tabGroupNode;
+        }
+    }
+    for (const node of nodes) {
+        node.chain = node.parent === null ? [] : [...node.parent.chain, node.parent];
+    }
+
+    // --- the names: ALL pinned names are collected and duplicate-checked first (M4b #17a,
+    // design C5), so an automatic name can never steal a pinned one that stands later in
+    // document order; then the automatic names skip every pinned name anywhere.
     const used = new Set(['UIFigure']);
+    for (const node of nodes) {
+        if (node.name !== '') {
+            if (used.has(node.name)) {
+                throw badTables(`the name ${node.name} is pinned twice in the mock`);
+            }
+            used.add(node.name);
+        }
+    }
     for (const node of nodes) {
         if (node.name === '') {
             const base = rowOf(node.type, node.variant).base;
@@ -276,9 +316,6 @@ export function planFromRects(tables, className = 'ImportedApp') {
                     break;
                 }
             }
-        }
-        if (used.has(node.name)) {
-            throw badTables(`the name ${node.name} is pinned twice in the mock`);
         }
         used.add(node.name);
     }
@@ -340,7 +377,8 @@ export function planFromRects(tables, className = 'ImportedApp') {
  * promises; the tests pin it).
  *
  * Errors:
- *   BadPlan  the argument is not the object planFromRects answered.
+ *   BadPlan  the argument is not the object planFromRects answered, or the plan's controls
+ *            form a parent cycle, so no parent-before-child creation order exists.
  *
  * See also planFromRects, blankAppTemplate, addControlLines.
  */
@@ -358,6 +396,12 @@ export function generateApp(plan) {
         throw Object.assign(new Error('the plan creates no figure.'), { code: 'BadPlan' });
     }
     const fieldWidth = Math.max(11, ...controls.map((control) => control.name.length + 3));
+    // The file's control lines go out parent before child (M4b residual 1): a STABLE
+    // topological order over the plan's document order - an independent control keeps its
+    // place, so a plan that already lists parents first emits byte-for-byte as before. The
+    // properties block and createComponents share the order, so the whole text of an
+    // early-tab plan matches the equivalent normal-order plan.
+    const ordered = stableCreationOrder(controls);
     const lines = [];
     const a = (line) => lines.push(line);
 
@@ -366,7 +410,7 @@ export function generateApp(plan) {
     a('    % Properties that correspond to app components');
     a('    properties (Access = public)');
     a(`        UIFigure${' '.repeat(fieldWidth - 8)}% matlab.ui.Figure`);
-    for (const control of controls) {
+    for (const control of ordered) {
         if (control.type === 'uifigure') continue;
         a(`        ${control.name.padEnd(fieldWidth)}% ${classOf(control)}`);
     }
@@ -394,7 +438,7 @@ export function generateApp(plan) {
     a("            app.UIFigure = uifigure('Visible', 'off');");
     a(`            app.UIFigure.Position = [100 100 ${plan.root.w} ${plan.root.h}];`);
     a(`            app.UIFigure.Name = ${q(cls)};`);
-    for (const control of controls) {
+    for (const control of ordered) {
         if (control.type === 'uifigure') continue;
         a('');
         a(`            % Create ${rowOf(control.type, control.variant).base}`);
@@ -538,6 +582,32 @@ function planNodeOf(node) {
 }
 
 // ===========================================================================
+// The plan's controls in a STABLE parent-before-child order (M4b residual 1): repeatedly
+// the first control, in document order, whose parent is the root, unknown, or already
+// emitted. An independent control keeps its place, so a normal-order plan is unchanged
+// byte for byte; an early tab simply waits for its group. A parent cycle has no first
+// candidate: it is refused as BadPlan, never looped on.
+function stableCreationOrder(controls) {
+    const byName = new Map(controls.map((control) => [control.name, control]));
+    const emitted = new Set(['UIFigure']);
+    const out = [];
+    const remaining = controls.filter((control) => control.type !== 'uifigure');
+    while (remaining.length > 0) {
+        const idx = remaining.findIndex((control) => control.parent === ''
+            || control.parent === 'UIFigure' || !byName.has(control.parent)
+            || emitted.has(control.parent));
+        if (idx === -1) {
+            throw Object.assign(new Error('the plan\'s controls form a parent cycle, '
+                + 'so no parent-before-child creation order exists.'), { code: 'BadPlan' });
+        }
+        const [control] = remaining.splice(idx, 1);
+        emitted.add(control.name);
+        out.push(control);
+    }
+    return out;
+}
+
+// ===========================================================================
 // The literals and the creation calls of the writer. ----------------------------------------
 
 // The PLACEABLE row of the kind and variant - the variant the tables carry is not always a
@@ -627,9 +697,11 @@ function propPairs(control) {
     return pairs;
 }
 
-// A MATLAB string literal, the quote itself doubled.
+// A MATLAB string literal (M4b #17c, design C7): a physical CR or LF would break the
+// single-line literal, so every CR/LF run - LF, CR, CRLF, a run of them - becomes one
+// space; then the quote itself doubles, as it always has.
 function q(text) {
-    return `'${String(text ?? '').replaceAll("'", "''")}'`;
+    return `'${String(text ?? '').replace(/[\r\n]+/g, ' ').replaceAll("'", "''")}'`;
 }
 
 // A MATLAB number literal: an integer without its decimal part, a boolean as MATLAB spells it.

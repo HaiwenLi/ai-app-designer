@@ -68,8 +68,10 @@ import { rowOf } from './rectTable.mjs';
  */
 export function snapMove(rects, moving, delta, tolerance) {
     const noGuides = [];
+    // The delta is two FINITE numbers (M4b #13): NaN and Infinity pass typeof, and a
+    // nonfinite coordinate would poison the snapping and the clamp below.
     if (!Array.isArray(delta) || delta.length !== 2
-            || typeof delta[0] !== 'number' || typeof delta[1] !== 'number') {
+            || !Number.isFinite(delta[0]) || !Number.isFinite(delta[1])) {
         return [0, 0, noGuides, 'the delta is not two numbers'];
     }
     if (typeof moving !== 'string') {
@@ -169,6 +171,9 @@ export function dragDelta(rows, names, raw, options = {}) {
     const grid = options.grid ?? false;
     const tolerance = options.tolerance ?? METRICS.snapTolerance;
     const step = options.step ?? METRICS.gridStep;
+    // A bad grid step is a bad option (M4b #13): a nonfinite or non-positive step would
+    // make the rounding below invalid arithmetic, so the zero result answers.
+    if (!(typeof step === 'number' && Number.isFinite(step) && step > 0)) return zero;
 
     let dx = rawDx;
     let dy = rawDy;

@@ -360,9 +360,9 @@ function drawableAreaOf(control, row) {
     }
     if (control.type === 'uitab') return [0, 0, row.w, row.h];
     if (control.type === 'uigridlayout') {
-        const padding = paddingOf(control);
-        return [padding, padding, Math.max(0, row.w - 2 * padding),
-            Math.max(0, row.h - 2 * padding)];
+        const [pl, pb, pr, pt] = paddingEdgesOf(control, METRICS.gridPadding);
+        return [pl, pb, Math.max(0, row.w - pl - pr),
+            Math.max(0, row.h - pb - pt)];
     }
     return null;
 }
@@ -414,9 +414,26 @@ export function numberPropOf(control, name, fallback) {
 }
 
 // ===========================================================================
-// A uigridlayout's Padding, the first number of it, or METRICS.gridPadding.
-function paddingOf(control) {
-    return numberPropOf(control, 'Padding', METRICS.gridPadding);
+// A uigridlayout's Padding as the four edges [left, bottom, right, top] (M4b #15, design
+// C3, clarified): a scalar number is four nonnegative copies; a numeric vector of EXACTLY
+// four finite numbers is the four edges, each clamped nonnegative; every other shape - a
+// vector of any other length, a nonfinite entry, a non-number - is four copies of the
+// nonnegative FINITE fallback. THE one Padding reading: rectsOf's grid drawable frame and
+// solveGrid's content box share it, so the two never drift.
+export function paddingEdgesOf(control, fallback) {
+    const base = typeof fallback === 'number' && Number.isFinite(fallback)
+        ? Math.max(0, fallback) : 0;
+    const literal = literalOf(control, 'Padding');
+    const numbers = numbersOf(literal);
+    if (typeof literal === 'number' && Number.isFinite(literal)) {
+        const edge = Math.max(0, literal);
+        return [edge, edge, edge, edge];
+    }
+    if (numbers !== null && numbers.length === 4
+            && numbers.every((value) => typeof value === 'number' && Number.isFinite(value))) {
+        return numbers.map((value) => Math.max(0, value));
+    }
+    return [base, base, base, base];
 }
 
 // ===========================================================================

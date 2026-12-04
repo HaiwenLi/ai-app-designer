@@ -60,8 +60,10 @@ const HANDLES = ['nw', 'n', 'ne', 'w', 'e', 'sw', 's', 'se'];
  */
 export function resizeRect(rect, handle, delta) {
     // --- caller mistakes ------------------------------------------------------
+    // A delta is two FINITE numbers (M4b #13): NaN and Infinity pass typeof, and would
+    // poison the geometry below, so the same refusal answers for them.
     if (!Array.isArray(delta) || delta.length !== 2
-            || typeof delta[0] !== 'number' || typeof delta[1] !== 'number') {
+            || !Number.isFinite(delta[0]) || !Number.isFinite(delta[1])) {
         return [rect, 'the delta is not two numbers'];
     }
     if (typeof handle !== 'string' || !HANDLES.includes(handle)) {

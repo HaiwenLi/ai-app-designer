@@ -3,7 +3,7 @@
 // of the tabs the owner has picked, and the session's grid solve - and touches no session
 // state and no DOM. session.mjs imports layoutOf and emptyLayout, and solveOf (which stays
 // beside the session's state) imports gridParamsOf.
-import { rectsOf, positionOf, literalOf, numberPropOf, sizeList, assignedValueText } from '../core/rectsOf.mjs';
+import { rectsOf, positionOf, literalOf, numberPropOf, paddingEdgesOf, sizeList, assignedValueText } from '../core/rectsOf.mjs';
 import { controlRects } from '../core/controlRects.mjs';
 import { METRICS } from '../core/metrics.mjs';
 
@@ -355,6 +355,7 @@ export function gridParamsOf(grid, row, model) {
         width: row.w,
         height: row.h,
         padding: numberPropOf(grid, 'Padding', METRICS.gridPadding),
+        paddingEdges: paddingEdgesOf(grid, METRICS.gridPadding),
         rowSpacing: numberPropOf(grid, 'RowSpacing', METRICS.gridSpacing),
         columnSpacing: numberPropOf(grid, 'ColumnSpacing', METRICS.gridSpacing),
         children: gridChildrenOf(model, grid),

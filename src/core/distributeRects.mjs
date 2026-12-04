@@ -35,6 +35,10 @@ import { nameList, oneParent, rowOf } from './rectTable.mjs';
  *        forbids moving a grid child; the wording follows the reason pinned for snapMove.
  *   'at least three controls are needed to distribute'
  *        two controls leave one gap with nothing to equalise.
+ *   'one selected control spans both outer edges'
+ *        one selected control holds both the least near edge and the greatest far edge
+ *        (M4b #14), so there is no between to equalise - the page maps it to
+ *        一个选中控件同时占据两端，无法等间距分布.
  *   'unknown axis'
  *        AXIS is not 'horizontal' or 'vertical', or not text.
  *   'no control is selected', 'the selection is not a list of names',
@@ -113,6 +117,14 @@ export function distributeRects(rects, selectedNames, axis) {
     for (let k = 0; k < pos.length; k += 1) {
         if (pos[k] < pos[loI]) loI = k;
         if (pos[k] + len[k] > pos[hiI] + len[hiI]) hiI = k;
+    }
+
+    // One control holding both outer edges (M4b #14): the span below would start the cursor
+    // after that control and push the others outside it, overlapping instead of
+    // distributing, so the distribution refuses with the table unchanged. The wordings list
+    // gains this refusal; the page maps it to 一个选中控件同时占据两端，无法等间距分布.
+    if (loI === hiI) {
+        return [out, 'one selected control spans both outer edges'];
     }
 
     // The span from the least near edge to the greatest far edge is filled by the n controls and

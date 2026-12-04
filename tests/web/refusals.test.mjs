@@ -160,6 +160,8 @@ test('the commands map the port reasons, the applyEdits sentence, and default to
     assert.equal(commandsZh('the selected controls are in different parents'), '所选控件不在同一个父控件中');
     assert.equal(commandsZh('a selected control is placed by a grid'), '此控件由网格布局放置');
     assert.equal(commandsZh('at least three controls are needed to distribute'), '等间距至少需要三个控件');
+    assert.equal(commandsZh('one selected control spans both outer edges'),
+        '一个选中控件同时占据两端，无法等间距分布');
     assert.equal(commandsZh('no control is selected'), '没有选中控件');
     assert.equal(commandsZh('a selected control is not on the canvas'), '所选控件不在画布上');
     assert.equal(commandsZh(LATER(806, 'UIFigure', 'Position')), LATER_ZH);
