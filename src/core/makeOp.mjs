@@ -298,12 +298,15 @@ function lineCallArgs(code, from) {
     let k = from;
     while (k < code.length) {
         const c = code[k];
-        if (c === "'") {
-            if (isTransposeAt(code, k)) {
+        if (c === '\'' || c === '"') {
+            // a double quote never transposes - the transpose test belongs to the apostrophe
+            // alone (the DQ ruling). Both quotes close at their own kind, the doubled quote
+            // staying inside the string.
+            if (c === '\'' && isTransposeAt(code, k)) {
                 k += 1;
                 continue;
             }
-            const close = endOfString(code, k);
+            const close = endOfString(code, k, c);
             if (close < 0) return null;
             k = close + 1;
             continue;
@@ -352,7 +355,7 @@ function lineCallArgs(code, from) {
 // names a pair: a literal string and nothing else.
 function isNameSpan(code, span, propName) {
     const trimmed = code.slice(span.start, span.end).trim();
-    if (trimmed === '' || trimmed[0] !== "'") return false;
+    if (trimmed === '' || (trimmed[0] !== '\'' && trimmed[0] !== '"')) return false;
     const info = literalInfo(trimmed);
     return info.isLiteral && info.value === propName;
 }
@@ -373,11 +376,11 @@ function spliceValueSpan(code, tail, span, oldText, newValue) {
 // ===========================================================================
 // The index of the quote that closes the string whose opening quote is at FROM, or -1: the
 // doubled quotes inside stay in the string.
-function endOfString(code, from) {
+function endOfString(code, from, quote = "'") {
     let k = from + 1;
     while (k < code.length) {
-        if (code[k] === "'") {
-            if (k + 1 < code.length && code[k + 1] === "'") {
+        if (code[k] === quote) {
+            if (k + 1 < code.length && code[k + 1] === quote) {
                 k += 2;
                 continue;
             }
@@ -630,7 +633,20 @@ export function makeDeleteControl(model, names) {
         }
     }
 
-    // decision D2: only the methods the set alone binds go - a method a survivor still binds
+    // the shared-line refusal of the cross-review fix round: a block line that carries a
+    // neighbor's statement (another control's or an unowned one) would be taken out with
+    // the delete, and the neighbor's bytes are not the delete's to take. The same-control
+    // statements that share a line (the six calib Layout lines) are not neighbors - the
+    // delete works there exactly as before.
+    for (const name of set) {
+        if (controlSpans(model, name).neighborLine > 0) {
+            reason = `the control ${name} shares its line with another statement, so it must `
+                + 'stand on its own line before it can be deleted';
+            return [op, reason];
+        }
+    }
+
+    // decision D2: only the methods the set alone bound go - a method a survivor still binds
     // keeps, so a shared entry refuses nothing here
     const { sole } = solelyBoundMethods(model, set);
 
@@ -743,6 +759,15 @@ export function makeRenameControl(model, from, to) {
     const spans = controlSpans(model, from);
     if (spans.blockLines.length === 0) {
         reason = `the file does not create a control called ${from}, so no operation can name it`;
+        return [op, reason];
+    }
+    // the shared-line refusal of the cross-review fix round: a line of the owned regions
+    // that carries a neighbor's statement (another control's creation, an unowned one) would
+    // be rewritten with the rename, and the neighbor's bytes are not the rename's to
+    // rewrite. The same-control statements that share a line are not neighbors.
+    if (spans.neighborLine > 0) {
+        reason = `the control ${from} shares its line with another statement, so it must `
+            + 'stand on its own line before it can be renamed';
         return [op, reason];
     }
     const owned = new Set();

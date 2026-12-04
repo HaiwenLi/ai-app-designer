@@ -492,3 +492,95 @@ test('deleting a factory-created control removes its creation line and its prop 
     assert.ok(!text.includes('app.FactoryLabel'), 'the creation line and its prop lines go');
     assert.ok(text.includes('app.UIFigure = uifigure'), 'the rest of the file stands');
 });
+
+
+// ===========================================================================
+// The cross-review fix round (ruling C1): the two-creation line and the mixed-props line.
+// A structural delete whose target lines carry a NEIGHBOR's statement refuses - the
+// shared-line refusal's family and verbs. Same-control statements that share a line are
+// not neighbors: the delete works there exactly as before (pinned above by the calib
+// shapes' own tests).
+
+const TWO_CREATION_APP = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        Grid',
+    '        Btn',
+    '        Lbl',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.Grid = uigridlayout(app.UIFigure);',
+    '            app.Btn = uibutton(app.Grid); app.Lbl = uilabel(app.Grid);',
+    "            app.Btn.Text = 'Ok';",
+    "            app.Lbl.Text = 'Hi';",
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a delete on the two-creation line refuses, both directions', () => {
+    // At base the delete of Btn took the shared line out and destroyed Lbl's creation with
+    // it, and the delete of Lbl died in the replay with the false sentence "the control Lbl
+    // does not exist in the file as it stands now". Both refuse now, the shared-line
+    // refusal's deleted tail.
+    const m = parseComponents(readAppSource(new TextEncoder().encode(TWO_CREATION_APP.join('\n'))));
+
+    const [btnOp, btnReason] = makeDeleteControl(m, ['Btn']);
+    assert.equal(btnOp, null);
+    assert.equal(btnReason,
+        'the control Btn shares its line with another statement, so it must '
+            + 'stand on its own line before it can be deleted');
+
+    const [lblOp, lblReason] = makeDeleteControl(m, ['Lbl']);
+    assert.equal(lblOp, null);
+    assert.equal(lblReason,
+        'the control Lbl shares its line with another statement, so it must '
+            + 'stand on its own line before it can be deleted');
+});
+
+test('the replay net skips a two-creation delete with the same words', () => {
+    // The apply case is the safety net: a hand-built delete of Lbl (whose creation is the
+    // shared line's second statement) skips - never the false "does not exist" sentence,
+    // and never a line taken out.
+    const m = parseComponents(readAppSource(new TextEncoder().encode(TWO_CREATION_APP.join('\n'))));
+    const [m2, report] = applyOps(m, [{ kind: 'deleteControl', names: ['Lbl'] }]);
+    assert.deepEqual(report.applied, [false]);
+    assert.equal(report.skipped[0].reason,
+        'the control Lbl shares its line with another statement, so it must '
+            + 'stand on its own line before it can be deleted');
+    assert.equal(m2.lines.length, m.lines.length, 'no line moved');
+});
+
+const MIXED_PROPS_APP = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        A',
+    '        B',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.A = uibutton(app.UIFigure);',
+    '            app.A.Layout.Row = 1; app.B.Layout.Column = 2;',
+    '            app.B = uilabel(app.UIFigure);',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a delete whose block line carries a neighbor prop refuses', () => {
+    // At base the delete of A took the mixed line out and destroyed B's Layout assignment
+    // with it. The delete refuses now: the neighbor's bytes are not the delete's to take.
+    const m = parseComponents(readAppSource(new TextEncoder().encode(MIXED_PROPS_APP.join('\n'))));
+    const [op, reason] = makeDeleteControl(m, ['A']);
+    assert.equal(op, null);
+    assert.equal(reason,
+        'the control A shares its line with another statement, so it must '
+            + 'stand on its own line before it can be deleted');
+});

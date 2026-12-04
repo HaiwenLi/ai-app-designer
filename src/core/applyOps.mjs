@@ -299,12 +299,14 @@ export function applyOps(model, ops) {
                 }
                 const spans = [];
                 let lost = '';
+                let neighbor = '';
                 for (const name of names) {
                     const found = spansInLines(lines, name);
                     if (found.createLineCount !== 1 || found.blockStart === 0) {
                         lost = name;
                         break;
                     }
+                    if (found.neighborLine > 0 && neighbor === '') neighbor = name;
                     // the block takes the blank line immediately before it, when one is there
                     spans.push({
                         start: found.blankBefore ? found.blockStart - 1 : found.blockStart,
@@ -317,6 +319,14 @@ export function applyOps(model, ops) {
                 if (lost !== '') {
                     noteSkip(skipped, applied, i + 1,
                         `the control ${lost} does not exist in the file as it stands now, so the whole operation is skipped`);
+                    break;
+                }
+                // the replay net of the cross-review fix round: a block line that carries a
+                // neighbor's statement is not the delete's to take, the planner's own words
+                if (neighbor !== '') {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${neighbor} shares its line with another statement, so it `
+                        + 'must stand on its own line before it can be deleted');
                     break;
                 }
 
@@ -385,6 +395,15 @@ export function applyOps(model, ops) {
                 if (found.createLineCount !== 1 || found.blockStart === 0) {
                     noteSkip(skipped, applied, i + 1,
                         `the control ${op.from} does not exist in the file as it stands now, so the whole operation is skipped`);
+                    break;
+                }
+                // the replay net of the cross-review fix round: a line of the owned regions
+                // that carries a neighbor's statement is not the rename's to rewrite, the
+                // planner's own words
+                if (found.neighborLine > 0) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.from} shares its line with another statement, so it `
+                        + 'must stand on its own line before it can be renamed');
                     break;
                 }
                 if (addControlNameTaken(lines, methods, op.to)) {

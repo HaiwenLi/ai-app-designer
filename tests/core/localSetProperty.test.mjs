@@ -212,3 +212,38 @@ test('two occupants of one cell are not refused', async () => {
     assert.ok(out.lines[choiceAt].includes('choice.Layout.Column = 2;'),
         'the other occupant keeps its own line');
 });
+
+
+// ===========================================================================
+// The cross-review fix round (ruling C2): the setProperty splice of a value written with
+// double quotes succeeds. At base the arg scanner took only the apostrophe, so the planner
+// answered "no line that assigns the property Text"; the scanner skips a double-quoted
+// string now, the "" doubling rule and no transpose test, and the existing readers read.
+
+test('a setProperty splice splices a double-quoted value', () => {
+    const source = [
+        'classdef sample_app < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        G',
+        '        L',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.G = uigridlayout(app.UIFigure);',
+        "            app.L = uilabel(app.G, 'Text', \"Hi, there\");",
+        '        end',
+        '    end',
+        'end',
+        '',
+    ];
+    const m = parseComponents(readAppSource(new TextEncoder().encode(source.join('\n'))));
+    const [op, reason] = makeOp(m, 'setProperty', 'L', 'Text', "'Bye now'");
+    assert.equal(reason, '');
+    assert.equal(op.kind, 'setProperty');
+    const [out, report] = applyOps(m, [op]);
+    assert.deepEqual(report.applied, [true]);
+    assert.equal(out.lines.find((l) => l.includes('app.L = uilabel')),
+        "            app.L = uilabel(app.G, 'Text', 'Bye now');");
+});

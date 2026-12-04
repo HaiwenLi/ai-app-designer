@@ -139,7 +139,9 @@ function readCell(text) {
             k += 1;
             break;
         }
-        if (text[k] !== '\'') return [false, [], k, 'the cell holds something that is not a string'];
+        if (text[k] !== '\'' && text[k] !== '"') {
+            return [false, [], k, 'the cell holds something that is not a string'];
+        }
         const [sok, s, next] = readString(text, k);
         k = next;
         if (!sok) return [false, [], k, 'a string in the cell is not closed'];

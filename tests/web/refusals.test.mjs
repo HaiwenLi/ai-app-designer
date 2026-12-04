@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { reasonToChinese as inspectorZh } from '../../src/web/inspector.mjs';
 import { reasonToChinese as statusbarZh } from '../../src/web/statusbar.mjs';
 import { refusalZh as commandsZh } from '../../src/web/commands.mjs';
+import { structuralRefusalZh as structuralZh } from '../../src/web/gestures.mjs';
 
 // The later-override sentence of makeOp, the same words on all three surfaces.
 const LATER = (line, name, prop) => `a later statement (line ${line}) assigns ${name}.${prop} `
@@ -184,4 +185,19 @@ test('the shared-line refusal maps on every surface that can speak it', () => {
     assert.equal(inspectorZh(sentence), zh);
     assert.equal(statusbarZh(sentence), zh);
     assert.equal(commandsZh(sentence), zh);
+});
+
+
+test('the structural shared-line refusals map on the table that speaks them', () => {
+    // The cross-review fix round (ruling C1): the delete and the rename of a control whose
+    // line carries a neighbor statement refuse with the shared-line family's verbs, and the
+    // structural table maps both tails. The edit-tail tables (inspector, status bar,
+    // commands) cannot speak a structural reason, so the family's deleted and renamed tails
+    // belong to structuralRefusalZh alone.
+    const deleted = 'the control Btn shares its line with another statement, '
+        + 'so it must stand on its own line before it can be deleted';
+    const renamed = 'the control Lbl shares its line with another statement, '
+        + 'so it must stand on its own line before it can be renamed';
+    assert.equal(structuralZh(deleted), '控件 Btn 与其他语句同行，须独占一行后才能删除');
+    assert.equal(structuralZh(renamed), '控件 Lbl 与其他语句同行，须独占一行后才能重命名');
 });

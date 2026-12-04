@@ -15,7 +15,7 @@
 // the control outside that run is a split the delete refuses (makeDeleteControl), because it
 // would dangle after the block was taken out.
 
-import { codePartOf, isBlankLine, isCommentLine } from './matlabLex.mjs';
+import { codePartOf, isBlankLine, isCommentLine, splitStatements } from './matlabLex.mjs';
 
 /**
  * SPANS = controlSpans(MODEL, NAME) answers where a control lives in the file that MODEL
@@ -35,7 +35,8 @@ export function controlSpans(model, name) {
     const spans = spansInLines(model === null || typeof model !== 'object'
         ? [] : model.lines, name);
     if (spans.createLineCount !== 1) {
-        return { declarationLines: [], blockLines: [], bindingLines: [], methodNames: [] };
+        return { declarationLines: [], blockLines: [], bindingLines: [], methodNames: [],
+            neighborLine: 0 };
     }
     const control = model !== null && typeof model === 'object' && Array.isArray(model.controls)
         ? model.controls.find((entry) => entry.name === name)
@@ -51,6 +52,7 @@ export function controlSpans(model, name) {
         methodNames: callbacks
             .map((callback) => callback.method)
             .filter((method) => typeof method === 'string' && method !== ''),
+        neighborLine: spans.neighborLine,
     };
 }
 
@@ -201,15 +203,20 @@ export function spansInLines(lines, name) {
         blockStart: 0,
         blockEnd: 0,
         blankBefore: false,
+        neighborLine: 0,
     };
     if (!Array.isArray(lines) || typeof name !== 'string' || name === '') return answer;
     const fn = createComponentsSpan(lines);
     if (fn === null) return answer;
 
-    // the creation line, by content: app.NAME = and never app.NAME.Prop =
-    const creation = new RegExp(`^[ \\t]*app\\.${escapeRegExpText(name)}[ \\t]*=[ \\t]*[^=]`);
+    // the creation line, by content: app.NAME = and never app.NAME.Prop =. A multi-statement
+    // line can carry the creation as its second statement (the two-creation line
+    // `app.Btn = uibutton(app.Grid); app.Lbl = uilabel(app.Grid);`), so the test reads the
+    // line through matlabLex's splitStatements - the module's split, never re-implemented
+    // here - and every statement of the line may name the creation.
+    const creation = new RegExp(`^app\\.${escapeRegExpText(name)}[ \\t]*=[ \\t]*[^=]`);
     for (let n = fn.start + 1; n <= fn.end - 1; n += 1) {
-        if (creation.test(lines[n - 1])) {
+        if (splitStatements(lines[n - 1]).some((s) => creation.test(s.trim()))) {
             answer.createLineCount += 1;
             if (answer.createLine === 0) answer.createLine = n;
         }
@@ -231,6 +238,19 @@ export function spansInLines(lines, name) {
     answer.blockStart = start;
     answer.blockEnd = end;
     answer.blankBefore = start - 2 >= 0 && isBlankLine(lines[start - 2]);
+
+    // the neighbor lines: a line of the block whose statements are not ALL the control's own
+    // - another control's statement or an unowned statement shares the line the delete would
+    // take out or the rename would rewrite. The structural consumers refuse on it
+    // (makeDeleteControl, makeRenameControl, applyOps's replay net). The same-control
+    // statements that share a line (the six calib Layout lines) are NOT neighbors.
+    for (let n = answer.createLine; n <= answer.blockEnd; n += 1) {
+        const statements = splitStatements(lines[n - 1]).map((s) => s.trim());
+        if (statements.some((s) => s !== '' && !ownedStatementOf(s, name))) {
+            answer.neighborLine = n;
+            break;
+        }
+    }
 
     // the declarations: above createComponents, a line whose code part starts with the name -
     // the bare name, the name with its class, or the name with the class in a comment
@@ -285,6 +305,17 @@ function ownedLineOf(line, name) {
     const n = escapeRegExpText(name);
     if (new RegExp(`^[ \\t]*app\\.${n}[ \\t]*\\.`).test(line)) return true;
     return new RegExp(`^[ \\t]*[A-Za-z]\\w*\\([ \\t]*app\\.${n}[ \\t]*[,)]`).test(line);
+}
+
+// ===========================================================================
+// True when STATEMENT (trimmed, one part of matlabLex's split) belongs to the control NAME:
+// its creation, an assignment to one of its properties or callbacks (app.Name.Prop = ...),
+// or an axes-label statement the reader owns (title(app.Name, ...), xlabel and friends).
+function ownedStatementOf(statement, name) {
+    const n = escapeRegExpText(name);
+    if (new RegExp(`^app\\.${n}[ \\t]*=[ \\t]*[^=]`).test(statement)) return true;
+    if (new RegExp(`^app\\.${n}[ \\t]*\\.`).test(statement)) return true;
+    return new RegExp(`^[A-Za-z]\\w*\\([ \\t]*app\\.${n}[ \\t]*[,)]`).test(statement);
 }
 
 // ===========================================================================

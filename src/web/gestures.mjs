@@ -1038,6 +1038,12 @@ export function structuralRefusalZh(reason) {
     // press
     hit = reason.match(/the (\S+) of (\S+) shares its line with another statement, so it must stand on its own line before it can be reparented/);
     if (hit !== null) return `控件 ${hit[2]} 的 ${hit[1]} 与其他语句同行，须独占一行后才能重挂`;
+    // the shared-line refusal's structural tails (the cross-review fix round): a delete or
+    // a rename would take or rewrite a line that carries a neighbor's statement
+    hit = reason.match(/the control (\S+) shares its line with another statement, so it must stand on its own line before it can be deleted/);
+    if (hit !== null) return `控件 ${hit[1]} 与其他语句同行，须独占一行后才能删除`;
+    hit = reason.match(/the control (\S+) shares its line with another statement, so it must stand on its own line before it can be renamed/);
+    if (hit !== null) return `控件 ${hit[1]} 与其他语句同行，须独占一行后才能重命名`;
     hit = reason.match(/the parent (\S+) is the control (\S+) itself or one of its descendants/);
     if (hit !== null) return `不能把 ${hit[2]} 移入它自己或它的子控件 ${hit[1]} 中`;
     hit = reason.match(/the control (\S+) is placed by a grid/);

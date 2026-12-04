@@ -1018,17 +1018,19 @@ function creationArgs(call, hasParent, type = '') {
 function literalName(text) {
     let name = '';
     text = text.trim();
-    if (text === '' || text[0] !== "'") return name;
+    // either quote names a pair (the cross-review fix round's DQ gate): the reader that
+    // reads the name, literalInfo, already reads both
+    if (text === '' || (text[0] !== '\'' && text[0] !== '"')) return name;
     const info = literalInfo(text);
     if (info.isLiteral && typeof info.value === 'string') name = info.value;
     return name;
 }
 
 // ===========================================================================
-// True when TEXT is a quoted string.
+// True when TEXT is a quoted string, of either quote kind.
 function isLiteralString(text) {
     text = text.trim();
-    return text !== '' && text[0] === "'";
+    return text !== '' && (text[0] === '\'' || text[0] === '"');
 }
 
 // ===========================================================================

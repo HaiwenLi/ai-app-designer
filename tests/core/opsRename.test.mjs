@@ -275,3 +275,43 @@ test('validateSave accepts the renamed file', () => {
     assert.deepEqual(report.problems, []);
     assert.equal(report.ok, true);
 });
+
+
+// ===========================================================================
+// The cross-review fix round (ruling C1): the rename of a control on the two-creation line
+// refuses. At base the rename of Lbl died in the false sentence "the file does not create a
+// control called Lbl" while the model owned it, and the rename of Btn would rewrite the
+// shared line. Both refuse now, the shared-line refusal's renamed tail.
+
+const TWO_CREATION_RENAME_APP = [
+    'classdef sample_app < matlab.apps.AppBase',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '        Grid',
+    '        Btn',
+    '        Lbl',
+    '    end',
+    '    methods (Access = public)',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.Grid = uigridlayout(app.UIFigure);',
+    '            app.Btn = uibutton(app.Grid); app.Lbl = uilabel(app.Grid);',
+    "            app.Btn.Text = 'Ok';",
+    "            app.Lbl.Text = 'Hi';",
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a rename on the two-creation line refuses, both directions', () => {
+    const m = parseComponents(readAppSource(new TextEncoder().encode(TWO_CREATION_RENAME_APP.join('\n'))));
+    const [, lblReason] = makeRenameControl(m, 'Lbl', 'Lbl2');
+    assert.equal(lblReason,
+        'the control Lbl shares its line with another statement, so it must '
+            + 'stand on its own line before it can be renamed');
+    const [, btnReason] = makeRenameControl(m, 'Btn', 'Btn2');
+    assert.equal(btnReason,
+        'the control Btn shares its line with another statement, so it must '
+            + 'stand on its own line before it can be renamed');
+});

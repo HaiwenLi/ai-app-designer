@@ -892,3 +892,48 @@ test('a later property line of a factory-created control lands its prop and fire
     assert.equal(tag.line, 14);
     assert.ok(!m.problems.some((p) => p.kind === 'unknownControl'), 'no unknownControl problem fires');
 });
+
+
+// ===========================================================================
+// The cross-review fix round (ruling C2): the double-quote gates open at the readers that
+// already carry both quotes. A cell of double-quoted strings is a literal cell, and a
+// creation pair written with double quotes lands its name - no new string-reading logic,
+// the gates open, the existing readers read.
+
+test('a cell of double-quoted strings is a literal cell of strings', () => {
+    // At base the cell reader took only the apostrophe, so {"one", "two"} refused with "the
+    // cell holds something that is not a string".
+    const info = literalInfo('{"one", "two"}');
+    assert.equal(info.isLiteral, true);
+    assert.deepEqual(info.value, ['one', 'two']);
+    assert.equal(info.reason, '');
+});
+
+test('a creation pair written with double quotes lands its name', () => {
+    // At base the pair {"Text", "Hi"} read as two positional values with no names. The name
+    // gate (literalName / isLiteralString) accepts either quote now, so the pair lands as
+    // the named pair the apostrophe form has always made.
+    const source = [
+        'classdef sample_app < matlab.apps.AppBase',
+        '    properties (Access = public)',
+        '        UIFigure',
+        '        G',
+        '        L',
+        '    end',
+        '    methods (Access = public)',
+        '        function createComponents(app)',
+        "            app.UIFigure = uifigure('Visible', 'off');",
+        '            app.G = uigridlayout(app.UIFigure);',
+        '            app.L = uilabel(app.G, "Text", "Hi");',
+        '        end',
+        '    end',
+        'end',
+        '',
+    ];
+    const m = parseComponents(readAppSource(new TextEncoder().encode(source.join('\n'))));
+    const l = m.controls.find((c) => c.name === 'L');
+    assert.ok(l, 'the control lands');
+    assert.deepEqual(l.args, [{
+        name: 'Text', valueText: '"Hi"', isLiteral: true, literal: 'Hi', paired: true,
+    }]);
+});
