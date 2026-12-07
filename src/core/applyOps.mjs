@@ -5,6 +5,7 @@ import {
     reparentParentProblem, rebasedPosition,
 } from './place.mjs';
 import { positionText } from './makeOp.mjs';
+import { isAnonymousName } from './anonymousControls.mjs';
 import { spansInLines, solelyBoundMethods, blockGroupInLines } from './opsSpans.mjs';
 import { codeOutsideStrings, replaceInCode, isBlankLine, isCommentLine } from './matlabLex.mjs';
 
@@ -143,6 +144,24 @@ export function applyOps(model, ops) {
 
     for (let i = 0; i < live.length; i += 1) {
         const op = live[i];
+        // a reserved anonymous name in CODE - outside strings and comments, the scanner
+        // the rename rewrite trusts (fix round 2) - is always a fabrication (Task C,
+        // ruling Q5): the name inside a string literal is DATA, a legal Text value, so
+        // only code triggers the skip. The match is null-safe: a malformed reserved-like
+        // word follows the ordinary rules instead of crashing the replay.
+        if (op !== null && typeof op === 'object' && typeof op.text === 'string') {
+            const code = op.text.split('\n').map(codeOutsideStrings).join('\n');
+            const hit = /\$anonymous@\d+/.exec(code);
+            // the null-safe shape (fix round 2): a malformed reserved-like word
+            // (`$anonymous@x`) is not a reserved name - the ordinary rules answer it
+            if (hit !== null) {
+                const why = op.kind === 'addCallback'
+                    ? `the control ${hit[0]} is anonymous, so it cannot gain a callback`
+                    : `the control ${hit[0]} is anonymous, so its Position cannot be edited`;
+                noteSkip(skipped, applied, i + 1, why);
+                continue;
+            }
+        }
         if (!hasOpFields(op)) {
             const shapeOf = op !== null && typeof op === 'object' ? op.kind : '';
             const why = shapeOf === 'addControl'
@@ -172,6 +191,17 @@ export function applyOps(model, ops) {
                         `the line on disk no longer matches what the operation expects at line ${op.line}`);
                     continue;
                 }
+                // the target-based anonymous guard (fix round 1): a hand-crafted edit whose
+                // op.control names an anonymous control refuses BY TARGET, whatever its text
+                // says - the Position rewrite refuses, the literal creation-pair edit (Text
+                // and kin) still applies
+                if (op.kind === 'setPosition' || op.prop === 'Position') {
+                    if (typeof op.control === 'string' && isAnonymousName(op.control)) {
+                        noteSkip(skipped, applied, i + 1,
+                            `the control ${op.control} is anonymous, so its Position cannot be edited`);
+                        continue;
+                    }
+                }
                 lines[op.line - 1] = op.text;
                 applied[i] = true;
                 break;
@@ -180,6 +210,14 @@ export function applyOps(model, ops) {
                 if (!Number.isInteger(op.line) || op.line < 1 || op.line > lines.length) {
                     noteSkip(skipped, applied, i + 1,
                         `the line number ${op.line} is outside the file`);
+                    continue;
+                }
+                // the target-based anonymous guard (fix round 1): a callback op naming an
+                // anonymous control refuses BY TARGET, whatever its text says - before any
+                // environmental check
+                if (typeof op.control === 'string' && isAnonymousName(op.control)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.control} is anonymous, so it cannot gain a callback`);
                     continue;
                 }
                 if (methods.length === 0) {
@@ -287,6 +325,15 @@ export function applyOps(model, ops) {
                         'the operation names no control to delete');
                     break;
                 }
+                // an anonymous name in the delete's set skips before the local check (Task C,
+                // ruling Q5): the same closure, the anonymous sentence - never the misleading
+                // local-container one for a reserved `$anonymous@` name
+                const anonHit = anonymousDeleteTarget(model, names);
+                if (anonHit !== '') {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${anonHit} is anonymous, so it cannot be deleted`);
+                    break;
+                }
                 // a local ('$'-prefixed) name in the delete's set - a name given, or a
                 // descendant the delete would take, the same closure makeDeleteControl
                 // refuses on - skips before any other check (Task 5): the replay never
@@ -384,6 +431,13 @@ export function applyOps(model, ops) {
                         'the operation does not carry the fields makeRenameControl makes');
                     break;
                 }
+                // an anonymous control skips before the local check (Task C, ruling Q5):
+                // the replay never rewrites a line for an operation the planner refuses
+                if (isAnonymousName(op.from)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.from} is anonymous, so it cannot be renamed`);
+                    break;
+                }
                 // a local ('$'-prefixed) name skips before any other check (Task 5): the
                 // replay never rewrites a line for an operation the planner refuses
                 if (isLocalName(op.from)) {
@@ -469,6 +523,19 @@ export function applyOps(model, ops) {
                         || typeof op.parent !== 'string') {
                     noteSkip(skipped, applied, i + 1,
                         'the operation does not carry the fields makeReparentControl makes');
+                    break;
+                }
+                // an anonymous parent skips before the local checks (Task C, ruling Q5)
+                if (op.parent !== '' && op.parent !== '$root' && isAnonymousName(op.parent)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the parent ${op.parent} is anonymous, so a control cannot be `
+                            + 'moved into it');
+                    break;
+                }
+                // an anonymous control skips before the local checks (Task C, ruling Q5)
+                if (isAnonymousName(op.name)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} is anonymous, so it cannot be reparented`);
                     break;
                 }
                 // a local ('$'-prefixed) name skips before any other check (Task 5): the
@@ -611,6 +678,12 @@ export function applyOps(model, ops) {
                         'the operation does not carry the fields makeReorderControl makes');
                     break;
                 }
+                // an anonymous control skips before the local check (Task C, ruling Q5)
+                if (isAnonymousName(op.name)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} is anonymous, so it cannot be reordered`);
+                    break;
+                }
                 // a local ('$'-prefixed) name skips before any other check (Task 5): the
                 // replay never rewrites a line for an operation the planner refuses
                 if (isLocalName(op.name)) {
@@ -751,6 +824,16 @@ export function applyOps(model, ops) {
                 if (taken !== '') {
                     noteSkip(skipped, applied, i + 1,
                         `the name ${taken} is taken in the file as it stands now, so the whole operation is skipped`);
+                    break;
+                }
+                // an anonymous parent skips before any other check (Task C, ruling Q5): the
+                // same sentence makeAddControl refuses with, no line ever written into a
+                // creation the file assigns to nothing
+                if (typeof op.parent === 'string' && op.parent !== ''
+                        && op.parent !== '$root' && isAnonymousName(op.parent)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the parent ${op.parent} is anonymous, so a new control cannot be `
+                            + 'placed in it');
                     break;
                 }
                 const parentProblem = addControlParentProblem(lines, op.parent, anchors.style.figureName);
@@ -906,6 +989,26 @@ function localDeleteTarget(model, names) {
         }
     }
     const hit = set.find((name) => isLocalName(name));
+    return hit === undefined ? '' : hit;
+}
+
+// The first anonymous ('$anonymous@'-reserved) name of a delete's set - the same closure
+// localDeleteTarget walks. '' when none is anonymous (Task C: the replay skip mirrors the
+// planner, so a delete that would carry an anonymous control out skips without rewriting
+// a line).
+function anonymousDeleteTarget(model, names) {
+    const set = names.slice();
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const control of model.controls) {
+            if (!set.includes(control.name) && set.includes(control.parent)) {
+                set.push(control.name);
+                grew = true;
+            }
+        }
+    }
+    const hit = set.find((name) => isAnonymousName(name));
     return hit === undefined ? '' : hit;
 }
 

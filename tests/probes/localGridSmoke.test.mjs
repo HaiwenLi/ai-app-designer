@@ -15,8 +15,8 @@ const USAGE = 'node tests/probes/localGridSmoke.mjs <path-to-app.m>';
 
 test("the fixture's counts", () => {
     const answer = smoke(FIXTURE);
-    assert.equal(answer.controls, 16);
-    assert.equal(answer.unassigned, 1);
+    assert.equal(answer.controls, 17);
+    assert.equal(answer.unassigned, 0);
     assert.equal(answer.unresolvedParents, 1);
     assert.ok(answer.onCanvas > 0, `onCanvas ${answer.onCanvas} is greater than 0`);
     assert.ok(answer.unowned < answer.controls,

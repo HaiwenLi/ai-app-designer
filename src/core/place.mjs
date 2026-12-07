@@ -10,6 +10,7 @@ import { propertyTable } from './propertyTable.mjs';
 import { drawableAreaOf, drawableOriginOf } from './drawable.mjs';
 import { codePartOf, isCommentLine, blockMarkerOf, blockStep } from './matlabLex.mjs';
 import { isBlockOpener } from './matlabTokens.mjs';
+import { isAnonymousName } from './anonymousControls.mjs';
 
 // A parent whose drawable area is under this many pixels in a direction refuses the drop
 // (the shelved design's rule of 7.2: too small to hold a 20 px control).
@@ -276,7 +277,12 @@ export function makeAddControl(model, request) {
 
     // a local ('$'-prefixed) parent refuses before any other refusal (Task 5): a synthetic
     // uipanel or uitab under the pointer names the file's own variable, and no new control is
-    // placed in it ('$root' is the figure's other spelling, never a local container)
+    // placed in it ('$root' is the figure's other spelling, never a local container). An
+    // anonymous parent refuses before that check (Task C, ruling Q5): its own sentence, never
+    // the misleading local-container one.
+    if (parentName !== '' && parentName !== '$root' && isAnonymousName(parentName)) {
+        return refuse(`the parent ${parentName} is anonymous, so a new control cannot be placed in it`);
+    }
     if (parentName !== '' && parentName !== '$root' && parentName.startsWith('$')) {
         return refuse(`the parent ${parentName} is a local container, so a new control cannot be placed in it`);
     }

@@ -2,6 +2,7 @@
 // evaluated - no eval, no Function. The text of a value is read by literalInfo, and the size
 // list of a grid row or column by sizeListLiteral.
 import { literalInfo } from './literalInfo.mjs';
+import { anonymousNameOf } from './anonymousControls.mjs';
 import { sizeListLiteral, assignedValueText } from './rectsOf.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
 import { blockMarkerOf, blockStep, isIdentChar, lastSignificant, splitCode, splitStatements, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
@@ -210,7 +211,12 @@ export function parseComponents(src) {
                         }
                         return rec;
                     });
-                    if (recs.every((rec) => rec.kind !== 'unowned')) {
+                    if (recs.every((rec) => rec.kind !== 'unowned')
+                            // the same-line uniqueness of the reserved names (ruling Q2): a
+                            // line owns at most ONE anonymous creation - two anonymous parts
+                            // would both claim `$anonymous@<line>`, so the whole line demotes
+                            // to ONE unowned entry under the fallback
+                            && recs.filter((rec) => rec.kind === 'creation' && rec.anonymous).length <= 1) {
                         for (const [name, held] of tentative) locals.set(name, held);
                     } else {
                         recs = null;
@@ -270,6 +276,7 @@ export function parseComponents(src) {
             row: NaN,
             column: NaN,
             gridSize: rec.gridSize,
+            ...(rec.anonymous === true ? { anonymous: true } : {}),
         });
     }
 
@@ -736,6 +743,7 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
         endLine: stmt.lastLine,
         args: emptyArgs(),
         gridSize: null,
+        anonymous: false,
         isLiteral: false,
         literal: [],
         unownedKind: 'statement',
@@ -783,6 +791,28 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
         if (/^\s*ui[A-Za-z0-9_]*\s*\(/.test(code)) {
             rec.unownedKind = 'unassignedCreation';
             rec.reason = 'the statement creates a control but does not assign it';
+            // The anonymous arm (Task C, ruling Q1): a top-level, non-uifigure creation whose
+            // parent resolves to an app property or a tracked local is owned outright - actual
+            // type, parent, grid size and creation args, the reserved `$anonymous@<firstLine>`
+            // name, `anonymous: true`, and no local variable. Nothing is evaluated. A nested
+            // call, an unresolved parent and an unassigned figure keep the exact unowned entry
+            // above, and a demoted multi-statement line never owns only its prefix (the
+            // whole-statement fallback sees the same guard and stays unowned, ruling Q3).
+            const call = /^\s*(ui[A-Za-z0-9_]*)\s*\(/.exec(code);
+            const anonArgs = callArguments(raw);
+            if (topLevel && call !== null && call[1] !== 'uifigure'
+                    && splitStatements(raw).length <= 1 && anonArgs.length > 0) {
+                const parentName = creationParentOf(anonArgs[0], locals);
+                if (parentName !== '') {
+                    rec.kind = 'creation';
+                    rec.name = anonymousNameOf(stmt.firstLine);
+                    rec.anonymous = true;
+                    rec.type = call[1];
+                    rec.parent = parentName;
+                    rec.gridSize = gridSizeOf(raw, true, call[1]);
+                    rec.args = creationArgs(raw, true, call[1]);
+                }
+            }
             return rec;
         }
         if (!topLevel) {
@@ -806,17 +836,9 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
             : null;
         if (target !== null || localTarget !== null) {
             const args = callArguments(rhs);
-            let parentName = '';
-            if (args.length > 0) {
-                const parent = /^\s*app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
-                if (parent !== null) parentName = parent[1];
-                else {
-                    // a bare tracked variable as the parent: the control sits on the
-                    // container the variable holds now
-                    const bare = /^\s*([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
-                    if (bare !== null && locals.has(bare[1])) parentName = locals.get(bare[1]);
-                }
-            }
+            // the one parent reader (ruling Q3): app property, or the tracked local's latest
+            // control - shared by the assigned, factory and anonymous arms
+            const parentName = args.length > 0 ? creationParentOf(args[0], locals) : '';
             let isFigure = false;
             if (parentName !== '') {
                 isFigure = false;
@@ -876,15 +898,9 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
             // rule keeps such a line ONE unowned entry (ruling Q2)
             if (splitStatements(raw).length > 1) return rec;
             const args = callArguments(rhs);
+            // the one parent reader (ruling Q3), the factory arm's own use
             let parentName = '';
-            if (args.length > 0) {
-                const parent = /^\s*app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
-                if (parent !== null) parentName = parent[1];
-                else {
-                    const bare = /^\s*([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
-                    if (bare !== null && locals.has(bare[1])) parentName = locals.get(bare[1]);
-                }
-            }
+            if (args.length > 0) parentName = creationParentOf(args[0], locals);
             // A factory creation with a parent that resolves to nothing - a bare untracked
             // variable, any expression - still owns the NAME (the ruling's truth is the
             // shape, not the parent's resolution; e.g. a parent held by a local the tool
@@ -975,6 +991,21 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
     }
     rec.kind = 'property';
     return rec;
+}
+
+// ===========================================================================
+// THE ONE CREATION-PARENT READER (ruling Q3): the parent an app-property/tracked-local
+// first argument resolves to, '' when it resolves to nothing. The assigned, factory and
+// anonymous creation arms all read through this helper - no second copy, no semantic
+// change to B1/B1b.
+function creationParentOf(arg, locals) {
+    const parent = /^\s*app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(arg);
+    if (parent !== null) return parent[1];
+    // a bare tracked variable as the parent: the control sits on the container the
+    // variable holds now
+    const bare = /^\s*([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(arg);
+    if (bare !== null && locals.has(bare[1])) return locals.get(bare[1]);
+    return '';
 }
 
 // ===========================================================================

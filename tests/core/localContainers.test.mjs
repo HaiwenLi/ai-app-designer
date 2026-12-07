@@ -57,12 +57,12 @@ test('the fixture is one tree', async () => {
     assert.deepEqual(m.controls.map((c) => c.name), [
         'UIFigure', '$tabs', '$mainTab', '$otherTab', '$gMain', '$titleLbl',
         '$valueField', '$choice', '$gInner', '$innerBtn', '$grp', '$modeA',
-        '$gMain$2', '$rebound', '$exprBtn', '$still',
+        '$gMain$2', '$rebound', '$exprBtn', '$anonymous@62', '$still',
     ]);
     assert.deepEqual(m.controls.map((c) => c.parent), [
         '', 'UIFigure', '$tabs', '$tabs', '$mainTab', '$gMain', '$gMain', '$gMain',
         '$gMain', '$gInner', '$gInner', '$grp', '$otherTab', '$gMain$2', '$gMain$2',
-        '$gMain$2',
+        '$gMain$2', '$gMain$2',
     ]);
     for (const control of m.controls) {
         assert.notEqual(control.name, '$root', 'no control is named $root');
@@ -113,16 +113,18 @@ test("a property binds to the variable's latest control", async () => {
 test('rebind, nested rebind, and the two new unowned kinds', async () => {
     const m = await fixtureModel();
 
-    const looseLine = lineOf(m, "'Loose'");
     const orphanLine = lineOf(m, 'missingParent');
     const nestedLine = lineOf(m, '[2 2]');
     for (const created of m.controls.map((c) => c.createLine)) {
-        assert.notEqual(created, looseLine, 'the loose button creates no control');
+        // the loose button IS a control now (Task C, design Q7): the anonymous
+        // `$anonymous@62` owns its creation line, the other two stay unowned
         assert.notEqual(created, orphanLine, 'the unresolved label creates no control');
         assert.notEqual(created, nestedLine, 'the grid inside the if creates no control');
     }
 
-    assert.equal(unownedByLine(m, "'Loose'").kind, 'unassignedCreation');
+    // the loose button's own entry left the unowned list with its whole kind (Q7), so
+    // nothing unowned names the line any more
+    assert.equal(m.unowned.some((e) => e.line === lineOf(m, "'Loose'")), false);
     assert.equal(unownedByLine(m, 'missingParent').kind, 'unresolvedParent');
     assert.equal(unownedByLine(m, '[2 2]').kind, 'nested');
 

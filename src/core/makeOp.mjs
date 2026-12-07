@@ -6,6 +6,7 @@ import { callbackMethodName, MATLAB_KEYWORDS } from './callbackMethodName.mjs';
 import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
+import { isAnonymousName } from './anonymousControls.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
 import { commentStart, codeOutsideStrings, isTransposeAt, isCommentLine, splitCode, splitStatements } from './matlabLex.mjs';
 
@@ -144,6 +145,13 @@ function makeSetProperty(model, control, propName, valueText) {
     const info = literalInfo(valueText);
     if (!info.isLiteral && !isSizeListProp(propName, valueText)) {
         reason = `the value is not a literal: ${info.reason}`;
+        return [op, reason];
+    }
+
+    // an anonymous control's Position is not editable (Task C, ruling Q5), the same words
+    // makeSetPosition refuses with
+    if (control.anonymous === true && propName === 'Position') {
+        reason = `the control ${control.name} is anonymous, so its Position cannot be edited`;
         return [op, reason];
     }
 
@@ -413,8 +421,15 @@ function makeSetPosition(model, control, pos) {
     let reason = '';
 
     // a local container's Position is not editable (Task 5): no op may write app.$ into the file
-    if (isLocalName(control.name)) {
+    if (isLocalName(control.name) && !isAnonymousName(control.name)) {
         reason = `the control ${control.name} is a local container, so its Position cannot be edited`;
+        return [op, reason];
+    }
+
+    // an anonymous control's Position is not editable (Task C, ruling Q5): its place is the
+    // file's own creation line, which no Position rewrite may take
+    if (isAnonymousName(control.name)) {
+        reason = `the control ${control.name} is anonymous, so its Position cannot be edited`;
         return [op, reason];
     }
 
@@ -492,8 +507,15 @@ function makeAddCallback(model, control, propName) {
     // a local container refuses before any other refusal (the family rule; the fix round's
     // third finding): its binding line would write app.$, and the method name would carry
     // the synthetic name
-    if (isLocalName(control.name)) {
+    if (isLocalName(control.name) && !isAnonymousName(control.name)) {
         reason = `the control ${control.name} is a local container, so it cannot gain a callback`;
+        return [op, reason];
+    }
+
+    // an anonymous control refuses before any other refusal (Task C, ruling Q5): no callback
+    // method is ever written for a creation the file assigns to nothing
+    if (isAnonymousName(control.name)) {
+        reason = `the control ${control.name} is anonymous, so it cannot gain a callback`;
         return [op, reason];
     }
 
@@ -639,6 +661,15 @@ export function makeDeleteControl(model, names) {
         }
     }
 
+    // an anonymous name in the set refuses before the local check (Task C, ruling Q5): the
+    // misleading local-container sentence must never name a reserved `$anonymous@` name
+    for (const name of set) {
+        if (isAnonymousName(name)) {
+            reason = `the control ${name} is anonymous, so it cannot be deleted`;
+            return [op, reason];
+        }
+    }
+
     // a local name in the set - a name given, or a descendant the delete would take - refuses
     // before any other refusal (Task 5): the file's own variable lines cannot be taken apart
     for (const name of set) {
@@ -743,6 +774,12 @@ export function makeRenameControl(model, from, to) {
 
     if (findControl(model, from) < 0) {
         reason = `the file does not create a control called ${from}, so no operation can name it`;
+        return [op, reason];
+    }
+
+    // an anonymous control refuses before the local check (Task C, ruling Q5)
+    if (isAnonymousName(from)) {
+        reason = `the control ${from} is anonymous, so it cannot be renamed`;
         return [op, reason];
     }
 
@@ -853,8 +890,22 @@ export function makeReparentControl(model, name, parent) {
     }
     const control = model.controls.find((entry) => entry.name === name);
 
+    // an anonymous parent refuses before any other refusal (Task C, ruling Q5): the
+    // misleading local-container sentence must never name a reserved `$anonymous@` parent,
+    // even when the control itself is a local one
+    if (parent !== '' && parent !== '$root' && isAnonymousName(parent)) {
+        reason = `the parent ${parent} is anonymous, so a control cannot be moved into it`;
+        return [op, reason];
+    }
+
+    // an anonymous control refuses before the local check (Task C, ruling Q5)
+    if (isAnonymousName(name)) {
+        reason = `the control ${name} is anonymous, so it cannot be reparented`;
+        return [op, reason];
+    }
+
     // a local control refuses before any other refusal (Task 5): its place is the file's own
-    if (isLocalName(name)) {
+    if (isLocalName(name) && !isAnonymousName(name)) {
         reason = `the control ${name} is a local container, so it cannot be reparented`;
         return [op, reason];
     }
@@ -863,7 +914,7 @@ export function makeReparentControl(model, name, parent) {
     // grid-placed, no-Position and later-override refusals of the control itself, the same
     // order the applyOps replay skip checks ('$root' is the figure's other spelling, never
     // a local container)
-    if (parent !== '' && parent !== '$root' && isLocalName(parent)) {
+    if (parent !== '' && parent !== '$root' && isLocalName(parent) && !isAnonymousName(parent)) {
         reason = `the parent ${parent} is a local container, so a control cannot be moved into it`;
         return [op, reason];
     }
@@ -1016,9 +1067,15 @@ export function makeReorderControl(model, name, direction) {
     }
     const control = model.controls.find((entry) => entry.name === name);
 
+    // an anonymous control refuses before the local check (Task C, ruling Q5)
+    if (isAnonymousName(name)) {
+        reason = `the control ${name} is anonymous, so it cannot be reordered`;
+        return [op, reason];
+    }
+
     // a local control refuses before any other refusal (Task 5): the file's own creation
     // sequence is not the page's to reorder
-    if (isLocalName(name)) {
+    if (isLocalName(name) && !isAnonymousName(name)) {
         reason = `the control ${name} is a local container, so it cannot be reordered`;
         return [op, reason];
     }

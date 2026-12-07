@@ -13,6 +13,7 @@ import { selectInBand } from '../core/selectInBand.mjs';
 import { makeAddControl, parentUnderPointer } from '../core/place.mjs';
 import { dragDelta } from '../core/snapMove.mjs';
 import { METRICS } from '../core/metrics.mjs';
+import { isAnonymousName } from '../core/anonymousControls.mjs';
 import { drawableAreaOf, drawableOriginOf } from '../core/drawable.mjs';
 import { stepFrom } from './zoom.mjs';
 import { dialogLive } from './dialogs.mjs';
@@ -913,6 +914,10 @@ function resizedRect(row, handle, rounded, clamped) {
 // Exported for the commands of Task 20, which refuse a selection that cannot be moved with the
 // same sentence.
 export function refusalFor(controls) {
+    // an anonymous control's drag refusal (Task C, ruling Q5): the direct sentence, before
+    // the tab, auto-placed and grid families - the name is the reserved one
+    const anon = controls.find((control) => isAnonymousName(control.name));
+    if (anon !== undefined) return `匿名控件 ${anon.name} 不能拖动`;
     if (controls.some((control) => control.type === 'uitab')) return '选项卡不能拖动';
     // an auto-placed child's drag refusal (slice A): the auto sentence names the first
     // such control, before the gridPlaced sentence
@@ -940,6 +945,11 @@ export function reasonToChinese(reason) {
     if (hit !== null) return `父控件 ${hit[1]} 不是按像素放置子控件的容器`;
     // the local ('$'-prefixed) parent refusal of Task 5's guard: a drop on a synthetic
     // container under the pointer plans nothing and says so
+    // the anonymous-parent placement refusal of Task C (ruling Q5): a drop on an anonymous
+    // container plans nothing and says so - before the local-container entry, whose family
+    // shape it mirrors
+    hit = reason.match(/the parent (\S+) is anonymous, so a new control cannot be placed in it/);
+    if (hit !== null) return `不能在匿名控件 ${hit[1]} 里新建控件`;
     hit = reason.match(/the parent (\S+) is a local container, so a new control cannot be placed in it/);
     if (hit !== null) return `不能在局部容器 ${hit[1]} 里新建控件`;
     hit = reason.match(/the parent (\S+) has no drawable area/);
@@ -989,6 +999,19 @@ export function structuralRefusalZh(reason) {
     }
     hit = reason.match(/the file does not create a control called (\S+)/);
     if (hit !== null) return `文件里没有控件 ${hit[1]}`;
+    // the anonymous family of Task C (ruling Q5): the five structural verbs and the move
+    // into an anonymous parent - the local family's own sentence shapes, the anonymous
+    // entries first so a reserved `$anonymous@` name never hears the local-container words
+    hit = reason.match(/the control (\S+) is anonymous, so it cannot be renamed/);
+    if (hit !== null) return `匿名控件 ${hit[1]} 不能改名`;
+    hit = reason.match(/the control (\S+) is anonymous, so it cannot be deleted/);
+    if (hit !== null) return `匿名控件 ${hit[1]} 不能删除`;
+    hit = reason.match(/the control (\S+) is anonymous, so it cannot be reparented/);
+    if (hit !== null) return `匿名控件 ${hit[1]} 不能重挂`;
+    hit = reason.match(/the control (\S+) is anonymous, so it cannot be reordered/);
+    if (hit !== null) return `匿名控件 ${hit[1]} 不能重排`;
+    hit = reason.match(/the parent (\S+) is anonymous, so a control cannot be moved into it/);
+    if (hit !== null) return `不能把控件移入匿名控件 ${hit[1]}`;
     // the local ('$'-prefixed) container refusals of Task 5, the page's own sentences
     hit = reason.match(/the control (\S+) is a local container, so it cannot be renamed/);
     if (hit !== null) return `局部容器 ${hit[1]} 不能改名`;

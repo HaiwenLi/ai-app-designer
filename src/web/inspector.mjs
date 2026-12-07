@@ -103,6 +103,13 @@ const SENTENCES_ZH = [
     // applyEdit hands this reason to the page, so the entry is live
     [/^the control (\S+) is a local container, so it cannot gain a callback$/,
         '局部容器 $1 不能添加回调'],
+    // the anonymous family of Task C (ruling Q5): the Position entry is the belt the local
+    // container's is (canMove gates the fields), the callback entry is live through the
+    // Add callback button's applyEdit
+    [/^the control (\S+) is anonymous, so its Position cannot be edited$/,
+        '匿名控件 $1 的位置不能在此修改'],
+    [/^the control (\S+) is anonymous, so it cannot gain a callback$/,
+        '匿名控件 $1 不能添加回调'],
     // the auto-placement refusals of slice A's guard (Task 6): the Layout edit has no line
     // to anchor on by definition, and the Position (when the file writes one) is not the
     // rectangle the page places with - (\S+) is the name, so a '$' name matches
