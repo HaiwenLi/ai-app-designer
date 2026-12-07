@@ -149,7 +149,7 @@ test('browserUrlIsLegal accepts the URLs launch builds and nothing wider', () =>
 
     assert.equal(browserUrlIsLegal('http://localhost:80/#t=1'), false,         'a foreign host');
     assert.equal(browserUrlIsLegal('https://127.0.0.1:80/'), false,            'a foreign scheme');
-    assert.equal(browserUrlIsLegal('file:///C:/x.m'), false);
+    assert.equal(browserUrlIsLegal('file:///tmp/x.m'), false,           'a foreign file scheme');
     assert.equal(browserUrlIsLegal('http://127.0.0.1:80/x/y#z'), false,        'more than the one path');
     assert.equal(browserUrlIsLegal('http://127.0.0.1:80/#a=%COMSPEC%'), false, 'a naked % naming an environment variable');
     assert.equal(browserUrlIsLegal('http://127.0.0.1:80/#a=%2'), false,        'a partial percent triplet');

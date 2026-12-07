@@ -104,7 +104,7 @@ test('the focus-log wrapper cleans up on readiness failure and pins the exit cod
         '$LASTEXITCODE must be reset before the command runs');
     assert.match(source, /if \(\$null -eq \$LASTEXITCODE\) \{ 0 \} else \{ \$LASTEXITCODE \}/,
         'a command that never ran natively must exit 0, not a stale code');
-    assert.match(source, /-replace\s+'\[\\r\\n\]\+',\s*' '/,
+    assert.match(source, /-replace\s+'\[\x5cr\x5cn\]\+',\s*' '/,
         'a window title with a newline must not break the CSV row');
 });
 
