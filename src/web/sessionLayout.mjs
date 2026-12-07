@@ -360,6 +360,17 @@ export function autoCellsOf(model, grid, rowCount, columnCount) {
 function gridIndexOf(model, control, name) {
     let owned = null;                        // the last literal assignment: { line, literal }
     let unownedLine = -1;                    // the last assignment that is not a literal
+    // a derived creation argument (the factory-DISPLAY slice, ruling Q3) is a binding of
+    // the name at the call line: it seeds the placement and a real later property - or a
+    // later unowned statement - outranks it by line, exactly the effective-assignment rule
+    if (Array.isArray(control.args)) {
+        for (const arg of control.args) {
+            if (arg.paired !== true || arg.derived !== true || arg.name !== name) continue;
+            if (!arg.isLiteral) continue;
+            const line = typeof control.createLine === 'number' ? control.createLine : 0;
+            if (owned === null || line >= owned.line) owned = { line, literal: arg.literal };
+        }
+    }
     for (const prop of control.props) {
         if (prop.name !== name) continue;
         if (prop.isLiteral) owned = { line: prop.line, literal: prop.literal };

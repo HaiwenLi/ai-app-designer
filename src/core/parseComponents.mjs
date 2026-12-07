@@ -345,6 +345,14 @@ export function parseComponents(src) {
             if (prop.name === 'Layout.Row') row = gridNumber(prop);
             else if (prop.name === 'Layout.Column') column = gridNumber(prop);
         }
+        // a derived creation argument (the factory-DISPLAY slice, ruling Q3) carries the
+        // placement at the call line: it fills the cell only where no real property stands,
+        // so a real later assignment keeps winning exactly as the effective-assignment rule goes
+        for (const arg of Array.isArray(control.args) ? control.args : []) {
+            if (arg.paired !== true || arg.derived !== true || !arg.isLiteral) continue;
+            if (arg.name === 'Layout.Row' && Number.isNaN(row)) row = gridNumber(arg);
+            else if (arg.name === 'Layout.Column' && Number.isNaN(column)) column = gridNumber(arg);
+        }
         control.row = row;
         control.column = column;
         // a span is an array, so the test cannot ask for a scalar
@@ -463,6 +471,11 @@ function autoPlacedOf(controls, unowned, control) {
     for (const name of ['Layout.Row', 'Layout.Column']) {
         for (const prop of control.props) {
             if (prop.name === name) return false;
+        }
+        // a derived creation argument (the factory-DISPLAY slice, ruling Q3) is the file's
+        // own placement: the control is placed by it, not by MATLAB's next free cell
+        for (const arg of Array.isArray(control.args) ? control.args : []) {
+            if (arg.paired === true && arg.derived === true && arg.name === name) return false;
         }
         for (const entry of unowned) {
             if (entry.kind !== 'notLiteral') continue;

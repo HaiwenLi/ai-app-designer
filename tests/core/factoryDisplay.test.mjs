@@ -626,3 +626,70 @@ test('the conservative boundaries keep every boundary call unprojected', () => {
     assert.deepEqual(leaked.map((control) => control.name), [],
         'no partial projection of a boundary call reaches the model');
 });
+
+// ===========================================================================
+// The derived-Layout placement pin (final-review fix wave, finding F-R1): a factory that
+// creates the Row 2 control BEFORE the Row 1 control must place both by their derived
+// Layout args, never by creation order. All three seams read the derived args - the
+// model's row/column/gridPlaced, autoPlacedOf, and the layout's gridIndexOf - with the
+// call-line precedence, so a real later property would still win.
+
+const REVERSED_LINES = [
+    'classdef rev_app < matlab.apps.AppBase',
+    '',
+    '    properties (Access = public)',
+    '        UIFigure',
+    '    end',
+    '',
+    '    methods (Access = public)',
+    '',
+    '        function createComponents(app)',
+    "            app.UIFigure = uifigure('Visible', 'off');",
+    '            app.UIFigure.Position = [100 100 200 200];',
+    '            g = uigridlayout(app.UIFigure, [2 1]);',
+    '            g.RowHeight = {100, 100};',
+    "            b = app.captionBottom(g, 'bottom');",
+    "            t = app.captionTop(g, 'top');",
+    '        end',
+    '',
+    '        function l = captionBottom(app, parent, txt)',
+    '            l = uilabel(parent);',
+    '            l.Text = txt;',
+    '            l.Layout.Row = 2;',
+    '            l.Layout.Column = 1;',
+    '        end',
+    '',
+    '        function l = captionTop(app, parent, txt)',
+    '            l = uilabel(parent);',
+    '            l.Text = txt;',
+    '            l.Layout.Row = 1;',
+    '            l.Layout.Column = 1;',
+    '        end',
+    '    end',
+    'end',
+    '',
+];
+
+test('a reversed-creation-order factory places by its derived Layout args', () => {
+    const m = modelOf(REVERSED_LINES);
+    const b = controlOf(m, '$b');
+    const t = controlOf(m, '$t');
+    // the exact cells follow the derived Layout args, not the creation order: the first
+    // created control stands in row 2, the second in row 1
+    assert.equal(b.row, 2);
+    assert.equal(b.column, 1);
+    assert.equal(b.gridPlaced, true, 'the derived Layout args place the control');
+    assert.equal(b.autoPlaced, false, 'the control is not auto-placed past its derived cell');
+    assert.equal(t.row, 1);
+    assert.equal(t.column, 1);
+    assert.equal(t.gridPlaced, true);
+    assert.equal(t.autoPlaced, false);
+    // the exact rects follow the same cells: the row 1 control is above the row 2 control
+    const layout = layoutOf(m, new Map(), solveOf());
+    const bEntry = layout.controls.find((entry) => entry.name === '$b');
+    const tEntry = layout.controls.find((entry) => entry.name === '$t');
+    assert.deepEqual(bEntry.rect, [10, -20, 180, 100]);
+    assert.deepEqual(tEntry.rect, [10, 90, 180, 100]);
+    assert.equal(bEntry.onCanvas, true);
+    assert.equal(tEntry.onCanvas, true);
+});
