@@ -500,7 +500,12 @@ async function openFileAnswer(file) {
     fileDiagnostics = [];
     saveDiagnostics = [];
     reloadDiagnostics = [];
-    session.open(file, viewOf());
+    try {
+        session.open(file, viewOf());
+    } catch (err) {
+        journalOfferLive = false;
+        throw err;
+    }
     const controls = session.opened.model.controls;
     if (!controls.some((control) => control.type === 'uifigure')) {
         fileDiagnostics = [NO_APP];
@@ -1041,9 +1046,11 @@ window.addEventListener('beforeunload', (event) => {
 });
 
 // The shell is written from the session after every change: an open, an edit, a selection. A
-// selection of the canvas takes the palette's mark off. The journal follows the same announce.
+// selection takes the palette's mark off - unless the place tool is armed, whose mark the
+// announce leaves standing (the disarm and the placement retire it their own way). The journal
+// follows the same announce.
 session.subscribe(() => {
-    if (session.selection.length > 0) palette.clearMark();
+    if (session.selection.length > 0 && palette.armedKind() === null) palette.clearMark();
     syncJournal();
     render();
 });

@@ -118,6 +118,7 @@ export function renderTree(root, session) {
         if (stopped) return;
         // A click inside the rename editor stays with the editor: the row's select/reveal
         // must not run under the input the owner is typing in.
+        if (!(event.target instanceof Element)) return;
         if (event.target.closest('.tree-rename') !== null) return;
         const row = event.target.closest('.trow');
         if (row === null || !root.contains(row)) return;
@@ -216,6 +217,11 @@ export function renderTree(root, session) {
         destroy() {
             if (stopped) return;
             stopped = true;
+            if (editing !== null) {
+                editing.editor.removeEventListener('keydown', onEditorKey);
+                editing.editor.removeEventListener('blur', onEditorBlur);
+                editing = null;
+            }
             root.removeEventListener('click', onClick);
             root.removeEventListener('dblclick', onDblClick);
             unsubscribe();

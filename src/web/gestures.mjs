@@ -999,6 +999,11 @@ export function structuralRefusalZh(reason) {
     }
     hit = reason.match(/the file does not create a control called (\S+)/);
     if (hit !== null) return `文件里没有控件 ${hit[1]}`;
+    // the blockless delete (the gemini round-3 core family): a control whose creation block
+    // the reader could not pin leaves nothing a delete may take out - the planner's own
+    // sentence, said in the page's words
+    hit = reason.match(/the control (\S+) has no single creation block the delete can remove/);
+    if (hit !== null) return `控件 ${hit[1]} 没有可删除的单一创建块`;
     // the anonymous family of Task C (ruling Q5): the five structural verbs and the move
     // into an anonymous parent - the local family's own sentence shapes, the anonymous
     // entries first so a reserved `$anonymous@` name never hears the local-container words

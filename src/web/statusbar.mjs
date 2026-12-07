@@ -93,6 +93,12 @@ export function attachPositionInput(input, index, session, doc = document) {
         baseline = input.value;
         clearFieldError(input);
     });
+    input.addEventListener('blur', () => {
+        if (input.value !== baseline) {
+            input.value = baseline;
+            clearFieldError(input);
+        }
+    });
     input.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
             event.preventDefault();
@@ -173,7 +179,7 @@ function validateFilePosition(session, controlName, pos) {
     if (model === null) return REFUSAL_PARENT;
     const table = placementRows(model, view);
     if (table === null) return '';
-    const row = table.rows.find((entry) => entry.name === controlName);
+    const row = table.absolute.get(controlName);
     if (row === undefined) return '';
     const parent = parentRowOf(row, table.absolute);
     const area = drawableAreaOf(parent);

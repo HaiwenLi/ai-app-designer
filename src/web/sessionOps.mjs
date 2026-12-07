@@ -407,8 +407,9 @@ export function applyRenameControl(ctx, edit) {
     const stored = renamePendingMap(ctx, edit.from, edit.to, op);
     const ops = [...stored.map.values()];
     const [, report] = applyOps(ctx.opened().model, ops);
-    if (report.applied[ops.length - 1] !== true) {
-        const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
+    const failedIndex = report.applied.findIndex((ok) => ok !== true);
+    if (failedIndex !== -1) {
+        const skipped = report.skipped.find((entry) => entry.opIndex === failedIndex + 1);
         return {
             ok: false,
             why: skipped === undefined ? 'the operation was not applied' : skipped.reason,
@@ -609,9 +610,11 @@ export function applyDeleteControl(ctx, edit) {
         };
     }
 
-    dropRecordsOfSet(ctx, op.names);
+    // R11: the dropped set is the transitive closure - every descendant draft the deleted
+    // records take with them - and it leaves the selection as well as the pending set.
+    const dropped = dropRecordsOfSet(ctx, op.names);
     ctx.pending.set(pendingKeyOf(op), op);
-    ctx.selection = ctx.selection.filter((name) => !op.names.includes(name));
+    ctx.selection = ctx.selection.filter((name) => !dropped.has(name));
     ctx.undoStack.length = 0;
     ctx.redoStack.length = 0;
     ctx.currentVersion = -1;
@@ -632,18 +635,36 @@ function cancelDraftOf(ctx, name) {
     }
     const names = draft.components.map((comp) => comp.name);
     ctx.pending.delete(pendingKeyOf(draft));
+    const dropped = dropRecordsOfSet(ctx, names);
     ctx.undoStack.length = 0;
     ctx.redoStack.length = 0;
-    ctx.selection = ctx.selection.filter((entry) => !names.includes(entry));
+    ctx.selection = ctx.selection.filter((entry) => !dropped.has(entry));
     ctx.currentVersion = -1;
     return { ok: true, why: '', change: null };
 }
 
 // The pending records the deleted set takes with it (design 7.2): a property record whose
-// control is in the set, a rename/reparent/reorder op that names a set member, and a
-// draft whose parent is in the set - none of them can replay once the set is gone.
+// control is in the set, a rename/reparent/reorder op that names a set member, and a draft
+// whose parent is in the set - none of them can replay once the set is gone. The fixed-point
+// closure takes the drafts of dropped drafts too (a nested draft's parent is a name the
+// closure itself added). Answers the whole dropped-name set, the caller's selection filter.
 function dropRecordsOfSet(ctx, set) {
     const inSet = new Set(set);
+    let grew = true;
+    while (grew) {
+        grew = false;
+        for (const [, record] of ctx.pending) {
+            if (record !== null && typeof record === 'object'
+                    && record.kind === 'addControl' && inSet.has(record.parent)) {
+                for (const comp of record.components) {
+                    if (!inSet.has(comp.name)) {
+                        inSet.add(comp.name);
+                        grew = true;
+                    }
+                }
+            }
+        }
+    }
     for (const [key, record] of [...ctx.pending]) {
         let drop = false;
         if (record !== null && typeof record === 'object') {
@@ -658,6 +679,7 @@ function dropRecordsOfSet(ctx, set) {
             ctx.recordValues.delete(key);
         }
     }
+    return inSet;
 }
 
 // ===========================================================================
@@ -996,7 +1018,7 @@ function positionBetweenFrames(model, fromParent, toParent, value) {
 function positionLinePattern(name) {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(
-        `^([ \\t]*app\\.${escaped}\\.Position[ \\t]*=[ \\t]*)\\[[^\\]]*\\]([ \\t]*;.*)$`);
+        `^([ \\t]*app\\.${escaped}\\.Position[ \\t]*=[ \\t]*)\\[[^\\]]*\\]([ \\t]*;?.*)$`);
 }
 
 // The drawable origin [x, y] of a parent in absolute pixels - drawableOriginOf of the

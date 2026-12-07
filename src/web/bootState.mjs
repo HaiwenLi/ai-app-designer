@@ -24,7 +24,7 @@ export function bootState(params, stored) {
         const held = stored !== null && typeof stored === 'object' ? stored : {};
         return {
             token: typeof held.token === 'string' ? held.token : '',
-            fileId: typeof held.fileId === 'string' ? held.fileId : null,
+            fileId: typeof held.fileId === 'string' && held.fileId !== '' ? held.fileId : null,
             store: null,
         };
     }

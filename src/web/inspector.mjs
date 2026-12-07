@@ -4,7 +4,7 @@ import { propertyTable } from '../core/propertyTable.mjs';
 import { literalInfo } from '../core/literalInfo.mjs';
 import { callbackMethodName } from '../core/callbackMethodName.mjs';
 import { isSizeListProp } from '../core/makeOp.mjs';
-import { canMove, positionOf } from '../core/rectsOf.mjs';
+import { canMove, numbersOf, positionOf } from '../core/rectsOf.mjs';
 import { attachPositionInput } from './statusbar.mjs';
 
 const GROUP_ORDER = ['位置和大小', '值', '文本和字体', '颜色', '交互', '回调'];
@@ -559,7 +559,8 @@ function enumEditor(controlName, row, valueText, session, pv, closers = null) {
         document.removeEventListener('click', onDocumentClick, true);
         if (closers !== null) closers.delete(close);
     }
-    if (closers !== null) closers.add(close);   // C5: a redraw or the destroy closes it
+    // C5: the registration goes on the OPEN, not at construction - a close deletes itself
+    // from the set, so a list reopened on the same wrap registers again for the sweep
     function commit(value) {
         close();
         const answer = session.applyEdit({
@@ -595,6 +596,7 @@ function enumEditor(controlName, row, valueText, session, pv, closers = null) {
             list.append(item);
         }
         wrap.append(list);
+        if (closers !== null) closers.add(close);
         document.addEventListener('click', onDocumentClick, true);
     });
     return wrap;
@@ -793,14 +795,19 @@ export function stripQuotes(text) {
     return s.replace(/''/g, "'");
 }
 
-function colorSwatch(valueText) {
+// Exported for the Node color-row pin (tests/web/geminiRound3.test.mjs): a MATLAB [r g b]
+// matrix literal reads as a 1x3 matrix, whose value is [[r, g, b]] - the old
+// `value.length === 3` checks saw one row and refused every matrix color. The three
+// numbers must be finite: the NaN/Inf words read as null entries and keep the fallback.
+export function colorSwatch(valueText) {
     const info = literalInfo(valueText);
     if (info.isLiteral && typeof info.value === 'string' && info.value.startsWith('#')) {
         return info.value;
     }
-    if (info.isLiteral && Array.isArray(info.value) && info.value.length === 3) {
-        const [r, g, b] = info.value;
-        return `rgb(${r * 255},${g * 255},${b * 255})`;
+    const nums = info.isLiteral ? numbersOf(info.value) : null;
+    if (nums !== null && nums.length === 3 && nums.every(Number.isFinite)) {
+        const byte = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+        return `rgb(${byte(nums[0])},${byte(nums[1])},${byte(nums[2])})`;
     }
     return '#cccccc';
 }
@@ -855,7 +862,9 @@ function validateMatlab(row, valueText) {
     return '';
 }
 
-function kindAccepts(kind, value) {
+// Exported for the Node color-row pin (tests/web/geminiRound3.test.mjs), the same seam
+// colorSwatch is: the row's acceptance must take exactly what the swatch renders.
+export function kindAccepts(kind, value) {
     switch (kind) {
         case 'number':
             return typeof value === 'number' && Number.isFinite(value);
@@ -863,9 +872,13 @@ function kindAccepts(kind, value) {
             return typeof value === 'string';
         case 'textlist':
             return Array.isArray(value) && value.every((v) => typeof v === 'string');
-        case 'color':
+        case 'color': {
+            // the NaN/Inf words read as null entries in the matrix: three finite numbers,
+            // no fewer, are the only matrix a color row takes
+            const nums = numbersOf(value);
             return typeof value === 'string'
-                || (Array.isArray(value) && value.length === 3);
+                || (nums !== null && nums.length === 3 && nums.every(Number.isFinite));
+        }
         // a span: one finite number, or a one-row matrix of two - [2] and [1 2], the shapes
         // literalInfo answers for `2` and `[1 2]`
         case 'span':
