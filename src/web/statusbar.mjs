@@ -261,6 +261,16 @@ export function reasonToChinese(reason) {
     // reach it on a prop the reader landed on a line that carries another statement
     const shared = reason.match(/^the (\S+) of (\S+) shares its line with another statement, so it must stand on its own line before it can be edited$/);
     if (shared !== null) return `控件 ${shared[2]} 的 ${shared[1]} 与其他语句同行，须独占一行后才能修改`;
+    // the factory-DISPLAY slice's two pairs (ruling Q6): the fields' commit and the
+    // page's flows say them whole, the same words the inspector maps
+    const derived = reason.match(/^the property (\S+) of (\S+) is derived from factory method (\S+), so it has no direct call-site assignment to edit$/);
+    if (derived !== null) {
+        return `属性 ${derived[1]} 来自工厂方法 ${derived[3]}，控件 ${derived[2]} 没有可直接编辑的调用处赋值`;
+    }
+    const factoryInternal = reason.match(/^the control (\S+) belongs to the factory call at line (\d+), so it cannot be edited as a standalone control$/);
+    if (factoryInternal !== null) {
+        return `控件 ${factoryInternal[1]} 属于第 ${factoryInternal[2]} 行的工厂调用，不能作为独立控件编辑`;
+    }
     if (reason.includes('not a finite number') || reason.includes('four finite numbers')) {
         return REFUSAL_NUMBER;
     }

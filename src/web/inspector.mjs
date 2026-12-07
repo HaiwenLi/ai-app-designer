@@ -130,6 +130,13 @@ const SENTENCES_ZH = [
     // wording: the prop stands on a line that carries another statement, so the edit refuses
     [/^the (\S+) of (\S+) shares its line with another statement, so it must stand on its own line before it can be edited$/,
         '控件 $2 的 $1 与其他语句同行，须独占一行后才能修改'],
+    // the factory-DISPLAY slice's two pairs (ruling Q6): a derived-only property has no
+    // call-site line to edit, and an internal factory control is no standalone control -
+    // both whole sentences, before the word-for-word map
+    [/^the property (\S+) of (\S+) is derived from factory method (\S+), so it has no direct call-site assignment to edit$/,
+        '属性 $1 来自工厂方法 $3，控件 $2 没有可直接编辑的调用处赋值'],
+    [/^the control (\S+) belongs to the factory call at line (\d+), so it cannot be edited as a standalone control$/,
+        '控件 $1 属于第 $2 行的工厂调用，不能作为独立控件编辑'],
 ];
 
 // The tails of `the value is not a literal: <tail>` - literalInfo's own words, which the

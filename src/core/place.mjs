@@ -10,7 +10,7 @@ import { propertyTable } from './propertyTable.mjs';
 import { drawableAreaOf, drawableOriginOf } from './drawable.mjs';
 import { codePartOf, isCommentLine, blockMarkerOf, blockStep, splitCode } from './matlabLex.mjs';
 import { isBlockOpener, tokensOf } from './matlabTokens.mjs';
-import { isAnonymousName } from './anonymousControls.mjs';
+import { isAnonymousName, internalRefusalOf } from './anonymousControls.mjs';
 
 // A parent whose drawable area is under this many pixels in a direction refuses the drop
 // (the shelved design's rule of 7.2: too small to hold a 20 px control).
@@ -282,6 +282,14 @@ export function makeAddControl(model, request) {
     // the misleading local-container one.
     if (parentName !== '' && parentName !== '$root' && isAnonymousName(parentName)) {
         return refuse(`the parent ${parentName} is anonymous, so a new control cannot be placed in it`);
+    }
+    // an internal factory parent refuses before the local check (the factory-DISPLAY
+    // slice, ruling Q6, the add-child arm): a drop into a projected subtree plans nothing
+    // and says the reserved identity's own sentence, never the local-container words
+    if (parentName !== '' && parentName !== '$root') {
+        const parentControl = model.controls.find((entry) => entry.name === parentName);
+        const internal = internalRefusalOf(parentName, parentControl);
+        if (internal !== '') return refuse(internal);
     }
     if (parentName !== '' && parentName !== '$root' && parentName.startsWith('$')) {
         return refuse(`the parent ${parentName} is a local container, so a new control cannot be placed in it`);

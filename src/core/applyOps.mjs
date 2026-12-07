@@ -5,7 +5,7 @@ import {
     reparentParentProblem, rebasedPosition,
 } from './place.mjs';
 import { positionText } from './makeOp.mjs';
-import { isAnonymousName } from './anonymousControls.mjs';
+import { isAnonymousName, internalRefusalOf, isFactoryInternalName } from './anonymousControls.mjs';
 import { spansInLines, solelyBoundMethods, blockGroupInLines } from './opsSpans.mjs';
 import { codeOutsideStrings, replaceInCode, isBlankLine, isCommentLine } from './matlabLex.mjs';
 
@@ -151,13 +151,18 @@ export function applyOps(model, ops) {
         // word follows the ordinary rules instead of crashing the replay.
         if (op !== null && typeof op === 'object' && typeof op.text === 'string') {
             const code = op.text.split('\n').map(codeOutsideStrings).join('\n');
-            const hit = /\$anonymous@\d+/.exec(code);
+            const hit = /\$anonymous@\d+|\$factory@\d+\$\w+\$\w+/.exec(code);
             // the null-safe shape (fix round 2): a malformed reserved-like word
             // (`$anonymous@x`) is not a reserved name - the ordinary rules answer it
             if (hit !== null) {
-                const why = op.kind === 'addCallback'
-                    ? `the control ${hit[0]} is anonymous, so it cannot gain a callback`
-                    : `the control ${hit[0]} is anonymous, so its Position cannot be edited`;
+                // a reserved factory identity in CODE (the factory-DISPLAY slice, ruling
+                // Q6) is always a fabrication too - the sentence names the call line the
+                // identity itself carries; inside a string the text stays data
+                const why = hit[0].startsWith('$factory@')
+                    ? internalRefusalOf(hit[0])
+                    : op.kind === 'addCallback'
+                        ? `the control ${hit[0]} is anonymous, so it cannot gain a callback`
+                        : `the control ${hit[0]} is anonymous, so its Position cannot be edited`;
                 noteSkip(skipped, applied, i + 1, why);
                 continue;
             }
@@ -174,6 +179,15 @@ export function applyOps(model, ops) {
                             ? 'the operation does not carry the fields makeReorderControl makes'
                             : 'the operation does not carry the fields makeOp makes';
             noteSkip(skipped, applied, i + 1, why);
+            continue;
+        }
+        // the factory-internal target guard (the factory-DISPLAY slice, ruling Q6): a
+        // hand-crafted op whose target - the control, a delete's name, the renamed one,
+        // the reparent's control or parent, an add's parent - carries a reserved
+        // `$factory@` identity skips BY TARGET, before any byte of the file moves
+        const internalTarget = factoryInternalTargetOf(op);
+        if (internalTarget !== '') {
+            noteSkip(skipped, applied, i + 1, internalRefusalOf(internalTarget));
             continue;
         }
 
@@ -342,14 +356,15 @@ export function applyOps(model, ops) {
                         `the control ${anonHit} is anonymous, so it cannot be deleted`);
                     break;
                 }
-                // a local ('$'-prefixed) name in the delete's set - a name given, or a
-                // descendant the delete would take, the same closure makeDeleteControl
-                // refuses on - skips before any other check (Task 5): the replay never
-                // rewrites a line for an operation the planner refuses
-                const localHit = localDeleteTarget(model, names);
-                if (localHit !== '') {
-                    noteSkip(skipped, applied, i + 1,
-                        `the control ${localHit} is a local container, so it cannot be deleted`);
+                // an internal factory identity or a local name in the delete's closure - a
+                // name given, or a descendant the delete would take - skips in SET ORDER
+                // (the factory-DISPLAY slice, ruling Q6): a local ancestor given by name
+                // keeps its standing local sentence, a projected descendant the reserved one
+                const setHit = factoryDeleteTargetOf(model, names);
+                if (setHit.name !== undefined) {
+                    noteSkip(skipped, applied, i + 1, setHit.internal
+                        ? internalRefusalOf(setHit.name)
+                        : `the control ${setHit.name} is a local container, so it cannot be deleted`);
                     break;
                 }
                 const spans = [];
@@ -982,9 +997,12 @@ function isLocalName(name) {
 
 // The first local ('$'-prefixed) name of a delete's set - the names given, then their
 // descendants, appended in the file's creation order, the same closure makeDeleteControl
-// refuses on. '' when none is local (Task 5: the replay skip mirrors the planner, so a delete
-// that would carry a local descendant out skips without rewriting a line).
-function localDeleteTarget(model, names) {
+// The first local ('$'-prefixed) name of a delete's set - the names given, then their
+// descendants, appended in the file's creation order, the same closure makeDeleteControl
+// walks - answered IN SET ORDER (the factory-DISPLAY slice, ruling Q6): a reserved
+// factory-internal identity first, a plain local container after it, nothing when the set
+// holds neither. The anonymous category is answered before this one, as the planner does.
+function factoryDeleteTargetOf(model, names) {
     const set = names.slice();
     let grew = true;
     while (grew) {
@@ -996,8 +1014,11 @@ function localDeleteTarget(model, names) {
             }
         }
     }
-    const hit = set.find((name) => isLocalName(name));
-    return hit === undefined ? '' : hit;
+    for (const name of set) {
+        if (isFactoryInternalName(name)) return { name, internal: true };
+        if (isLocalName(name)) return { name, internal: false };
+    }
+    return { name: undefined, internal: false };
 }
 
 // The first anonymous ('$anonymous@'-reserved) name of a delete's set - the same closure
@@ -1017,6 +1038,29 @@ function anonymousDeleteTarget(model, names) {
         }
     }
     const hit = set.find((name) => isAnonymousName(name));
+    return hit === undefined ? '' : hit;
+}
+
+// The first reserved factory-internal identity an op NAMES - its control, a delete's
+// name, the renamed one, the reparent's control or parent, an add's parent - or '' (the
+// factory-DISPLAY slice, ruling Q6). Name-based, the way the anonymous guards are: the
+// reserved identity is recognizable without the records, so a hand-crafted op cannot
+// slip past by naming a control the planner never would.
+function factoryInternalTargetOf(op) {
+    if (op === null || typeof op !== 'object') return '';
+    const names = [];
+    if (typeof op.control === 'string') names.push(op.control);
+    if (typeof op.from === 'string') names.push(op.from);
+    if (typeof op.name === 'string') names.push(op.name);
+    if (Array.isArray(op.names)) {
+        for (const entry of op.names) {
+            if (typeof entry === 'string') names.push(entry);
+        }
+    }
+    if (typeof op.parent === 'string' && op.parent !== '' && op.parent !== '$root') {
+        names.push(op.parent);
+    }
+    const hit = names.find((name) => isFactoryInternalName(name));
     return hit === undefined ? '' : hit;
 }
 

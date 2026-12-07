@@ -284,21 +284,17 @@ export function createSession({ measure = null } = {}) {
     const shownTabs = new Map();
     let shownDirty = false;    // a pick changed: the placement is computed again at the next state()
 
-    // The grid solver's answers, one solve per version (Task 34): grid name to solveGrid's
-    // answer. A redraw of the same version - the canvas draws at every announcement - takes
-    // the answers from here, so no redraw measures a face again; a version bump recomputes
-    // once. Empty while there is no measurer (the Node tests of this module): no grid is
-    // solved, no grid-placed control is drawn.
-    let solveCache = { version: -1, answers: new Map() };
-
+    // THE GRID SOLVE. Each layoutOf pass calls solveOf afresh (ruling Q4): the bounded
+    // passes must every one receive fresh answers, so there is no per-version solve cache
+    // here - the first pass's answers must never be handed to a later pass, and the
+    // settled layout alone is cached, once per version, by placement()'s layoutVersion.
     // SOLVE = solveOf(MODEL, ROUGHROWS) answers the map of the model's grids' answers. The
-    // grid's outer box comes from its row of ROUGHROWS - the first rectsOf run, where the
-    // placed rows are still placeholders but every grid's own row stands - and the sizes,
+    // grid's outer box comes from its row of ROUGHROWS - the pass's rectsOf run, where the
+    // placed rows may be placeholders but every grid's own row stands - and the sizes,
     // padding and spacings from the file through sizeList and numberPropOf. A grid that has
     // no row (its parent chain leaves the figure) is not solved: its children stay unplaced
     // with no line of their own, the way an unplaced parent's children are said today.
     function solveOf(model, roughRows) {
-        if (solveCache.version === version) return solveCache.answers;
         const answers = new Map();
         if (typeof measure === 'function') {
             const byName = new Map(model.controls.map((control) => [control.name, control]));
@@ -312,7 +308,6 @@ export function createSession({ measure = null } = {}) {
                 }));
             }
         }
-        solveCache = { version, answers };
         return answers;
     }
 

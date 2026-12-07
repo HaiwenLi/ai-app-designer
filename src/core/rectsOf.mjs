@@ -518,6 +518,10 @@ export function sizeList(model, control, name) {
     if (best.valueText !== undefined) {
         const text = best.valueText.trim();
         if (text.startsWith('{')) return cellSizes(text);
+        // the ruled literal replication reads here too, so a direct creation pair and an
+        // unowned assignment of repmat answer the same list the equivalent cell would
+        const replicated = sizeListLiteral(text);
+        if (replicated !== null) return replicated;
         const info = literalInfo(text);
         return info.isLiteral ? flatLiteral(info.value) : [null];
     }
@@ -605,6 +609,14 @@ function cellSizes(text) {
 // which is the one form literalInfo already accepts and this function must not claim twice.
 // The parser calls it only after literalInfo refused the text. Nothing is evaluated: the
 // elements are read through cellSizes, the pure reader sizeList uses.
+//
+// The one literal replication is accepted besides (ruling Q5): repmat({SIZE}, 1, N) for ONE
+// valid size - a finite number, or the quoted 'fit' or '1x' - and ONE positive integer N,
+// answering N copies of it, the same flat list the equivalent cell literal holds. Every
+// other repmat shape - another orientation, several replicated elements, a non-literal
+// element or count - stays unowned: replicatedSizes refuses it, and the cell branch below
+// refuses the text as before. No general function-call evaluator: this one grammar, read
+// with the shared string and split helpers, is all there is.
 export function sizeListLiteral(text) {
     if (typeof text !== 'string') return null;
     // The trailing comment is stripped string-aware (splitCode's cut: a % inside a string is
@@ -612,6 +624,8 @@ export function sizeListLiteral(text) {
     // role and a quoted % stays content. The comment alone is cut away; the cell's own text
     // stays raw for the value reader below.
     const trimmed = codePartOf(text).trim();
+    const replicated = replicatedSizes(trimmed);
+    if (replicated !== null) return replicated;
     if (trimmed === '' || trimmed[0] !== '{') return null;
     // Exactly ONE closed outer cell plus nothing but whitespace: the outer cell must close
     // at the last significant character. The brace scan rides the shared string stepper, so
@@ -648,4 +662,59 @@ export function sizeListLiteral(text) {
         return null;
     }
     return number ? sizes : null;
+}
+
+// ===========================================================================
+// The list a ruled literal replication stands for: N copies of the one size. REPLICATED is
+// the comment-stripped text. Exactly `repmat({SIZE}, 1, N)` - the call closes at the text's
+// last character, the three arguments split at the top level, the middle argument is the
+// one row, the count a literal positive integer, and the cell holds exactly one element
+// that is a finite number, 'fit' or '1x' - answers an array of N copies. Every other shape
+// answers null, and the cell reader judges the text as before.
+function replicatedSizes(trimmed) {
+    if (!trimmed.startsWith('repmat')) return null;
+    let at = 'repmat'.length;
+    while (at < trimmed.length && (trimmed[at] === ' ' || trimmed[at] === '\t')) at += 1;
+    if (trimmed[at] !== '(') return null;
+    // the call's own close, through the shared string stepper: a paren inside a string or
+    // a nested cell is never the call's close
+    let depth = 0;
+    let close = -1;
+    let quoteState = false;
+    for (let k = at; k < trimmed.length;) {
+        const [next, inString, quoted] = stringStep(trimmed, k, quoteState);
+        if (!quoted) {
+            if (trimmed[k] === '(') depth += 1;
+            else if (trimmed[k] === ')') {
+                depth -= 1;
+                if (depth === 0) {
+                    close = k;
+                    break;
+                }
+            }
+        }
+        quoteState = inString;
+        k = next === k ? k + 1 : next;
+    }
+    if (close !== trimmed.length - 1) return null;
+    const parts = splitTopLevel(trimmed.slice(at + 1, close));
+    if (parts.length !== 3) return null;
+    if (parts[1].trim() !== '1') return null;      // one row: any other orientation is unowned
+    const countInfo = literalInfo(parts[2].trim());
+    const count = countInfo.isLiteral && typeof countInfo.value === 'number'
+        ? countInfo.value
+        : null;
+    if (count === null || !Number.isInteger(count) || count < 1) return null;
+    const cell = parts[0].trim();
+    if (cell === '' || cell[0] !== '{') return null;
+    const sizes = cellSizes(cell);
+    if (sizes.length !== 1) return null;
+    const size = sizes[0];
+    if (typeof size === 'number' && Number.isFinite(size)) {
+        return Array.from({ length: count }, () => size);
+    }
+    if (size === 'fit' || size === '1x') {
+        return Array.from({ length: count }, () => size);
+    }
+    return null;
 }

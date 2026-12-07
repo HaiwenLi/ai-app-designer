@@ -858,7 +858,9 @@ test('a factory-RHS creation owns an unknown-type control; the boundary is the m
     const m = parseComponents(readAppSource(new TextEncoder().encode(FACTORY_LINES.join('\n')), 'factory app'));
     const label = m.controls.find((c) => c.name === 'FactoryLabel');
     assert.ok(label, 'the factory-RHS creation owns the control (red at base: kind statement, no control)');
-    assert.equal(label.type, 'unknown');
+    // the supported makeLabel body projects its real type now (design Q3): the unknown type
+    // remains only for unsupported factory bodies
+    assert.equal(label.type, 'uilabel');
     assert.equal(label.parent, 'UIFigure');
     assert.equal(label.createLine, 13);
     assert.ok(!m.unowned.some((entry) => entry.line === 13), 'the creation line leaves unowned');

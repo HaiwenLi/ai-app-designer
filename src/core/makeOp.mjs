@@ -6,7 +6,7 @@ import { callbackMethodName, MATLAB_KEYWORDS } from './callbackMethodName.mjs';
 import { addControlNameTaken } from './place.mjs';
 import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
-import { isAnonymousName } from './anonymousControls.mjs';
+import { isAnonymousName, internalRefusalOf } from './anonymousControls.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
 import { commentStart, codeOutsideStrings, isTransposeAt, isCommentLine, splitCode, splitStatements } from './matlabLex.mjs';
 
@@ -17,6 +17,23 @@ import { commentStart, codeOutsideStrings, isTransposeAt, isCommentLine, splitCo
 // skip (Task 5): no operation may rewrite a line for one.
 function isLocalName(name) {
     return typeof name === 'string' && name.startsWith('$');
+}
+
+// ===========================================================================
+// The exact derived-argument sentence of the factory-DISPLAY slice (ruling Q6): an edit
+// whose only source would be a factory default refuses before any op - the factory body
+// line is provenance, not a call-site assignment to rewrite. The internal-control
+// sentence and its helpers live in anonymousControls.mjs beside the reserved identities.
+function derivedFactoryRefusal(name, prop, method) {
+    return `the property ${prop} of ${name} is derived from factory method ${method}, `
+        + 'so it has no direct call-site assignment to edit';
+}
+
+// The first derived creation argument named PROP of a factory-projected control, or
+// undefined - a real later property line always outranks the derived default.
+function derivedArgOf(control, prop) {
+    return (Array.isArray(control.args) ? control.args : [])
+        .find((entry) => entry.derived === true && entry.name === prop);
 }
 
 /**
@@ -140,6 +157,13 @@ function makeSetProperty(model, control, propName, valueText) {
     propName = asChar(propName);
     valueText = asChar(valueText).trim();
 
+    // an internal factory control refuses before everything (the factory-DISPLAY slice,
+    // ruling Q6): no standalone edit may touch it, whatever the value's shape
+    const internal = internalRefusalOf(control.name, control);
+    if (internal !== '') {
+        return [[], internal];
+    }
+
     // The size lists of a grid ({25, '1x'} and kin) are literals for RowHeight and
     // ColumnWidth, the way parseComponents reads them; literalInfo refuses a mixed cell.
     const info = literalInfo(valueText);
@@ -185,6 +209,16 @@ function makeSetProperty(model, control, propName, valueText) {
         : Math.max(...props.map((prop) => prop.line));
 
     if (props.length === 0) {
+        // A factory-projected result never splices into its call line: the line is the
+        // factory call, not a call-site property line (ruling Q6). A derived-only match
+        // refuses with the derived sentence; anything else has no line to anchor on.
+        if (control.factory !== undefined) {
+            const derived = derivedArgOf(control, propName);
+            reason = derived !== undefined
+                ? derivedFactoryRefusal(control.name, propName, control.factory.method)
+                : `the control ${control.name} has no line that assigns the property ${propName}, so there is no line to anchor the operation on`;
+            return [op, reason];
+        }
         // the splice rewrites ONE physical line - the creation line - so a line that
         // carries another statement refuses with the props arm's own sentence (the
         // gemini round-2 core family, ruling C1): the mirror-argument neighbor case
@@ -420,6 +454,13 @@ function makeSetPosition(model, control, pos) {
     let op = [];
     let reason = '';
 
+    // an internal factory control refuses before the local check (the factory-DISPLAY
+    // slice, ruling Q6): its reserved identity is not a local container's
+    const internal = internalRefusalOf(control.name, control);
+    if (internal !== '') {
+        return [[], internal];
+    }
+
     // a local container's Position is not editable (Task 5): no op may write app.$ into the file
     if (isLocalName(control.name) && !isAnonymousName(control.name)) {
         reason = `the control ${control.name} is a local container, so its Position cannot be edited`;
@@ -454,6 +495,13 @@ function makeSetPosition(model, control, pos) {
 
     const props = control.props.filter((prop) => prop.name === 'Position');
     if (props.length === 0) {
+        // a factory-projected result's Position with no real line and a derived default
+        // refuses with the derived sentence (ruling Q6); without a derived default the
+        // standing no-line sentence keeps
+        if (control.factory !== undefined && derivedArgOf(control, 'Position') !== undefined) {
+            reason = derivedFactoryRefusal(control.name, 'Position', control.factory.method);
+            return [op, reason];
+        }
         reason = `the control ${control.name} has no Position line`;
         return [op, reason];
     }
@@ -503,6 +551,13 @@ function makeAddCallback(model, control, propName) {
     let op = [];
     let reason = '';
     propName = asChar(propName);
+
+    // an internal factory control refuses before the local check (the factory-DISPLAY
+    // slice, ruling Q6): no binding line is ever written into a projected subtree
+    const internal = internalRefusalOf(control.name, control);
+    if (internal !== '') {
+        return [[], internal];
+    }
 
     // a local container refuses before any other refusal (the family rule; the fix round's
     // third finding): its binding line would write app.$, and the method name would carry
@@ -670,9 +725,15 @@ export function makeDeleteControl(model, names) {
         }
     }
 
-    // a local name in the set - a name given, or a descendant the delete would take - refuses
-    // before any other refusal (Task 5): the file's own variable lines cannot be taken apart
+    // an internal factory identity refuses before the local check (the factory-DISPLAY
+    // slice, ruling Q6) - but in SET ORDER: a name given, then the descendants the delete
+    // would take, so a local ancestor given by name keeps its standing local sentence and
+    // a projected descendant refuses with the reserved one when nothing earlier fires
     for (const name of set) {
+        const internal = internalRefusalOf(name);
+        if (internal !== '') {
+            return [null, internal];
+        }
         if (isLocalName(name)) {
             reason = `the control ${name} is a local container, so it cannot be deleted`;
             return [op, reason];
@@ -790,6 +851,13 @@ export function makeRenameControl(model, from, to) {
         return [op, reason];
     }
 
+    // an internal factory control refuses before the local check (the factory-DISPLAY
+    // slice, ruling Q6): its reserved identity is not the file's own variable
+    const internal = internalRefusalOf(from);
+    if (internal !== '') {
+        return [null, internal];
+    }
+
     // a local name refuses before any other refusal (Task 5): the file's own variable cannot be
     // renamed - the block's lines are the file's own text, not app.<Name> lines the rewrite owns
     if (isLocalName(from)) {
@@ -905,10 +973,27 @@ export function makeReparentControl(model, name, parent) {
         return [op, reason];
     }
 
+    // an internal factory PARENT refuses before the local check (the factory-DISPLAY
+    // slice, ruling Q6, the reparent-into-parent arm): no parent argument is ever
+    // rewritten into a projected subtree - the reserved identity's own sentence
+    const parentRefusal = internalRefusalOf(parent,
+        model.controls.find((entry) => entry.name === parent));
+    if (parent !== '' && parent !== '$root' && parentRefusal !== '') {
+        return [null, parentRefusal];
+    }
+
     // an anonymous control refuses before the local check (Task C, ruling Q5)
     if (isAnonymousName(name)) {
         reason = `the control ${name} is anonymous, so it cannot be reparented`;
         return [op, reason];
+    }
+
+    // an internal factory control refuses before the local check (the factory-DISPLAY
+    // slice, ruling Q6): the reserved identity's own sentence, before the standing
+    // call-not-owned reparent sentence its assigned siblings keep
+    const internal = internalRefusalOf(name, control);
+    if (internal !== '') {
+        return [null, internal];
     }
 
     // a local control refuses before any other refusal (Task 5): its place is the file's own
@@ -939,8 +1024,12 @@ export function makeReparentControl(model, name, parent) {
     // a factory-created control refuses before the Position machinery: the reparent would
     // rewrite the parent argument inside a call the tool does not own (the continuation-
     // refusal family's structural tail, the verb 'reparented'; the page's structural mapper
-    // carries the zh mapping - the press refuses before any edit, so no other table speaks it)
-    if (control.type === 'unknown') {
+    // carries the zh mapping - the press refuses before any edit, so no other table speaks
+    // it). The unknown type keeps the sentence at base; a projected factory control carries
+    // its creation provenance and refuses with the same sentence (the factory-DISPLAY
+    // slice's fix round 1, ruling Q6 - no factory creation's parent argument is ever
+    // rewritten, whether the reader typed the control or not)
+    if (control.type === 'unknown' || control.factory !== undefined) {
         reason = `the control ${name} is created by a call the tool does not own, so it cannot be reparented`;
         return [op, reason];
     }
@@ -1078,6 +1167,13 @@ export function makeReorderControl(model, name, direction) {
     if (isAnonymousName(name)) {
         reason = `the control ${name} is anonymous, so it cannot be reordered`;
         return [op, reason];
+    }
+
+    // an internal factory control refuses before the local check (the factory-DISPLAY
+    // slice, ruling Q6): the file's creation sequence holds no projected subtree
+    const internal = internalRefusalOf(name, control);
+    if (internal !== '') {
+        return [null, internal];
     }
 
     // a local control refuses before any other refusal (Task 5): the file's own creation

@@ -18,12 +18,51 @@ export function layoutOf(model, shown, solve) {
     const figure = model.controls.find((control) => control.type === 'uifigure');
     if (figure === undefined) return emptyLayout();
 
-    // The first run: the grids' own rows stand, the placed rows are placeholders. The solve
-    // reads the grids' boxes from it, and the second run carries the solved cells, so that a
-    // grid-placed tab group's tabs are sized from the real cell.
+    // THE BOUNDED PASSES (ruling Q4): the first pass solves from the rough rows, where
+    // every grid-placed row is the zero placeholder, so a grid below a grid-placed tab
+    // group stays at 0-by-0. Each further pass overlays the previous pass's solved grid
+    // sizes onto the rough rows and runs rectsOf again with the previous pass's cells, so
+    // the nesting fills outward one level per pass. The loop stops when both the grid
+    // sizes and the child cells are identical to the previous pass, and at the grid count
+    // plus one at the latest - a parent cycle, a failed solve and a never-settling solve
+    // keep the last bounded result, and never hang or throw for reaching the bound. No
+    // pass ever recurses: every pass is the same flat single-pass run.
+    const gridCount = model.controls.filter((control) => control.type === 'uigridlayout').length;
+    const bound = gridCount + 1;
     const roughRows = rectsOf(model);
-    const answers = typeof solve === 'function' ? solve(model, roughRows) : new Map();
+    const empty = { gridSizes: new Map(), cells: new Map() };
+    let previous = empty;
+    let result = layoutPass(model, shown, solve, roughRows, previous.gridSizes, figure);
+    let passes = 1;
+    while (passes < bound
+        && !(sameSizeMap(result.gridSizes, previous.gridSizes)
+            && sameSizeMap(result.cells, previous.cells))) {
+        previous = result;
+        result = layoutPass(model, shown, solve, rectsOf(model, previous.cells),
+            previous.gridSizes, figure);
+        passes += 1;
+    }
+    return result.layout;
+}
+
+// ===========================================================================
+// ONE bounded pass of the placement: the whole of the old single-pass layoutOf, with the
+// previous pass's solved grid sizes PREVIOUSSIZES overlaid onto the rough rows before the
+// solve reads them. Answers { layout, gridSizes, cells }: layout is the public shape
+// layoutOf returns, gridSizes the Map of each solved grid's outer [w, h] - the size its
+// row carried in this pass's solve - and cells the Map of the placed children's solved
+// cells, the pass's answer to rectsOf. Fresh every call: no map is shared with another
+// pass, so a later pass can never read an earlier pass's answer as its own.
+function layoutPass(model, shown, solve, roughRows, previousSizes, figure) {
+    // The overlay: a grid the previous pass solved keeps that pass's outer size even where
+    // its rough row has none to add - once real, a size never falls back to the placeholder.
+    const solveRows = roughRows.map((row) => {
+        const size = previousSizes.get(row.name);
+        return size === undefined ? row : { ...row, w: size[0], h: size[1] };
+    });
+    const answers = typeof solve === 'function' ? solve(model, solveRows) : new Map();
     const cells = new Map();
+    const gridSizes = new Map();
     const autoCells = new Map();                 // an auto-placed child's [row, column], the scan's integers
     const gridDiagnostics = [];
     const byControl = new Map(model.controls.map((control) => [control.name, control]));
@@ -34,6 +73,13 @@ export function layoutOf(model, shown, solve) {
         if (inUnknownSubtree(grid, byControl)) continue;
         const answer = answers.get(grid.name);
         if (answer === undefined) continue;          // no row, or no measurer: not solved here
+        // the grid's outer size this pass solved with - the input the next pass overlays.
+        // Only a real size propagates: the zero placeholder a pass-one row carries is not
+        // a size, and overlaying it would pin the grid at 0-by-0 forever.
+        const solveRow = solveRows.find((row) => row.name === grid.name);
+        if (solveRow !== undefined && solveRow.w > 0 && solveRow.h > 0) {
+            gridSizes.set(grid.name, [solveRow.w, solveRow.h]);
+        }
         if (answer.failed === true) {
             gridDiagnostics.push(`${grid.name}：网格行列的大小不可计算，其子控件不绘制`);
             continue;
@@ -184,7 +230,23 @@ export function layoutOf(model, shown, solve) {
     }
     for (const control of controls) isDrawn(control.name);
 
-    return { root: [rootRow.w, rootRow.h], controls, diagnostics };
+    const layout = { root: [rootRow.w, rootRow.h], controls, diagnostics };
+    return { layout, gridSizes, cells };
+}
+
+// ===========================================================================
+// Whether two maps of name to a list of two numbers answer the same pairs: the settle
+// check of the bounded loop, for the grid sizes and the child cells alike.
+function sameSizeMap(a, b) {
+    if (a.size !== b.size) return false;
+    for (const [name, value] of a) {
+        const other = b.get(name);
+        if (other === undefined || other.length !== value.length) return false;
+        for (let i = 0; i < value.length; i += 1) {
+            if (other[i] !== value[i]) return false;
+        }
+    }
+    return true;
 }
 
 // ===========================================================================

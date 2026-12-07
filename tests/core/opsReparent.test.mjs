@@ -408,9 +408,12 @@ const FACTORY_LINES = [
 test('reparenting a factory-created control refuses with the family sentence', () => {
     const m = modelOf(FACTORY_LINES.join('\n'));
     assert.ok(m.controls.some((c) => c.name === 'FactoryLabel'),
-        'the control exists in the model (red at base: no control, the planner answers its unknown-name sentence instead)');
+        'the control exists in the model');
     const [op, reason] = makeReparentControl(m, 'FactoryLabel', '$root');
     assert.equal(op, null);
+    // the factory refusal is design-ruled (Q6): whether the reader typed the control
+    // ('unknown') or projected it from a supported factory body, the parent argument of its
+    // creation call is never rewritten, and the sentence stays exactly the base one
     assert.equal(reason,
         'the control FactoryLabel is created by a call the tool does not own, so it cannot be reparented');
 });

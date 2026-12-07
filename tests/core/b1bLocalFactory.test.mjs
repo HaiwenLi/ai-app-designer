@@ -72,10 +72,12 @@ const FACTORY_LINES = [
 // ===========================================================================
 // Classification (rulings Q1-Q3)
 
-test('a top-level local factory creation owns a synthetic unknown control', () => {
+test('a top-level local factory creation owns a synthetic control of its real type', () => {
     const m = modelOf(FACTORY_LINES);
     const row = controlOf(m, '$row');
-    assert.equal(row.type, 'unknown', 'the literal type is unknown');
+    // the supported makeRow body projects its real type (design Q3); the unknown type
+    // remains only for unsupported factory bodies (the SUBTREE fixture below keeps one)
+    assert.equal(row.type, 'uigridlayout', 'the projected type is the body type');
     assert.equal(row.parent, 'UIFigure');
     assert.equal(row.createLine, 13, 'the creation line is the statement line');
     assert.ok(!m.unowned.some((entry) => entry.line === 13), 'the creation line leaves unowned');
@@ -84,7 +86,7 @@ test('a top-level local factory creation owns a synthetic unknown control', () =
 test('a reused factory variable takes the next existing ordinal, interleaved with locals', () => {
     const m = modelOf(FACTORY_LINES);
     const row2 = controlOf(m, '$row$2');
-    assert.equal(row2.type, 'unknown');
+    assert.equal(row2.type, 'uigridlayout');
     assert.equal(row2.createLine, 15);
     // the interleaved direct local creation counts the ordinary way
     const lbl = controlOf(m, '$lbl');
@@ -165,7 +167,7 @@ test('one line joins owned only when every part is owned; the locals map rolls b
     good[12] = "            s = app.makeRow(app.UIFigure); s.Tag = 'kept';";
     const gm = modelOf(good);
     const s = controlOf(gm, '$s');
-    assert.equal(s.type, 'unknown');
+    assert.equal(s.type, 'uigridlayout');
     assert.equal(s.createLine, 13, 'the owned parts share the line number');
     assert.equal(s.props[0].valueText, "'kept'", 'the same-line property lands');
     assert.ok(!gm.unowned.some((e) => e.line === 13), 'the all-owned line leaves unowned');
@@ -202,7 +204,9 @@ const SUBTREE_LINES = [
     '        end',
     '',
     '        function l = makeRow(parent)',
-    '            l = uigridlayout(parent, [1 1]);',
+    '            for k = 1:2',
+    '                l = uigridlayout(parent, [1 1]);',
+    '            end',
     '        end',
     '    end',
     'end',

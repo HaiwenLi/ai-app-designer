@@ -118,6 +118,11 @@ test('the tab group in the grid is on the canvas', async () => {
     assert.deepEqual(tg.cell, [1, 1]);
     assert.equal(tg.onCanvas, true);
     assert.equal(tabLabel.onCanvas, true);
+    // The bounded nested propagation: the label sits in the tab of the grid-placed group,
+    // so its rectangle comes from the solved cell, not the first-pass zero placeholder.
+    assert.ok(tabLabel.rect !== null, '$tabLabel has a rectangle');
+    assert.notDeepEqual(tabLabel.rect, [0, 0, 0, 0], '$tabLabel is not at the placeholder');
+    assert.ok(tabLabel.rect[2] > 0 && tabLabel.rect[3] > 0, '$tabLabel has a non-zero rectangle');
 });
 
 test('the growth sentence uses the grid channel', async () => {

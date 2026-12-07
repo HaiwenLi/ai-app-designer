@@ -952,6 +952,10 @@ export function reasonToChinese(reason) {
     if (hit !== null) return `不能在匿名控件 ${hit[1]} 里新建控件`;
     hit = reason.match(/the parent (\S+) is a local container, so a new control cannot be placed in it/);
     if (hit !== null) return `不能在局部容器 ${hit[1]} 里新建控件`;
+    // the factory-DISPLAY slice's internal sentence (ruling Q6, the add-child arm): a
+    // drop into a projected subtree plans nothing and says the reserved identity's words
+    hit = reason.match(/the control (\S+) belongs to the factory call at line (\d+), so it cannot be edited as a standalone control/);
+    if (hit !== null) return `控件 ${hit[1]} 属于第 ${hit[2]} 行的工厂调用，不能作为独立控件编辑`;
     hit = reason.match(/the parent (\S+) has no drawable area/);
     if (hit !== null) return `父控件 ${hit[1]} 在文件里没有可绘制区域`;
     hit = reason.match(/the drawable area of (.+?) is under (\d+) px in one direction/);
@@ -1017,6 +1021,11 @@ export function structuralRefusalZh(reason) {
     if (hit !== null) return `匿名控件 ${hit[1]} 不能重排`;
     hit = reason.match(/the parent (\S+) is anonymous, so a control cannot be moved into it/);
     if (hit !== null) return `不能把控件移入匿名控件 ${hit[1]}`;
+    // the factory-DISPLAY slice's internal sentence (ruling Q6): a standalone structural
+    // op on a projected subtree control - the reserved identity's own words, before the
+    // local-container family whose namespace the identity rides
+    hit = reason.match(/the control (\S+) belongs to the factory call at line (\d+), so it cannot be edited as a standalone control/);
+    if (hit !== null) return `控件 ${hit[1]} 属于第 ${hit[2]} 行的工厂调用，不能作为独立控件编辑`;
     // the local ('$'-prefixed) container refusals of Task 5, the page's own sentences
     hit = reason.match(/the control (\S+) is a local container, so it cannot be renamed/);
     if (hit !== null) return `局部容器 ${hit[1]} 不能改名`;

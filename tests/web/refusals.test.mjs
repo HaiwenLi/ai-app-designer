@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { reasonToChinese as inspectorZh } from '../../src/web/inspector.mjs';
 import { reasonToChinese as statusbarZh } from '../../src/web/statusbar.mjs';
 import { refusalZh as commandsZh } from '../../src/web/commands.mjs';
-import { structuralRefusalZh as structuralZh } from '../../src/web/gestures.mjs';
+import { structuralRefusalZh as structuralZh, reasonToChinese as gesturesZh } from '../../src/web/gestures.mjs';
 
 // The later-override sentence of makeOp, the same words on all three surfaces.
 const LATER = (line, name, prop) => `a later statement (line ${line}) assigns ${name}.${prop} `
@@ -211,4 +211,24 @@ test('the reparented shared-line refusal maps on the structural table', () => {
     const sentence = 'the control Lbl shares its line with another statement, '
         + 'so it must stand on its own line before it can be reparented';
     assert.equal(structuralZh(sentence), '控件 Lbl 与其他语句同行，须独占一行后才能重挂');
+});
+
+test('the factory refusal pairs map whole on every surface that can speak them', () => {
+    // The factory-DISPLAY slice (ruling Q6): the derived-only sentence and the internal
+    // sentence, each mapped word for word on the inspector, the status bar and the
+    // commands; the internal sentence also through the structural table and the gestures'
+    // general reason mapper, whose add/place arm can reach it.
+    const derived = 'the property RowHeight of row is derived from factory method makeRow, '
+        + 'so it has no direct call-site assignment to edit';
+    const internal = 'the control $factory@543$sectionCaption$cap belongs to the factory call '
+        + 'at line 543, so it cannot be edited as a standalone control';
+    const derivedZh = '属性 RowHeight 来自工厂方法 makeRow，控件 row 没有可直接编辑的调用处赋值';
+    const internalZh = '控件 $factory@543$sectionCaption$cap 属于第 543 行的工厂调用，'
+        + '不能作为独立控件编辑';
+    for (const zh of [inspectorZh, statusbarZh, commandsZh]) {
+        assert.equal(zh(derived), derivedZh);
+        assert.equal(zh(internal), internalZh);
+    }
+    assert.equal(structuralZh(internal), internalZh);
+    assert.equal(gesturesZh(internal), internalZh);
 });

@@ -4,6 +4,7 @@
 import { literalInfo } from './literalInfo.mjs';
 import { anonymousNameOf } from './anonymousControls.mjs';
 import { sizeListLiteral, assignedValueText } from './rectsOf.mjs';
+import { factoryTemplatesOf, instantiateFactory } from './factoryTemplates.mjs';
 import { tokensOf, isBlockOpener } from './matlabTokens.mjs';
 import { blockMarkerOf, blockStep, isIdentChar, lastSignificant, splitCode, splitStatements, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
 
@@ -157,6 +158,11 @@ export function parseComponents(src) {
     // body is classified, so the factory-RHS shape can bound itself on the class's own
     // method names (the factory-RHS slice, ruling Q2 - one collection, never a second scan)
     const methodNames = new Set(methodInfo.map((info) => info.name));
+    // the conservative factory templates (the factory-DISPLAY slice, ruling Q1): ONE analyzer
+    // over the statements and the method information this scan already collected - no second
+    // method scan and no second locals map. A method whose body leaves the supported subset
+    // is absent from the map, and its calls keep the base behavior exactly.
+    const factoryTemplates = factoryTemplatesOf(stmts, methodInfo);
     let createIdx = -1;
     for (let m = 0; m < methodInfo.length; m += 1) {
         if (methodInfo[m].name === 'createComponents') {
@@ -205,8 +211,8 @@ export function parseComponents(src) {
                     recs = codeParts.map((part, i) => {
                         const rec = classifyStatement(
                             { firstLine: stmt.firstLine, lastLine: stmt.lastLine, code: part.trim(), raw: rawParts[i].trim() },
-                            topLevel, tentative, methodNames);
-                        if (rec.kind === 'creation' && rec.localVar !== '') {
+                            topLevel, tentative, methodNames, factoryTemplates);
+                        if ((rec.kind === 'creation' || rec.kind === 'factory') && rec.localVar !== '') {
                             tentative.set(rec.localVar, rec.name);
                         }
                         return rec;
@@ -214,16 +220,19 @@ export function parseComponents(src) {
                     if (recs.every((rec) => rec.kind !== 'unowned')
                             // the same-line uniqueness of the reserved names (ruling Q2): a
                             // line owns at most ONE anonymous creation - two anonymous parts
-                            // would both claim `$anonymous@<line>`, so the whole line demotes
-                            // to ONE unowned entry under the fallback
-                            && recs.filter((rec) => rec.kind === 'creation' && rec.anonymous).length <= 1) {
+                            // would both claim `$anonymous@<line>`, and at most ONE factory
+                            // expansion - two factory parts would both claim the same
+                            // `$factory@<line>$<method>` identities. Either way the whole
+                            // line demotes to ONE unowned entry under the fallback.
+                            && recs.filter((rec) => rec.kind === 'creation' && rec.anonymous).length <= 1
+                            && recs.filter((rec) => rec.kind === 'factory').length <= 1) {
                         for (const [name, held] of tentative) locals.set(name, held);
                     } else {
                         recs = null;
                     }
                 }
             }
-            if (recs === null) recs = [classifyStatement(stmt, topLevel, locals, methodNames)];
+            if (recs === null) recs = [classifyStatement(stmt, topLevel, locals, methodNames, factoryTemplates)];
             for (const rec of recs) {
                 if (rec.kind === 'unowned') {
                     // the span of the statement: the lines it covers, and the lines of the block
@@ -247,6 +256,15 @@ export function parseComponents(src) {
                         text: rec.valueText,
                         line: stmt.firstLine,
                     });
+                } else if (rec.kind === 'factory') {
+                    // a supported factory call arrives as ONE internal record whose
+                    // creations are ordinary creation records (ruling Q2): the scan
+                    // flattens them into the stream here, so every downstream consumer
+                    // sees ordinary creations with factory provenance and nothing else.
+                    // The assigned output's name and local stay on the factory record for
+                    // the existing tentative/sequential locals update.
+                    for (const creation of rec.creations) records.push(creation);
+                    if (rec.localVar !== '') locals.set(rec.localVar, rec.name);
                 } else {
                     records.push(rec);
                     // a local creation names its variable's container: the later properties of
@@ -276,6 +294,7 @@ export function parseComponents(src) {
             row: NaN,
             column: NaN,
             gridSize: rec.gridSize,
+            ...(rec.factory !== undefined ? { factory: rec.factory } : {}),
             ...(rec.anonymous === true ? { anonymous: true } : {}),
         });
     }
@@ -716,11 +735,48 @@ function findMethods(stmts, methodDepths) {
 }
 
 // ===========================================================================
+// The internal factory record (ruling Q2): the classifier answers one record whose kind is
+// 'factory' and whose creations are ordinary creation records - each with its type, parent,
+// derived arguments and `factory = { method, callLine, internal }` provenance. The assigned
+// output's name and local stay on the factory record itself, for the existing
+// tentative/sequential locals update. The body lines never appear as call-site lines: the
+// create line of every projection is the call's own line.
+function factoryRecordOf(rec, projections, method, line, endLine, name, localVar) {
+    rec.kind = 'factory';
+    rec.name = name;
+    rec.localVar = localVar;
+    rec.creations = projections.map((projection) => ({
+        kind: 'creation',
+        name: projection.name,
+        localVar: '',
+        type: projection.type,
+        parent: projection.parent,
+        method: '',
+        line,
+        endLine,
+        args: projection.args,
+        gridSize: projection.gridSize,
+        anonymous: false,
+        isLiteral: false,
+        literal: [],
+        unownedKind: '',
+        reason: '',
+        factory: { method, callLine: line, internal: !projection.output },
+    }));
+    return rec;
+}
+
+// ===========================================================================
 // Say what one statement inside createComponents is.
 //
 // The kinds are 'creation', 'property', 'callback', 'axesLabel' and 'unowned'. A statement that
 // is not owned carries the kind of unowned it is ('notLiteral', 'nested', 'block', 'statement',
 // 'unassignedCreation' or 'unresolvedParent') and the reason.
+//
+// One internal sixth kind exists, 'factory' (the factory-DISPLAY slice, ruling Q2): the
+// classifier answers it when a factory call projects through a supported template, and the
+// scan's loop flattens its creations into the records stream immediately - no consumer ever
+// sees the record itself.
 //
 // LOCALS is the scan's map from a local variable name to its latest synthetic name. It is read
 // here and never written: the loop that calls this function sets the map after it accepts a
@@ -728,7 +784,7 @@ function findMethods(stmts, methodDepths) {
 //
 // A property is owned only when its value is a literal, and a statement that stands in a block
 // of createComponents is never owned.
-function classifyStatement(stmt, topLevel, locals, methodNames) {
+function classifyStatement(stmt, topLevel, locals, methodNames, factoryTemplates) {
     const rec = {
         kind: 'unowned',
         name: '',
@@ -814,6 +870,32 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
                 }
             }
             return rec;
+        }
+        // the supported unassigned factory arm (ruling Q2): a top-level `app.m(...)` whose m
+        // names a class method with a supported SUBTREE template - one with extra internal
+        // children - projects its internal controls with reserved
+        // `$factory@<line>$<method>$<local>` identities. That is the ignored-return form the
+        // arm exists for: the measured sectionCaption. A single-creation template called
+        // unassigned would project one discarded control the model cannot name or edit, so
+        // such a call keeps the exact unowned 'statement' entry below, as at base (and as
+        // the measured target keeps the unassigned unitLabel calls). A nested call, an
+        // unsupported template and a projection that is not safe and complete keep it too.
+        const unassignedFactory = /^\s*app\.([A-Za-z][A-Za-z0-9_]*)\s*\(/.exec(code);
+        if (unassignedFactory !== null && topLevel && methodNames.has(unassignedFactory[1])
+                && splitStatements(raw).length <= 1 && factoryTemplates.has(unassignedFactory[1])) {
+            const template = factoryTemplates.get(unassignedFactory[1]);
+            if (template.creations.length > 1) {
+                const projections = instantiateFactory(template, callArguments(raw), {
+                    line: stmt.firstLine,
+                    resultName: null,
+                    resolveParent: (argText) => creationParentOf(argText, locals),
+                    internalName: (localName) =>
+                        `$factory@${String(stmt.firstLine)}$${unassignedFactory[1]}$${localName}`,
+                });
+                if (projections !== null) {
+                    return factoryRecordOf(rec, projections, unassignedFactory[1], stmt.firstLine, stmt.lastLine, '', '');
+                }
+            }
         }
         if (!topLevel) {
             rec.unownedKind = 'nested';
@@ -910,6 +992,30 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
                 rec.unownedKind = 'nested';
                 rec.reason = 'the statement is inside a block of createComponents';
                 return rec;
+            }
+            // the conservative template consult (rulings Q1 and Q3): a method whose body is
+            // fully in the supported subset projects the call into ordinary creation records
+            // - the real types, the derived creation arguments, the reserved identities. An
+            // unsupported method keeps the unknown control below; so does a call the template
+            // cannot project safely and completely (a missing argument, an unresolved
+            // parent, an assigned result with extra internal children). The assigned output
+            // keeps the existing app property name or sequential synthetic local name.
+            const template = factoryTemplates.get(factory[1]);
+            if (template !== undefined) {
+                const assignedName = target !== null
+                    ? target[1]
+                    : syntheticNameOf(localTarget[1], locals);
+                const projections = instantiateFactory(template, callArguments(rhs), {
+                    line: stmt.firstLine,
+                    resultName: assignedName,
+                    resolveParent: (argText) => creationParentOf(argText, locals),
+                    internalName: (localName) =>
+                        `$factory@${String(stmt.firstLine)}$${factory[1]}$${localName}`,
+                });
+                if (projections !== null) {
+                    return factoryRecordOf(rec, projections, factory[1], stmt.firstLine,
+                        stmt.lastLine, assignedName, target !== null ? '' : localTarget[1]);
+                }
             }
             rec.kind = 'creation';
             if (localTarget !== null) {
