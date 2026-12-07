@@ -3,7 +3,7 @@
 // token family it reads (readNumberToken, numberValue, namedValue) and the space steps come
 // from matlabLex. The conversion of a number answers Number(tok) when it is finite, the named
 // constants Inf and NaN by name, and anything else falls to the hand parse.
-import { readNumberToken, numberValue, readStringLiteral, skipSpace, skipSpaceAndCommas } from './matlabLex.mjs';
+import { readNumberToken, numberValue, readStringLiteral, skipSpace } from './matlabLex.mjs';
 
 /**
  * INFO = literalInfo(VALUETEXT) reads VALUETEXT, the text of a value taken from an app file,
@@ -178,7 +178,7 @@ function readMatrix(text) {
     const rows = [];
     let cur = [];
     for (;;) {
-        k = skipSpaceAndCommas(text, k);
+        k = skipSpace(text, k);
         if (k >= n) return [false, [], k, 'the matrix is not closed'];
         if (text[k] === ']') {
             k += 1;
@@ -194,6 +194,19 @@ function readMatrix(text) {
         if (tok === '') return [false, [], k, 'the matrix holds something that is not a number'];
         cur.push(numberValue(tok));
         k = next;
+        // a number must be followed by a separator - whitespace, a comma, a ';' or the
+        // close bracket. `[1-2]` and its family (`[1+2]`, `[1.2.3]`) are expressions, not
+        // the number rows the reader promises, and a doubled comma holds no element.
+        const afterNum = k;
+        k = skipSpace(text, k);
+        if (k < n && text[k] === ',') {
+            k = skipSpace(text, k + 1);
+            if (k < n && text[k] === ',') {
+                return [false, [], k, 'the matrix holds something that is not a number'];
+            }
+        } else if (k === afterNum && k < n && text[k] !== ']' && text[k] !== ';') {
+            return [false, [], k, 'the matrix holds something that is not a number'];
+        }
     }
     if (cur.length > 0) rows.push(cur);
 

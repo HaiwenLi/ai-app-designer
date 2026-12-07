@@ -16,7 +16,7 @@
 // would dangle after the block was taken out.
 
 import { codePartOf, isBlankLine, isCommentLine, splitCode, splitStatements, blockMarkerOf, blockStep } from './matlabLex.mjs';
-import { isBlockOpener } from './matlabTokens.mjs';
+import { isBlockOpener, tokensOf } from './matlabTokens.mjs';
 
 /**
  * SPANS = controlSpans(MODEL, NAME) answers where a control lives in the file that MODEL
@@ -300,12 +300,46 @@ export function spansInLines(lines, name) {
         answer.neighborLine = mixed.line;
     }
 
-    // the declarations: above createComponents, a line whose code part starts with the name -
-    // the bare name, the name with its class, or the name with the class in a comment
-    const declared = new RegExp(`^${escapeRegExpText(name)}(?:\\s|$)`);
+    // the declarations: only a line of a properties block declares the name - the bare
+    // name, the name with its class, or the name with an initializer. A statement of a
+    // method that stands before createComponents (`Btn = 5;` in an early startupFcn) is
+    // never a declaration, and a %{ %} block comment hides nothing (round 3, finding 1).
+    // The blocks and sections track at the token level, strings blanked, so a one-line
+    // block (`if true, x = 1; end`) in an earlier method balances on its own line and the
+    // properties block that follows still tracks (review edge C2).
+    const declared = new RegExp(`^${escapeRegExpText(name)}(?:\\s|;|=|$)`);
+    const propStack = [];
+    let propCommentDepth = 0;
+    // the bracket depth carries across the physical lines of a continued statement,
+    // exactly as createComponentsSpan carries it: an indexing `end` after a `...`
+    // must never pop the tracker and misalign the properties block that follows
+    let paren = 0;
     for (let n = 1; n < fn.start; n += 1) {
-        const code = codePartOf(lines[n - 1]).trim();
-        if (code !== '' && declared.test(code)) answer.declarationLines.push(n);
+        const line = lines[n - 1];
+        const role = blockMarkerOf(line);
+        propCommentDepth = blockStep(propCommentDepth, line);
+        if (role !== 'none' || propCommentDepth > 0) continue;
+        const code = codePartOf(line).trim();
+        if (code === '') continue;
+        const toks = tokensOf(splitCode(line).code);
+        let prev = '';
+        for (let t = 0; t < toks.length; t += 1) {
+            const tok = toks[t];
+            if (tok === '(' || tok === '[' || tok === '{') paren += 1;
+            else if (tok === ')' || tok === ']' || tok === '}') paren = Math.max(0, paren - 1);
+            else if (paren === 0 && prev !== '.' && prev !== '@') {
+                const isSection = tok === 'properties' || tok === 'methods'
+                    || tok === 'events' || tok === 'enumeration';
+                if (tok === 'end') propStack.pop();
+                else if (isBlockOpener(tok) && (!isSection || propStack.length === 1)) {
+                    propStack.push(tok);
+                }
+            }
+            prev = tok;
+        }
+        if (propStack[propStack.length - 1] === 'properties' && declared.test(code)) {
+            answer.declarationLines.push(n);
+        }
     }
     return answer;
 }
@@ -342,16 +376,31 @@ function createComponentsSpan(lines) {
     }
     if (start < 0) return null;
     let depth = 1;
+    // the bracket depth carries across the physical lines of a continued statement, so an
+    // indexing `end` after a `...` (values( ... / end);) is never a block close
+    let paren = 0;
     for (let i = start + 1; i < lines.length; i += 1) {
         const role = blockMarkerOf(lines[i]);
         commentDepth = blockStep(commentDepth, lines[i]);
         if (role !== 'none' || commentDepth > 0) continue;
-        const word = firstWordOf(lines[i]);
-        if (word === 'end') {
-            depth -= 1;
-            if (depth === 0) return { start: start + 1, end: i + 1 };
-        } else if (isBlockOpener(word)) {
-            depth += 1;
+        // the tokens of the line's CODE, strings blanked: `x = 'end';` carries no closer,
+        // an `end` inside brackets is an index and not a closer, and a one-line
+        // `if true, x = 1; end` balances itself on the line it stands on (round 3)
+        const toks = tokensOf(splitCode(lines[i]).code);
+        for (let t = 0; t < toks.length; t += 1) {
+            const tok = toks[t];
+            if (tok === '(' || tok === '[' || tok === '{') paren += 1;
+            else if (tok === ')' || tok === ']' || tok === '}') paren = Math.max(0, paren - 1);
+            else if (paren === 0) {
+                if (tok === 'end' && (t === 0 || toks[t - 1] !== '.')) {
+                    depth -= 1;
+                    if (depth === 0) return { start: start + 1, end: i + 1 };
+                } else if (isBlockOpener(tok) && (t === 0 || toks[t - 1] !== '.')
+                        && tok !== 'properties' && tok !== 'methods'
+                        && tok !== 'events' && tok !== 'enumeration') {
+                    depth += 1;
+                }
+            }
         }
     }
     return null;
@@ -386,12 +435,33 @@ function firstWordOf(line) {
 // creation stays the one statement the reader sees.
 function logicalStatements(lines, from, to) {
     const statements = [];
+    // the block-comment state before FROM, then on every line: a %{ %} comment is no code,
+    // so its lines are no statements - a commented-out creation inside is no second
+    // creation (round 3, finding 8) - and the physical spans stay one line apart
+    let commentDepth = 0;
+    for (let i = 1; i < from; i += 1) commentDepth = blockStep(commentDepth, lines[i - 1]);
     let n = from;
     while (n <= to) {
+        const role = blockMarkerOf(lines[n - 1]);
+        commentDepth = blockStep(commentDepth, lines[n - 1]);
+        if (role !== 'none' || commentDepth > 0) {
+            statements.push({ startLine: n, text: '' });
+            n += 1;
+            continue;
+        }
         const parts = [];
         let last = n - 1;
         let k = n;
         for (; k <= to; k += 1) {
+            if (k > n) {
+                const r = blockMarkerOf(lines[k - 1]);
+                commentDepth = blockStep(commentDepth, lines[k - 1]);
+                if (r !== 'none' || commentDepth > 0) {
+                    parts.push('');
+                    last = k;
+                    continue;
+                }
+            }
             const split = splitCode(lines[k - 1]);
             parts.push(split.rawCode);
             last = k;

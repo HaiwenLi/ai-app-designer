@@ -54,6 +54,7 @@
 // included) beside the converted Position, so the conversion is checkable line by line.
 
 import { placeableOf } from './place.mjs';
+import { MATLAB_KEYWORDS } from './callbackMethodName.mjs';
 
 // A bordered uipanel's drawable origin sits 1 px inside its outer origin at left and bottom;
 // a borderless one has no inset. Measured twice: the designer's own probe (Position
@@ -126,6 +127,11 @@ export function planFromRects(tables, className = 'ImportedApp') {
     const stateNames = Object.keys(tables.states);
     if (stateNames.length === 0) {
         throw badTables('the tables declare no state; measureMock answers at least one');
+    }
+    // a state whose value is not an entry array refuses by contract, never with a raw
+    // TypeError from the length read below
+    if (!Array.isArray(tables.states[stateNames[0]])) {
+        throw badTables(`the state ${JSON.stringify(stateNames[0])} is not an entry array`);
     }
     const count = tables.states[stateNames[0]].length;
     for (const name of stateNames) {
@@ -518,7 +524,10 @@ function newNode(item, parent, chain) {
             node.value = node.items.length > 0 ? node.items[0] : '';
             break;
         case 'uislider': {
-            const parsed = typeof item.value === 'string' ? Number(item.value) : NaN;
+            // an empty value string is no number: Number('') is 0, and the mock said nothing
+            // an empty value string is no number: Number('') is 0, and the mock said nothing
+            const parsed = typeof item.value === 'string' && item.value.trim() !== ''
+                ? Number(item.value) : NaN;
             if (Number.isFinite(parsed)) node.value = parsed;
             break;
         }
@@ -751,8 +760,9 @@ function halfUp(v) {
 // underscores, a letter first.
 function classNameFromStem(stem) {
     let name = String(stem ?? '').replace(/[^A-Za-z0-9_]/g, '_');
-    if (!/^[A-Za-z]/.test(name)) name = `App${name}`;
-    return name;
+    // a reserved word is a classdef name no file can hold, and MATLAB names stop at 63
+    if (!/^[A-Za-z]/.test(name) || MATLAB_KEYWORDS.has(name)) name = `App${name}`;
+    return name.slice(0, 63);
 }
 
 function badTables(message) {

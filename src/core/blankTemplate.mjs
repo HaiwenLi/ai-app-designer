@@ -10,6 +10,8 @@
  * line and in the constructor. The lines end with CRLF and the text ends with a final newline,
  * the way App Designer itself exports a file.
  */
+import { MATLAB_KEYWORDS } from './callbackMethodName.mjs';
+
 export function blankAppTemplate(className) {
     return [
         `classdef ${className} < matlab.apps.AppBase`,
@@ -89,13 +91,14 @@ export function blankAppBytes(className) {
  * builds any bytes, so a name that is not a legal MATLAB class name never reaches the writer.
  */
 export function classNameIsLegal(base) {
-    if (typeof base !== 'string' || base.length === 0) return false;
+    if (typeof base !== 'string' || base.length === 0 || base.length > 63) return false;
     if (!isLetter(base[0])) return false;
     for (let k = 1; k < base.length; k += 1) {
         const c = base[k];
         if (!isLetter(c) && !(c >= '0' && c <= '9') && c !== '_') return false;
     }
-    return true;
+    // a MATLAB reserved word is a classdef name no file can hold
+    return !MATLAB_KEYWORDS.has(base);
 }
 
 // ===========================================================================

@@ -483,6 +483,18 @@ export function paddingEdgesOf(control, fallback) {
 // assignment, as the model's own rule goes. Errors: none.
 export function sizeList(model, control, name) {
     let best = null;                         // { line, literal } or { line, valueText }
+    // the creation line's own name-value pair is a binding of the name: a grid the file
+    // sizes in its constructor (`uigridlayout(app.Fig, 'RowHeight', {25, 50})`) reads the
+    // pair here, exactly where the splice writes it back
+    if (Array.isArray(control.args)) {
+        for (const arg of control.args) {
+            if (arg.paired && arg.name === name) {
+                const line = typeof control.createLine === 'number' ? control.createLine : 0;
+                if (arg.isLiteral) best = { line, literal: arg.literal };
+                else if (typeof arg.valueText === 'string') best = { line, valueText: arg.valueText };
+            }
+        }
+    }
     for (const prop of control.props) {
         if (prop.name === name && prop.isLiteral) {
             best = { line: prop.line, literal: prop.literal };
@@ -549,7 +561,9 @@ export function assignedValueText(text, controlName, name) {
             let k = 0;
             while (k < rest.length && (rest[k] === ' ' || rest[k] === '\t')) k += 1;
             if (rest[k] === '=' && rest[k + 1] !== '=') {
-                let value = withoutSemicolon(rest.slice(k + 1));
+                // the comment is not the value: a trailing `% note` rode along and made
+                // every literal reader refuse, so the code part alone is judged
+                let value = withoutSemicolon(codePartOf(rest.slice(k + 1)));
                 if (value !== '') return value;
             }
         }

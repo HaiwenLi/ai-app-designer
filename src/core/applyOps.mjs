@@ -220,6 +220,14 @@ export function applyOps(model, ops) {
                         `the control ${op.control} is anonymous, so it cannot gain a callback`);
                     continue;
                 }
+                // a local container's binding line would write app.$, so a replayed op
+                // naming one skips with the planner's own sentence (round 3): makeOp
+                // refuses at the press, and the replay net stays honest with the same words
+                if (typeof op.control === 'string' && isLocalName(op.control)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.control} is a local container, so it cannot gain a callback`);
+                    continue;
+                }
                 if (methods.length === 0) {
                     noteSkip(skipped, applied, i + 1,
                         'the file has no methods block to add the callback method to');

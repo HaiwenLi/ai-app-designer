@@ -638,7 +638,9 @@ export function codeOutsideStrings(line) {
     let k = 0;
     while (k < head.length) {
         const c = head[k];
-        if ((c === "'" || c === '"') && !isTransposeAt(head, k)) {
+        // a double quote always opens a string: the transpose rule is the single quote's
+        // own, so a " after a transpose context is still a string opener (round 3)
+        if (c === '"' || (c === "'" && !isTransposeAt(head, k))) {
             const quote = c;
             k += 1;                          // the opening quote stays
             while (k < head.length) {

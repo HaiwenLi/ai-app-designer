@@ -579,12 +579,14 @@ function countBlocks(stmts) {
     const methodDepths = [];
     for (const stmt of stmts) {
         stmt.depthBefore = depth;
-        const [nOpen, nEnd] = countBlockKeywords(stmt.code);
+        const [nOpen, nEnd] = countBlockKeywords(stmt.code, depth);
         stmt.opens = nOpen;
         stmt.ends = nEnd;
         depth = depth - nEnd + nOpen;
         stmt.depthAfter = depth;
-        if (firstToken(stmt.code) === 'methods') methodDepths.push(stmt.depthAfter);
+        // only a statement that OPENS a block anchors the methods depth: a call statement
+        // whose first word happens to be `methods` (methods(app)) opens nothing
+        if (stmt.opens > 0 && firstToken(stmt.code) === 'methods') methodDepths.push(stmt.depthAfter);
     }
     for (let s = 0; s < stmts.length; s += 1) {
         stmts[s].blockEnd = stmts[s].lastLine;
@@ -605,7 +607,7 @@ function countBlocks(stmts) {
 //
 // An 'end' inside parentheses is an index and not the end of a block, so the depth of the
 // brackets is counted as well.
-function countBlockKeywords(code) {
+function countBlockKeywords(code, depthBefore = 0) {
     const tokens = tokensOf(code);
     let nOpen = 0;
     let nEnd = 0;
@@ -618,7 +620,7 @@ function countBlockKeywords(code) {
         } else if (tok === ')' || tok === ']' || tok === '}') {
             depth -= 1;
         } else if (depth === 0) {
-            if (isBlockOpener(tok) && prev !== '.' && prev !== '@' && sectionKeywordHere(tokens, t)) {
+            if (isBlockOpener(tok) && prev !== '.' && prev !== '@' && sectionKeywordHere(tokens, t, depthBefore)) {
                 nOpen += 1;
             } else if (tok === 'end' && prev !== '.' && prev !== '@') {
                 // an end after a dot or an @ is a field or a handle token, not a closer
@@ -633,10 +635,12 @@ function countBlockKeywords(code) {
 // ===========================================================================
 // True when the block opener at INDEX counts from this statement. A class-section keyword -
 // properties, methods, events, enumeration - counts only in statement-keyword position: the
-// statement's first word, and a following parenthesized group is an attribute clause (it
-// holds an '='), never a call's argument list such as properties(app). Every other opener
-// counts wherever isBlockOpener puts it.
-function sectionKeywordHere(tokens, index) {
+// statement's first word. A following parenthesized group is an attribute clause when the
+// statement stands at the class-body depth (depthBefore 1) - `properties (Constant)`,
+// `methods (Static)` - and a call's argument list at any deeper depth, such as the
+// properties(app) a body statement calls. Every other opener counts wherever isBlockOpener
+// puts it.
+function sectionKeywordHere(tokens, index, depthBefore = 1) {
     const tok = tokens[index];
     if (tok !== 'properties' && tok !== 'methods' && tok !== 'events'
             && tok !== 'enumeration') {
@@ -644,11 +648,7 @@ function sectionKeywordHere(tokens, index) {
     }
     if (index !== 0) return false;
     if (tokens[index + 1] !== '(') return true;
-    for (let t = index + 2; t < tokens.length; t += 1) {
-        if (tokens[t] === ')') return false;
-        if (tokens[t] === '=') return true;
-    }
-    return false;
+    return depthBefore === 1;
 }
 
 // ===========================================================================

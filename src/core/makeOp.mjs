@@ -685,7 +685,14 @@ export function makeDeleteControl(model, names) {
     // statements that share a line (the six calib Layout lines) are not neighbors - the
     // delete works there exactly as before.
     for (const name of set) {
-        if (controlSpans(model, name).neighborLine > 0) {
+        const spans = controlSpans(model, name);
+        // no single creation block - a creation the reader could not pin (a commented-out
+        // copy or a forged model) - leaves no block the delete may take out
+        if (spans.blockLines.length === 0) {
+            reason = `the control ${name} has no single creation block the delete can remove`;
+            return [op, reason];
+        }
+        if (spans.neighborLine > 0) {
             reason = `the control ${name} shares its line with another statement, so it must `
                 + 'stand on its own line before it can be deleted';
             return [op, reason];
@@ -1340,6 +1347,9 @@ function escapeRegExpText(text) {
 // that is not a bracketed literal, does not answer true - the arms' standing skip behavior
 // keeps those, so the continuation refusal below stays honest.
 function positionSpansContinuationLines(model, name, prop) {
+    // the continuation truth first: a statement the reader joined over `...` refuses
+    // whatever shape the one-line heuristic would judge (round 3)
+    if (statementContinuationLines(model, prop.line)) return true;
     const anchor = model.lines[prop.line - 1];
     const oneLine = new RegExp(
         `^[ \\t]*app\\.${escapeRegExpText(name)}\\.Position[ \\t]*=[ \\t]*`

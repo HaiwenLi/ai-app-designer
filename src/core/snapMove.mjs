@@ -3,7 +3,7 @@
 // figure, no component, no file, no DOM, and nothing from any app file is evaluated.
 import { METRICS } from './metrics.mjs';
 import { clampDelta } from './rectsOf.mjs';
-import { rowOf } from './rectTable.mjs';
+import { parentKey, rowOf } from './rectTable.mjs';
 
 /**
  * [DX, DY, GUIDES, REASON] = snapMove(RECTS, MOVING, DELTA, TOLERANCE) computes the move of the
@@ -271,7 +271,9 @@ function targetCoords(rects, mIdx, axis, pIdx) {
     const rootRect = rectOf(rects, '$root');
     for (let i = 0; i < rects.length; i++) {
         if (i === mIdx) continue;
-        if (rects[i].parent !== rects[mIdx].parent) continue;
+        // a parent of '' and a parent of '$root' name the same app root (the rect table's
+        // own rule), so the spelling must never split the sibling set
+        if (parentKey(rects[i].parent) !== parentKey(rects[mIdx].parent)) continue;
         if (!selectableRow(rects, i, rootRect)) continue;
         const r = rects[i];
         if (axis === 'x') coords.push(r.x, r.x + r.w / 2, r.x + r.w);

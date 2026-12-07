@@ -8,8 +8,8 @@ import { rectsOf, positionOf } from './rectsOf.mjs';
 import { controlRects } from './controlRects.mjs';
 import { propertyTable } from './propertyTable.mjs';
 import { drawableAreaOf, drawableOriginOf } from './drawable.mjs';
-import { codePartOf, isCommentLine, blockMarkerOf, blockStep } from './matlabLex.mjs';
-import { isBlockOpener } from './matlabTokens.mjs';
+import { codePartOf, isCommentLine, blockMarkerOf, blockStep, splitCode } from './matlabLex.mjs';
+import { isBlockOpener, tokensOf } from './matlabTokens.mjs';
 import { isAnonymousName } from './anonymousControls.mjs';
 
 // A parent whose drawable area is under this many pixels in a direction refuses the drop
@@ -537,18 +537,39 @@ export function addControlNameTaken(lines, methods, name) {
  * '$root' for the figure, a control name otherwise. The answer is '' when the parent is good,
  * and the skip reason otherwise.
  */
+function liveLinesOf(lines) {
+    const fn = createComponentsSpan(lines);
+    // no createComponents method, no live creation lines: another method's creation is
+    // never a parent the file still has (review edge C3)
+    if (fn === null) return [];
+    const first = fn.start;
+    const last = fn.end;
+    const out = [];
+    let commentDepth = 0;
+    for (let i = 1; i <= last; i += 1) {
+        const role = blockMarkerOf(lines[i - 1]);
+        commentDepth = blockStep(commentDepth, lines[i - 1]);
+        if (i < first || role !== 'none' || commentDepth > 0) continue;
+        out.push(codePartOf(lines[i - 1]));
+    }
+    return out;
+}
+
 export function addControlParentProblem(lines, parent, figureName) {
+    // the scan reads the LIVE createComponents lines only: a creation inside a %{ %}
+    // comment, or one of another method, is no parent the file still has (round 3)
+    const live = liveLinesOf(lines);
     if (parent === '' || parent === '$root') {
         if (figureName === undefined || figureName === '') {
             return 'the app root is gone from the file, so the operation is skipped';
         }
-        for (const line of lines) {
+        for (const line of live) {
             const hit = FIGURE_CREATION.exec(line);
             if (hit !== null && hit[1] === figureName) return '';
         }
         return `the app root ${figureName} is gone from the file, so the operation is skipped`;
     }
-    for (const line of lines) {
+    for (const line of live) {
         const hit = CREATION.exec(line);
         if (hit !== null && hit[1] === parent) {
             if (hit[2] === 'uipanel' || hit[2] === 'uitab') return '';
@@ -570,17 +591,19 @@ export function addControlParentProblem(lines, parent, figureName) {
  * See also addControlParentProblem, makeReparentControl, rebasedPosition.
  */
 export function reparentParentProblem(lines, parent, figureName) {
+    // the same live-line rule the add parent check keeps
+    const live = liveLinesOf(lines);
     if (parent === '' || parent === '$root') {
         if (figureName === undefined || figureName === '') {
             return 'the app root is gone from the file, so the operation is skipped';
         }
-        for (const line of lines) {
+        for (const line of live) {
             const hit = FIGURE_CREATION.exec(line);
             if (hit !== null && hit[1] === figureName) return '';
         }
         return `the app root ${figureName} is gone from the file, so the operation is skipped`;
     }
-    for (const line of lines) {
+    for (const line of live) {
         const hit = CREATION.exec(line);
         if (hit !== null && hit[1] === parent) {
             if (hit[2] === 'uipanel' || hit[2] === 'uitab') return '';
@@ -757,7 +780,7 @@ function declarationOf(line, lineNo) {
     const code = codePartOf(line);
     const trimmed = code.trim();
     if (trimmed === '' || isCommentLine(trimmed)) return null;
-    const hit = /^([A-Za-z]\w*)(\s+(.*))?$/.exec(trimmed);
+    const hit = /^([A-Za-z]\w*)(?:\s*;\s*|(\s+(.*))?)$/.exec(trimmed);
     if (hit === null) return null;
 
     let cls = '';
@@ -855,16 +878,31 @@ function createComponentsSpan(lines) {
     }
     if (start < 0) return null;
     let depth = 1;
+    // the bracket depth carries across the physical lines of a continued statement, so an
+    // indexing `end` after a `...` (values( ... / end);) is never a block close
+    let paren = 0;
     for (let i = start + 1; i < lines.length; i += 1) {
         const role = blockMarkerOf(lines[i]);
         commentDepth = blockStep(commentDepth, lines[i]);
         if (role !== 'none' || commentDepth > 0) continue;
-        const word = firstWordOf(lines[i]);
-        if (word === 'end') {
-            depth -= 1;
-            if (depth === 0) return { start: start + 1, end: i + 1 };
-        } else if (isBlockOpener(word)) {
-            depth += 1;
+        // the tokens of the line's CODE, strings blanked: `x = 'end';` carries no closer,
+        // an `end` inside brackets is an index and not a closer, and a one-line
+        // `if true, x = 1; end` balances itself on the line it stands on (round 3)
+        const toks = tokensOf(splitCode(lines[i]).code);
+        for (let t = 0; t < toks.length; t += 1) {
+            const tok = toks[t];
+            if (tok === '(' || tok === '[' || tok === '{') paren += 1;
+            else if (tok === ')' || tok === ']' || tok === '}') paren = Math.max(0, paren - 1);
+            else if (paren === 0) {
+                if (tok === 'end' && (t === 0 || toks[t - 1] !== '.')) {
+                    depth -= 1;
+                    if (depth === 0) return { start: start + 1, end: i + 1 };
+                } else if (isBlockOpener(tok) && (t === 0 || toks[t - 1] !== '.')
+                        && tok !== 'properties' && tok !== 'methods'
+                        && tok !== 'events' && tok !== 'enumeration') {
+                    depth += 1;
+                }
+            }
         }
     }
     return null;
