@@ -309,21 +309,25 @@ export async function measureMock(mockPath, states, options = {}) {
         await removeFolder();
     }
 
+    // A child counts as exited once Node knows how it ended - by code or by signal. The
+    // exitCode-only check missed a child terminated by a signal and treated it as running.
+    const childExited = () => child !== null && (child.exitCode !== null || child.signalCode !== null);
+
     async function stopChild() {
-        if (child === null || child.pid === undefined || child.exitCode !== null) return;
+        if (child === null || child.pid === undefined || childExited()) return;
         child.kill();
         if (await waitForExit(3000)) {
             await sleep(200);         // let the children of the browser go too
             return;
         }
-        await killTree(child.pid);
+        await killTree(child.pid, child);
         await waitForExit(3000);
     }
 
     function waitForExit(timeoutMs) {
-        if (child.exitCode !== null) return Promise.resolve(true);
+        if (childExited()) return Promise.resolve(true);
         return new Promise((resolve) => {
-            const timer = setTimeout(() => resolve(child.exitCode !== null), timeoutMs);
+            const timer = setTimeout(() => resolve(childExited()), timeoutMs);
             child.once('exit', () => {
                 clearTimeout(timer);
                 resolve(true);
@@ -338,7 +342,13 @@ export async function measureMock(mockPath, states, options = {}) {
                 await fs.rm(folder, { recursive: true, force: true });
                 return;
             } catch (err) {
-                if (attempt === 49) throw err;
+                if (attempt === 49) {
+                    // Never a throw: close() runs in the finally of measureMock, and a
+                    // throw here would replace the run's own - far more telling - error.
+                    // A leftover temp folder the next run cannot reclaim is the lesser loss.
+                    console.error(`measureMock temp cleanup failed: ${err.message}`);
+                    return;
+                }
                 await sleep(100);
             }
         }
@@ -353,7 +363,15 @@ export async function measureMock(mockPath, states, options = {}) {
                 // stderr nobody drains would block the child once its own pipe filled.
                 stdio: 'ignore',
             });
-        const port = await readDebuggingPort(path.join(folder, 'DevToolsActivePort'), child);
+        // A spawn that fails asynchronously - the common ENOENT shape on POSIX, and any
+        // other deferred CreateProcess failure - is an 'error' event; left unlistened it
+        // crashes the process. The capture is checked on every port poll, so the measure
+        // rejects with the spawn's own error instead of stalling to the start timeout.
+        // (A Windows failure of an unusable executable usually throws synchronously below,
+        // which the try already rejects - the listener covers every other shape.)
+        let spawnError = null;
+        child.on('error', (err) => { spawnError = err; });
+        const port = await readDebuggingPort(path.join(folder, 'DevToolsActivePort'), child, () => spawnError);
         socket = await openSocket(await findPageSocket(port));
         socket.addEventListener('message', receive);
         socket.addEventListener('close', () => failPending('the DevTools socket closed'));
@@ -364,8 +382,12 @@ export async function measureMock(mockPath, states, options = {}) {
         const url = pathToFileURL(mockPath).href;
         const tables = {};
         for (const state of states) {
-            const target = state === '' ? url : `${url}#${state}`;
-            await navigate(target);
+            // The hash goes through URL, not string concatenation: URL encodes the state
+            // the way the browser will, so a state with a space or a non-ASCII letter
+            // still matches location.href and does not stall the navigation wait.
+            const target = new URL(url);
+            if (state !== '') target.hash = state;
+            await navigate(target.href);
             const read = await evaluate(READER);
             if (!read || read.ok !== true) {
                 throw new Error(`the mock's page failed the read: ${read && read.error ? read.error : 'no answer'}`);
@@ -393,11 +415,18 @@ export async function measureMock(mockPath, states, options = {}) {
 
 // ===========================================================================
 // The port Edge wrote in DevToolsActivePort, polled until it is there or the deadline passes.
-async function readDebuggingPort(file, child) {
+// GETSPAWNERROR answers the spawn's captured 'error' event, or null; when it answers an
+// error the poll throws it immediately - the spawn failed, no port is ever coming.
+async function readDebuggingPort(file, child, getSpawnError = () => null) {
     const deadline = Date.now() + START_TIMEOUT_MS;
     while (Date.now() < deadline) {
-        if (child.exitCode !== null) {
-            throw new Error(`Edge exited with code ${child.exitCode} before it opened its debugging port`);
+        const spawnError = getSpawnError();
+        if (spawnError !== null) throw spawnError;
+        // A child that ended by a signal counts as gone too: without the signalCode arm a
+        // signal-terminated Edge before DevToolsActivePort would stall here to the full
+        // deadline while childExited elsewhere already knows better.
+        if (child.exitCode !== null || child.signalCode !== null) {
+            throw new Error(`Edge exited (${child.exitCode ?? child.signalCode}) before it opened its debugging port`);
         }
         let text = null;
         try {
@@ -464,10 +493,18 @@ function openSocket(url) {
 }
 
 // ===========================================================================
-// The process tree of PID, forced, when the browser did not stop on its own.
-function killTree(pid) {
+// The process tree of PID, forced, when the browser did not stop on its own. CHILD is the
+// child itself, for the non-Windows fallback where no tree kill exists and a hard kill of
+// the browser process is all that can be done.
+function killTree(pid, child = null) {
+    if (process.platform !== 'win32') {
+        try { child?.kill('SIGKILL'); } catch { /* the child is already gone */ }
+        return Promise.resolve();
+    }
+    const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+    const taskkill = systemRoot ? path.join(systemRoot, 'System32', 'taskkill.exe') : 'taskkill.exe';
     return new Promise((resolve) => {
-        const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        const killer = spawn(taskkill, ['/PID', String(pid), '/T', '/F'], {
             windowsHide: true,
             stdio: 'ignore',
         });

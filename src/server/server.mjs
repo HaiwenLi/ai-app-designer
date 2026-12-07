@@ -154,6 +154,13 @@ export async function startServer({
     stateFile = null,
     dialogScript: dialogScriptOption = null,
 } = {}) {
+    // The token is the only thing gating every API route: an empty one matched the
+    // missing-header check (String(undefined) === ''), authenticating every anonymous
+    // call. Refuse a token that is not a non-empty string; there is no minimum length -
+    // any non-empty token is a legal choice (random production tokens are 48 hex).
+    if (typeof token !== 'string' || token === '') {
+        throw new Error('startServer requires a token that is a non-empty string');
+    }
     const files = new Map();
     let nextId = 1;
     // One-shot tickets the save/import dialog issues. A token holder cannot name a create
@@ -165,8 +172,14 @@ export async function startServer({
     const script = dialogScriptOption ?? dialogScript;
 
     function issueTicket(chosen, mode) {
+        // The walk prunes the tickets it passes that have expired: without it every
+        // issued-but-never-redeemed ticket sat in the map for the server's whole life.
+        const now = Date.now();
+        for (const [key, row] of tickets) {
+            if (now > row.expiresAt) tickets.delete(key);
+        }
         const ticket = crypto.randomBytes(24).toString('hex');
-        tickets.set(ticket, { path: chosen, mode, expiresAt: Date.now() + TICKET_TTL_MS });
+        tickets.set(ticket, { path: chosen, mode, expiresAt: now + TICKET_TTL_MS });
         return ticket;
     }
 
@@ -385,11 +398,15 @@ export async function startServer({
         const mine = tail.then(run, run);
         const settled = mine.then(() => {}, () => {});
         saveQueues.set(entry.queueKey, settled);
-        await mine;
-        // This entry stands in the map only while it is the queue's end: once it has settled
-        // and no later save chained behind it, the key goes, so one quiet file leaves no
-        // entry behind for the server whole life.
-        if (saveQueues.get(entry.queueKey) === settled) saveQueues.delete(entry.queueKey);
+        try {
+            await mine;
+        } finally {
+            // This entry stands in the map only while it is the queue's end: once it has settled
+            // and no later save chained behind it, the key goes, so one quiet file leaves no
+            // entry behind for the server whole life. The finally keeps a save that threw -
+            // the await rejects and routeFileSave errors out - from leaving the key behind too.
+            if (saveQueues.get(entry.queueKey) === settled) saveQueues.delete(entry.queueKey);
+        }
     }
 
     // --- POST /api/dialog --------------------------------------------------------
@@ -607,14 +624,24 @@ export async function startServer({
         // the rename - atomic - carries it over the target. So whatever a reader on a
         // multi-user machine sees at the path always carries the restriction.
         const temporary = `${stateFile}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+        const payload = JSON.stringify({
+            port: actualPort,
+            token,
+            pid: process.pid,
+            startedAt: new Date().toISOString(),
+        });
         try {
-            await fs.writeFile(temporary, JSON.stringify({
-                port: actualPort,
-                token,
-                pid: process.pid,
-                startedAt: new Date().toISOString(),
-            }));
-            await restrictStateFile(temporary);
+            if (process.platform === 'win32') {
+                // The temporary is created EMPTY, restricted, and only then filled: the
+                // token never sits in a file whose ACL still lets other local accounts
+                // read it - the window between the write and the icacls run is empty.
+                await fs.writeFile(temporary, '', { flag: 'wx' });
+                await restrictStateFile(temporary);
+                await fs.writeFile(temporary, payload);
+            } else {
+                await fs.writeFile(temporary, payload, { mode: 0o600, flag: 'wx' });
+                await restrictStateFile(temporary);
+            }
             await fs.rename(temporary, stateFile);
         } catch (err) {
             await fs.unlink(temporary).catch(() => {});
@@ -689,7 +716,10 @@ async function restrictStateFile(filePath) {
         throw new Error('SystemRoot is not set; icacls.exe cannot be located');
     }
     const icacls = path.join(systemRoot, 'System32', 'icacls.exe');
-    const user = os.userInfo().username;
+    // The grant names the user the way icacls resolves it best: domain-qualified when the
+    // process runs under a domain account, where the bare user name can be ambiguous.
+    const rawUser = os.userInfo().username;
+    const user = process.env.USERDOMAIN ? `${process.env.USERDOMAIN}\\${rawUser}` : rawUser;
     runIcacls(icacls, [filePath, '/grant:r', `${user}:(R,W)`]);
     runIcacls(icacls, [filePath, '/inheritance:r']);
     for (const sid of ['*S-1-1-0', '*S-1-5-32-545', '*S-1-5-11']) {

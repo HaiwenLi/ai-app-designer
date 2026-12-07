@@ -72,7 +72,7 @@ export async function runSuite({ run, snapshot, report }) {
 }
 
 function spawnSuite(targets) {
-    return spawnSync('node', ['--test', '--test-concurrency=1',
+    return spawnSync(process.execPath, ['--test', '--test-concurrency=1',
         ...(targets.length > 0 ? targets : ['tests/**/*.test.mjs'])], {
         cwd: root,
         stdio: 'inherit',

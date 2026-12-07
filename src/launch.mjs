@@ -117,7 +117,18 @@ export function detachedServer({ stateFile }) {
  * cannot split the command line at the & the fragment builds. A test never calls this.
  */
 export function defaultOpenBrowser(url) {
-    const child = spawn('cmd.exe', ['/d', '/c', 'start', '', escapeForCmd(url)], {
+    // The launcher builds exactly one URL shape: its loopback origin plus the token
+    // fragment. Anything else must not reach cmd.exe - the URL is cmd's command line, and
+    // a foreign string there is an injection attempt, however it came about. A test never
+    // calls this; the check throws before any browser is touched.
+    if (!browserUrlIsLegal(url)) {
+        throw new Error('refusing to open a browser at an unexpected URL');
+    }
+    // cmd.exe comes from the environment the machine itself names: ComSpec first, then the
+    // SystemRoot fallback - never a bare name resolved from whatever is on PATH.
+    const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
+    const cmdExe = process.env.ComSpec || (systemRoot ? path.join(systemRoot, 'System32', 'cmd.exe') : 'cmd.exe');
+    const child = spawn(cmdExe, ['/d', '/c', 'start', '', escapeForCmd(url)], {
         detached: true,
         windowsHide: true,
         stdio: 'ignore',
@@ -136,13 +147,27 @@ export function defaultOpenBrowser(url) {
  * the character back before `start` sees it - without one, `start "" <url>` with the fragment's
  * `&file=<id>` splits at the &, the browser opens without the file part, and `file=<id>` runs as
  * a command. ^ escapes itself, so a literal caret cannot eat the character that follows it.
- * The rest of cmd's special characters cannot occur in the URL: " and space are percent-encoded
- * by URLSearchParams and the origin is `http://127.0.0.1:<port>`; a % occurs only inside the
- * `%XX` hex pairs URLSearchParams builds, whose two letters never spell a variable name, and %
- * has no caret form anyway - cmd's percent expansion runs before its caret phase.
+ * cmd's percent expansion runs before the caret phase and escapeForCmd cannot cover it; it is
+ * safe today because the fragment is built from a hex token and an `f<counter>` id, so
+ * URLSearchParams never emits a `%`, and browserUrlIsLegal refuses any fragment that carries
+ * a naked `%` before the URL ever reaches cmd.
  */
 export function escapeForCmd(arg) {
     return arg.replace(/[&|<>^]/g, (ch) => `^${ch}`);
+}
+
+// True when URL is exactly the shape launch builds: the loopback origin the server bound
+// (http://127.0.0.1:<port>/), optionally followed by one '#' fragment over the
+// URLSearchParams alphabet - letters, digits, = & . _ ~ + * - and percent-encoded triplets
+// (% plus two hex digits, either case) for everything URLSearchParams escaped, '+' included
+// as the space it encodes. Exported for its test alone; a test never opens a browser.
+// Refused: a foreign host or scheme, more than the single '/' path, a naked '%' (cmd
+// expands %VAR% before escapeForCmd runs, so %COMSPEC% in a fragment is an injection
+// attempt, not text), and a partial percent triplet like %2 or %zz.
+const browserUrlPattern = /^http:\/\/127\.0\.0\.1:\d+\/(?:#(?:[A-Za-z0-9=&._~+*-]|%[0-9A-Fa-f]{2})*)?$/;
+
+export function browserUrlIsLegal(url) {
+    return typeof url === 'string' && browserUrlPattern.test(url);
 }
 
 // ===========================================================================
@@ -197,7 +222,7 @@ async function readStateFile(stateFile) {
         return null;
     }
     if (state === null || typeof state !== 'object') return null;
-    if (!Number.isInteger(state.port) || state.port <= 0) return null;
+    if (!Number.isInteger(state.port) || state.port <= 0 || state.port > 65535) return null;
     if (typeof state.token !== 'string' || state.token === '') return null;
     return state;
 }
@@ -231,6 +256,9 @@ async function openFile(server, resolved, fetchImpl) {
                 'x-designer-token': server.token,
             },
             body: JSON.stringify({ path: resolved }),
+            // The server answers when it answers; a launcher that waits forever on a wedged
+            // server hangs the whole open. Ten seconds is far beyond every normal answer.
+            signal: AbortSignal.timeout(10000),
         });
     } catch (err) {
         throw Object.assign(

@@ -82,7 +82,9 @@ public static class H2mForeground {
                 [void][H2mForeground]::GetWindowThreadProcessId($h, [ref]$procId)
                 $pn = ''
                 try { $pn = (Get-Process -Id $procId -ErrorAction Stop).ProcessName } catch { $pn = '?' }
-                $title = $sb.ToString() -replace '"', '""'
+                # A title with a newline would start a second CSV row inside the quoted
+                # field and tear the log apart; fold it into a space first.
+                $title = ($sb.ToString() -replace '[\r\n]+', ' ') -replace '"', '""'
                 $w.WriteLine(('{0:HH:mm:ss.fff},{1},{2},{3},"{4}"' -f (Get-Date), $h, $procId, $pn, $title))
                 $w.Flush()
                 $prev = $h
@@ -100,20 +102,30 @@ public static class H2mForeground {
     }
 }
 
-# the command is released only when the poller has logged its first line
-$deadline = (Get-Date).AddSeconds($ReadyTimeoutSec)
-while (-not (Test-Path -LiteralPath $ready)) {
-    if ((Get-Date) -gt $deadline) {
-        New-Item -ItemType File -Path $stop | Out-Null
-        throw "the focus poller did not become ready within $ReadyTimeoutSec s; nothing was run"
-    }
-    Start-Sleep -Milliseconds 50
-}
-Start-Sleep -Milliseconds 300
-
+# The timing anchor exists from the start: a readiness failure reaches the post-finally
+# summary too, and a summary on an unset $t0 is a second error nobody asked for. The
+# post-readiness reset below re-anchors it so the measured duration is the command's own.
 $t0 = Get-Date
 $rc = 0
 try {
+    # the command is released only when the poller has logged its first line. The wait sits
+    # INSIDE the try so a timeout still runs the finally - the poller job is stopped and
+    # drained and the flag files are removed instead of leaking. A poller job that died or
+    # finished without writing its ready flag fails fast: waiting out the whole budget for
+    # a job that can never become ready serves nothing.
+    $deadline = (Get-Date).AddSeconds($ReadyTimeoutSec)
+    while (-not (Test-Path -LiteralPath $ready)) {
+        if ($job.State -in 'Failed', 'Stopped', 'Completed') {
+            throw "the focus poller stopped unexpectedly ($($job.State)); nothing was run"
+        }
+        if ((Get-Date) -gt $deadline) {
+            New-Item -ItemType File -Path $stop | Out-Null
+            throw "the focus poller did not become ready within $ReadyTimeoutSec s; nothing was run"
+        }
+        Start-Sleep -Milliseconds 50
+    }
+    Start-Sleep -Milliseconds 300
+    $t0 = Get-Date
     # the remaining tokens ('-Mock', 'B') become the command's arguments, split in two by what
     # they are: a leading '-' starts a NAMED parameter (collected with its value, or $true
     # alone) unless the token is a negative number ('-40' is a value), and everything else is
@@ -138,13 +150,19 @@ try {
             $positional += $tokens[$i]
         }
     }
+    # A native command answers through $LASTEXITCODE; a command that never ran one - a
+    # cmdlet or script only - leaves it stale or null, and a stale code from an earlier
+    # step must not pose as this command's exit code.
+    $global:LASTEXITCODE = 0
     & $Command @named @positional
-    $rc = $LASTEXITCODE
+    $rc = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }
 } catch {
     Write-Host ("COMMAND FAILED: " + $_.Exception.Message)
     $rc = 1
 } finally {
-    New-Item -ItemType File -Path $stop | Out-Null
+    # -Force: the timeout path may already have raised the stop flag, and a second New-Item
+    # must not throw its way out of this finally - the job below still needs stopping.
+    New-Item -ItemType File -Path $stop -Force | Out-Null
     Wait-Job $job -Timeout 30 | Out-Null
     Write-Host ("poller job state at the end: " + $job.State)
     Receive-Job $job
