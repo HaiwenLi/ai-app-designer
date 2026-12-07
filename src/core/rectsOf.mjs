@@ -72,6 +72,27 @@ import { codePartOf, splitTopLevel, stringStep, withoutSemicolon } from './matla
  *
  * See also controlRects, positionOf, solveGrid, sizeList, METRICS, parseComponents.
  */
+// ===========================================================================
+// Whether CONTROL sits in an unknown subtree: it is an 'unknown' control itself, or its
+// parent chain reaches one. BYNAME is the Map of the model's controls by name. The walk
+// carries a seen-set, so an ordinary parent cycle stops at false and a cycle through an
+// unknown stops at true; a parent no control names stops at false. This one predicate is
+// the unknown-subtree gate for both the rectangle rows and the session layout (ruling Q4).
+export function inUnknownSubtree(control, byName) {
+    let current = control;
+    const seen = new Set();
+    while (current !== null && typeof current === 'object') {
+        if (typeof current.name !== 'string' || seen.has(current.name)) return false;
+        seen.add(current.name);
+        if (current.type === 'unknown') return true;
+        if (typeof current.parent !== 'string' || current.parent === '') return false;
+        const parent = byName instanceof Map ? byName.get(current.parent) : undefined;
+        if (parent === undefined) return false;
+        current = parent;
+    }
+    return false;
+}
+
 export function rectsOf(model, cells = null) {
     if (model === null || typeof model !== 'object' || !Array.isArray(model.controls)) {
         throw Object.assign(new Error('rectsOf needs the model parseComponents returned.'),
@@ -98,9 +119,10 @@ export function rectsOf(model, cells = null) {
     const deferredGrids = [];
     for (const control of controls) {
         if (control.type === 'uifigure') continue;
-        // a factory-created unknown-type control is never drawn: no row, so no rect, so the
-        // canvas and the placement skip it (the factory-RHS slice, ruling Q3)
-        if (control.type === 'unknown') continue;
+        // a factory-created unknown-type control, and every control beneath one, is never
+        // drawn: no row, so no rect, so the canvas and the placement skip the whole subtree
+        // (the factory-RHS slice, rulings Q3 and Q4)
+        if (inUnknownSubtree(control, byName)) continue;
 
         if (control.gridPlaced || control.autoPlaced === true) {
             // A control its grid places - by its literal Layout, or auto into the next free

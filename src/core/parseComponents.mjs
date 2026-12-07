@@ -850,19 +850,31 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
     }
 
     // --- a factory-RHS creation ---------------------------------------------------
-    // app.X = app.m(...), where m names a METHOD of the class: the app-bound assignment
-    // hands its name to something the tool cannot type. The tool owns the NAME without
-    // claiming the TYPE: X becomes a control of type 'unknown' - name-resolvable,
-    // prop-bindable, never drawn, never measured, never laid out. The boundary is the
-    // model's own methods list: a call to a name that is not a class method is never a
-    // factory creation and falls through, exactly as at base. The parent resolves to an
-    // app property or a tracked local when it can and stays '' when it cannot - the
-    // control is owned either way (the name is the fact, the parent a claim); a local
-    // target stays 'statement' too (the local factory creations are not this shape).
+    // app.X = app.m(...) or x = app.m(...), where m names a METHOD of the class: the
+    // assignment hands its name to something the tool cannot type. The tool owns the NAME
+    // without claiming the TYPE: the target becomes a control of type 'unknown' -
+    // name-resolvable, prop-bindable, never drawn, never measured, never laid out. The
+    // boundary is the model's own methods list: a call to a name that is not a class method
+    // is never a factory creation and falls through, exactly as at base. The parent resolves
+    // to an app property or a tracked local when it can and stays '' when it cannot - the
+    // control is owned either way (the name is the fact, the parent a claim). The app-bound
+    // form takes app.X's own name; the local form takes the variable's next synthetic name
+    // through syntheticNameOf and advances the local map, so a later property of the
+    // variable binds to the latest creation (a variable named root is never tracked - '$root'
+    // is the name of the rects' root row). A nested factory call stays the block contract's
+    // unowned 'nested' entry, exactly as at base.
     const factory = /^app\.([A-Za-z][A-Za-z0-9_]*)\s*\(/.exec(rhs);
     if (factory !== null && methodNames.has(factory[1])) {
         const target = /^app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(lhs);
-        if (target !== null) {
+        const localTarget = target === null && topLevel && lhs !== 'root'
+            ? /^([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(lhs)
+            : null;
+        if (target !== null || localTarget !== null) {
+            // the arm answers single statements only: a demoted multi-statement line falls
+            // back here classified as a whole, and its factory-shaped first part must not
+            // own the line while an unownable neighbor rides along - the all-or-nothing
+            // rule keeps such a line ONE unowned entry (ruling Q2)
+            if (splitStatements(raw).length > 1) return rec;
             const args = callArguments(rhs);
             let parentName = '';
             if (args.length > 0) {
@@ -874,9 +886,9 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
                 }
             }
             // A factory creation with a parent that resolves to nothing - a bare untracked
-            // variable, any expression - still owns the app-bound NAME (the ruling's truth
-            // is the shape, not the parent's resolution; e.g. a parent held by a local the
-            // tool does not track). The parent answers '' then: the control is never drawn,
+            // variable, any expression - still owns the NAME (the ruling's truth is the
+            // shape, not the parent's resolution; e.g. a parent held by a local the tool
+            // does not track). The parent answers '' then: the control is never drawn,
             // measured or laid out, so nothing reads the empty parent.
             if (!topLevel) {
                 rec.unownedKind = 'nested';
@@ -884,7 +896,12 @@ function classifyStatement(stmt, topLevel, locals, methodNames) {
                 return rec;
             }
             rec.kind = 'creation';
-            rec.name = target[1];
+            if (localTarget !== null) {
+                rec.name = syntheticNameOf(localTarget[1], locals);
+                rec.localVar = localTarget[1];
+            } else {
+                rec.name = target[1];
+            }
             rec.type = 'unknown';
             rec.parent = parentName;
             return rec;

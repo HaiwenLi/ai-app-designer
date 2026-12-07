@@ -3,7 +3,7 @@
 // of the tabs the owner has picked, and the session's grid solve - and touches no session
 // state and no DOM. session.mjs imports layoutOf and emptyLayout, and solveOf (which stays
 // beside the session's state) imports gridParamsOf.
-import { rectsOf, positionOf, literalOf, numberPropOf, paddingEdgesOf, sizeList, assignedValueText } from '../core/rectsOf.mjs';
+import { rectsOf, positionOf, literalOf, numberPropOf, paddingEdgesOf, sizeList, assignedValueText, inUnknownSubtree } from '../core/rectsOf.mjs';
 import { controlRects } from '../core/controlRects.mjs';
 import { METRICS } from '../core/metrics.mjs';
 
@@ -29,6 +29,9 @@ export function layoutOf(model, shown, solve) {
     const byControl = new Map(model.controls.map((control) => [control.name, control]));
     for (const grid of model.controls) {
         if (grid.type !== 'uigridlayout') continue;
+        // a grid in an unknown subtree speaks nothing and takes no answer - not even a
+        // failed one names it (the factory-RHS slice, ruling Q4)
+        if (inUnknownSubtree(grid, byControl)) continue;
         const answer = answers.get(grid.name);
         if (answer === undefined) continue;          // no row, or no measurer: not solved here
         if (answer.failed === true) {
@@ -109,9 +112,10 @@ export function layoutOf(model, shown, solve) {
 
     for (const control of model.controls) {
         if (control.type === 'uifigure') continue;
-        // a factory-created unknown-type control is never laid out: no rect, no diagnostics -
-        // the layout skips it unheard (the factory-RHS slice, ruling Q3)
-        if (control.type === 'unknown') continue;
+        // a factory-created unknown-type control, and every control beneath one, is never
+        // laid out: no rect, no diagnostics - the layout skips the whole subtree unheard
+        // (the factory-RHS slice, rulings Q3 and Q4)
+        if (inUnknownSubtree(control, byControl)) continue;
         const parentIsRoot = control.parent === '' || control.parent === figure.name;
         const parentHasRect = parentIsRoot || hasRect(control.parent);
 
