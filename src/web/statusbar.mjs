@@ -207,7 +207,9 @@ function showFieldError(input, message, doc) {
     note.style.color = '#a33';
     note.style.fontSize = 'var(--fs9)';
     note.textContent = message;
-    host.append(note);
+    const pv = host.classList.contains('arow') ? host.querySelector('.pv') : null;
+    if (pv !== null) note.style.flexBasis = '100%';
+    (pv ?? host).append(note);
 }
 
 export function clearFieldError(input) {

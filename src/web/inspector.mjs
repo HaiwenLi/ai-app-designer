@@ -416,7 +416,7 @@ function appendRow(parent, control, row, model, controlName, session, autoCell, 
         }
     } else if (!assigned) {
         pv.append(readOnlyNote('未设置', '文件没有对应行，无法在此编辑'));
-    } else if (!row.editable) {
+    } else if (!row.editable || readOnly) {
         const note = control.type === 'uifigure' && row.name === 'Position'
             ? '应用窗口的位置由文件决定，画布大小由此处显示'
             : reasonToChinese(row.readOnlyReason || reason);
@@ -574,7 +574,7 @@ function enumEditor(controlName, row, valueText, session, pv, closers = null) {
             kind: 'setProperty',
             control: controlName,
             prop: row.name,
-            value: `'${value}'`,
+            value: quoteMatlab(value, delimiterOf(valueText)),
         });
         if (answer.ok === true) {
             wrap.dataset.inspValue = value;
@@ -680,7 +680,9 @@ function showFieldError(el, message) {
         const old = row.querySelector('.inote.err');
         if (old !== null) old.remove();
         note.classList.add('err');
-        row.append(note);
+        note.style.flexBasis = '100%';
+        const pv = row.querySelector('.pv');
+        (pv ?? row).append(note);
     }
 }
 
@@ -704,6 +706,12 @@ function rowState(control, row, model, autoCell) {
         const props = control.props.filter((p) => p.name === layoutProp);
         if (props.length > 0) {
             return { valueText: props[props.length - 1].valueText, assigned: true, readOnly: false, reason: '' };
+        }
+        const arg = Array.isArray(control.args)
+            ? [...control.args].reverse().find((a) => a.paired && a.name === layoutProp)
+            : undefined;
+        if (arg !== undefined) {
+            return { valueText: arg.valueText, assigned: true, readOnly: true, reason: arg.derived ? '此属性由工厂方法派生' : '' };
         }
         return { valueText: '', assigned: false, readOnly: true, reason: '' };
     }

@@ -504,8 +504,17 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
         const delta = recordedDelta(ended, point, snapOptions());
         if (delta[0] === 0 && delta[1] === 0) return;
 
+        const movableNames = new Set(ended.movable.map((item) => item.name));
         const edits = [];
         for (const item of ended.movable) {
+            let ancestorSelected = false;
+            for (const other of movableNames) {
+                if (other !== item.name && chainHolds(view.controls, item.name, other)) {
+                    ancestorSelected = true;
+                    break;
+                }
+            }
+            if (ancestorSelected) continue;
             edits.push({
                 kind: 'setPosition',
                 control: item.name,
@@ -651,8 +660,17 @@ export function bindGestures(root, session, { snapOn = () => true, gridOn = () =
 
         const clamped = clampDelta(table.rows, names, delta);
         if (clamped[0] === 0 && clamped[1] === 0) return;
+        const nameSet = new Set(names);
         const edits = [];
         for (const name of names) {
+            let ancestorSelected = false;
+            for (const other of nameSet) {
+                if (other !== name && chainHolds(view.controls, name, other)) {
+                    ancestorSelected = true;
+                    break;
+                }
+            }
+            if (ancestorSelected) continue;
             edits.push({
                 kind: 'setPosition',
                 control: name,
@@ -924,6 +942,10 @@ export function refusalFor(controls) {
     const auto = controls.find((control) => control.autoPlaced === true);
     if (auto !== undefined) return `控件 ${auto.name} 由 MATLAB 自动放置，位置不能在此修改`;
     if (controls.some((control) => control.gridPlaced === true)) return '此控件由网格布局放置';
+    const factoryInner = controls.find((control) => control.name.startsWith('$factory@'));
+    if (factoryInner !== undefined) return `工厂方法内部控件 ${factoryInner.name} 仅作显示，不能拖动`;
+    const localCtl = controls.find((control) => control.name.startsWith('$'));
+    if (localCtl !== undefined) return `局部容器 ${localCtl.name} 不能拖动`;
     return '此控件没有 Position 行，不能拖动';
 }
 
@@ -1101,6 +1123,8 @@ export function structuralRefusalZh(reason) {
     if (hit !== null) return `${hit[1]} 是应用根，不能移入其他容器`;
     hit = reason.match(/the parent (\S+) is not a container/);
     if (hit !== null) return `父控件 ${hit[1]} 不是按像素放置子控件的容器`;
+    hit = reason.match(/the property (\S+) of (\S+) is derived from factory method (\S+)/);
+    if (hit !== null) return `控件 ${hit[2]} 的属性 ${hit[1]} 由工厂方法 ${hit[3]} 派生，不能直接修改`;
     if (reason.includes('the operation was not applied')) return '操作未能应用';
     return reason;
 }

@@ -179,8 +179,8 @@ body{font-family:var(--font);font-size:var(--fs);color:var(--ink);
 .arow.attr{min-height:26px;display:flex;align-items:center;padding:0 10px 0 12px;border-bottom:1px solid #f0f0f0;gap:8px}
 .arow.attr .pl{width:96px;flex:none}
 .arow.attr .pv{flex:1;min-width:0;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-.arow.attr .ro{flex:none;white-space:nowrap}
-.arow.attr .pv > .ro:only-child{flex:1;min-width:0;overflow-wrap:anywhere}
+.arow.attr .ro{flex:0 1 auto;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.arow.attr .pv > .ro:only-child{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}
 .arow.attr .inote{flex:1;min-width:0;overflow-wrap:anywhere}
 .pf,.pdd{height:20px;font-size:var(--fs9);flex:1;min-width:0}
 .pdd{line-height:18px}

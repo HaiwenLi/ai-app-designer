@@ -107,12 +107,15 @@ export function bindReload({
         }
     }
 
+    let statInFlight = false;
+
     async function pollOnce() {
-        if (busy || isDialogLive() || session.opened === null
+        if (busy || statInFlight || isDialogLive() || session.opened === null
                 || (typeof document !== 'undefined' && document.hidden)) {
             return;
         }
         const openedId = session.opened.id;
+        statInFlight = true;
         try {
             const stat = await client.stat(openedId);
             if (session.opened === null || session.opened.id !== openedId) return;
@@ -123,6 +126,8 @@ export function bindReload({
             setReloadDiagnostics([describe(err)]);
             setStatus(describe(err));
             render();
+        } finally {
+            statInFlight = false;
         }
     }
 

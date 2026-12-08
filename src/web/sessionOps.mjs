@@ -202,6 +202,13 @@ function draftOf(ctx, control) {
 function foldIntoDraft(ctx, op, edit, prop) {
     const key = pendingKeyOf(op);
     if (edit.kind === 'setPosition') {
+        if (op.components[0]?.name !== edit.control) {
+            return {
+                ok: false,
+                why: `the control ${edit.control} is a child of a compound draft, so its Position cannot be edited`,
+                change: null,
+            };
+        }
         if (!Array.isArray(edit.value) || edit.value.length !== 4
                 || !edit.value.every((value) => typeof value === 'number' && Number.isFinite(value))) {
             return {
@@ -711,7 +718,7 @@ export function applyReparentControl(ctx, edit) {
 
     // THE DRAFT FOLD (design 7.4): the draft's parent and position change in place
     const draft = draftOf(ctx, name);
-    if (draft !== null) return foldReparentIntoDraft(ctx, draft, parent);
+    if (draft !== null) return foldReparentIntoDraft(ctx, draft, parent, edit.name);
 
     const [op, reason] = makeReparentControl(ctx.opened().model, name, parent);
     if (op === null) return { ok: false, why: reason, change: null };
@@ -801,7 +808,14 @@ function commitReparentOps(ctx, opKey, recordKey, op, record) {
 // position change in place, the position re-expressed into the new parent's drawable
 // frame - the same frames the rebase of a placed control reads. Not undoable, like the
 // structural op it stands for.
-function foldReparentIntoDraft(ctx, draft, parent) {
+function foldReparentIntoDraft(ctx, draft, parent, name = draft.components[0]?.name) {
+    if (draft.components[0]?.name !== name) {
+        return {
+            ok: false,
+            why: `the control ${name} is a child of a compound draft, so it cannot be reparented`,
+            change: null,
+        };
+    }
     if (parent !== '' && !ctx.opened().model.controls.some((entry) => entry.name === parent)) {
         return {
             ok: false,
@@ -826,7 +840,10 @@ function foldReparentIntoDraft(ctx, draft, parent) {
         }
     }
     const ownParent = draft.parent === '$root' ? '' : draft.parent;
-    const [oldX, oldY] = originOfParent(ctx.opened().model, ownParent);
+    const oldModel = ownParent !== '' && !ctx.opened().model.controls.some((entry) => entry.name === ownParent)
+        ? ctx.current()
+        : ctx.opened().model;
+    const [oldX, oldY] = originOfParent(oldModel, ownParent);
     const [newX, newY] = originOfParent(ctx.opened().model, parent);
     ctx.pending.set(pendingKeyOf(draft), {
         ...draft,

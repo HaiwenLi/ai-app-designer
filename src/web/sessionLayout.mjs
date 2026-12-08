@@ -262,12 +262,14 @@ export function emptyLayout() {
 // assignment is not a literal places nothing, for nothing from the file is evaluated. A span
 // ([1 2]) is carried as it is.
 function gridChildrenOf(model, grid) {
+    const byControl = new Map(model.controls.map((control) => [control.name, control]));
     const capacity = gridCapacityOf(model, grid);
     const scan = autoCellsOf(model, grid, capacity.rows.length, capacity.columns.length);
     const byName = new Map(scan.cells.map((cell) => [cell.name, cell]));
     const children = [];
     for (const control of model.controls) {
         if (control.parent !== grid.name) continue;
+        if (inUnknownSubtree(control, byControl)) continue;
         if (control.autoPlaced === true) {
             const cell = byName.get(control.name);
             if (cell !== undefined) children.push(cell);
@@ -311,11 +313,13 @@ function gridCapacityOf(model, grid) {
 // ROWCOUNT is the final row count, the argument when nothing overflowed, greater when a
 // child overflowed.
 export function autoCellsOf(model, grid, rowCount, columnCount) {
+    const byControl = new Map(model.controls.map((control) => [control.name, control]));
     const cells = [];
     const occupied = new Set();              // the 0-based row:column cells the walk gave out
     let rows = rowCount;
     for (const control of model.controls) {
         if (control.parent !== grid.name) continue;
+        if (inUnknownSubtree(control, byControl)) continue;
         if (control.autoPlaced !== true) {
             // An explicit span: occupied only when the whole of it fits.
             const row = gridIndexOf(model, control, 'Layout.Row');

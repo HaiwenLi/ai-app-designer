@@ -581,7 +581,12 @@ export function createSession({ measure = null } = {}) {
                     return { ok: false, why: answer.why };
                 }
                 applied += 1;
-                if (answer.change !== null) changes.push(answer.change);
+                if (edit.kind === 'renameControl' || edit.kind === 'deleteControl'
+                        || edit.kind === 'reparentControl' || edit.kind === 'reorderControl') {
+                    changes.length = 0;
+                } else if (answer.change !== null) {
+                    changes.push(answer.change);
+                }
             }
             if (applied > 0) {
                 pushStep(changes);
@@ -790,6 +795,19 @@ export function createSession({ measure = null } = {}) {
                 source,
                 model,
             };
+            let hadDraftOrStructural = false;
+            for (const op of pending.values()) {
+                if (op !== null && typeof op === 'object' && (op.kind === 'addControl'
+                        || op.kind === 'renameControl' || op.kind === 'deleteControl'
+                        || op.kind === 'reparentControl' || op.kind === 'reorderControl')) {
+                    hadDraftOrStructural = true;
+                    break;
+                }
+            }
+            if (hadDraftOrStructural) {
+                undoStack.length = 0;
+                redoStack.length = 0;
+            }
             pending.clear();
             recordValues.clear();
             saveTime = clockOf(time);
