@@ -30,8 +30,13 @@
  * box the padding leaves - so a cell is the caller's arithmetic away, not this function's.
  *
  *   - A numeric size is exact.
- *   - 'fit' takes the greatest natural size among the children whose span includes that row
- *     or column (a row or column of 'fit' with no child is 0).
+ *   - 'fit' starts from the greatest natural size among the children that live in that
+ *     row or column alone; a child spanning several tracks on the axis then repairs the
+ *     one fit deficit left - what its tracks occupy, exact and fit sizes plus one
+ *     spacing per internal gap, short of its natural extent - in child order, sharing
+ *     a positive deficit equally and unrounded over the fit tracks of the span. A span
+ *     holding a '1x' track supplies the flexible extent and grows no fit track. A row
+ *     or column of 'fit' with no child at all is 0.
  *   - '1x' shares what is left - the content box less the padding at each edge, less the
  *     exact and fit sizes, less one spacing per pair of neighbours - equally, and the
  *     remainder no whole share absorbs goes to the last '1x' row or column. What is left
@@ -135,7 +140,9 @@ function firstBadSize(sizes, kind) {
 // ===========================================================================
 // The spans of the children, as [first, last] pairs of 1-based line numbers - one per child,
 // in the order the caller listed them - and the names to measure them by. A child the file
-// places out of range, or with an index that is not a number, spans nothing and measures not.
+// places with a malformed index, or whose span starts beyond the track count, spans nothing
+// and measures not. A span that starts in range but runs past the count is clipped to the
+// tracks the grid actually has when it is sized; placement still rejects an out-of-range span.
 function childSpansOf(children) {
     if (!Array.isArray(children)) return [];
     const spans = [];
@@ -165,8 +172,9 @@ function spanOf(value) {
 function linesOf(sizes, content, spacing, kind, spans, measure) {
     const count = sizes.length;
 
-    // The exact sizes stand; a fit line takes the greatest natural size of the children whose
-    // span reaches into it - one measure per child, reused over every line it spans.
+    // The exact sizes stand. A fit line starts from the children confined to that one track
+    // alone - the greatest natural size among them, or zero - and the multi-track spans then
+    // repair it below (one measure per child, reused over every line and axis it spans).
     const exact = new Array(count).fill(0);
     const fit = new Array(count).fill(0);
     let shares = 0;
@@ -176,11 +184,43 @@ function linesOf(sizes, content, spacing, kind, spans, measure) {
         else if (size === 'fit') {
             for (const span of spans) {
                 const line = span[kind === 'row' ? 'row' : 'column'];
-                if (line === null || line[0] > i + 1 || line[1] < i + 1) continue;
+                if (line === null || line[0] !== i + 1 || line[1] !== i + 1) continue;
                 const natural = naturalOf(span.name, kind, measure);
                 if (natural !== null && natural > fit[i]) fit[i] = natural;
             }
         } else shares += 1;                      // '1x'
+    }
+
+    // Each multi-track span in child order: what its tracks occupy now - the numeric and fit
+    // sizes plus one spacing per internal gap - less the child's natural extent, is its
+    // deficit. A span with a '1x' track supplies the flexible extent and grows no fit; a
+    // positive deficit otherwise splits equally, unrounded, over the fit tracks of the span.
+    // Earlier repairs stay in the sizes a later child sees, so overlapping spans are
+    // intentionally order-dependent.
+    for (const span of spans) {
+        const line = span[kind === 'row' ? 'row' : 'column'];
+        if (line === null || line[0] === line[1] || line[0] > count) continue;
+        const last = Math.min(line[1], count) - 1;
+        const first = line[0] - 1;
+        let fitTracks = 0;
+        let occupied = spacing * (last - first);
+        let flexible = false;
+        for (let i = first; i <= last; i += 1) {
+            if (sizes[i] === 'fit') {
+                fitTracks += 1;
+                occupied += fit[i];
+            } else if (sizes[i] === '1x') flexible = true;
+            else occupied += exact[i];
+        }
+        if (flexible || fitTracks === 0) continue;
+        const natural = naturalOf(span.name, kind, measure);
+        if (natural === null) continue;
+        const deficit = natural - occupied;
+        if (deficit <= 0) continue;
+        const growth = deficit / fitTracks;
+        for (let i = first; i <= last; i += 1) {
+            if (sizes[i] === 'fit') fit[i] += growth;
+        }
     }
 
     // What is left for the shares, after the exact and fit sizes and one spacing per pair of

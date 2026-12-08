@@ -236,8 +236,8 @@ test('one child spanning lines on both axes is measured once per solve', () => {
     });
     assert.equal(calls, 1, 'the memo holds the measurement for the whole solve');
     assert.equal(answer.approximate, true);
-    assert.deepEqual([answer.rows[0].height, answer.rows[1].height], [20, 20],
-        'each fit line takes the measured height');
+    assert.deepEqual([answer.rows[0].height, answer.rows[1].height], [10, 10],
+        'each fit line takes its equal share of the measured height');
 });
 
 test('null and malformed measurements keep their semantics', () => {
