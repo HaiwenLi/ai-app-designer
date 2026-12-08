@@ -172,6 +172,42 @@ test('at 1280x800 the panes keep their widths and the canvas shrinks', async (t)
     assert.ok(smallCanvas.h < largeCanvas.h, `${smallCanvas.h} !< ${largeCanvas.h}`);
 });
 
+test('inspector rows keep labels, values and notes inside their own boxes', async (t) => {
+    const tool = await startPlain();
+    t.after(() => tool.close());
+    await clickElement(tool, '[data-name="A"]');
+
+    const rows = await tool.page.evaluate(`(() => [...document.querySelectorAll('#inspector .arow.attr')]
+        .map((row) => {
+            const box = row.getBoundingClientRect();
+            const label = row.querySelector('.pl').getBoundingClientRect();
+            const value = row.querySelector('.pv').getBoundingClientRect();
+            const descendants = [...row.querySelectorAll('*')].map((el) => el.getBoundingClientRect());
+            return {
+                display: getComputedStyle(row).display,
+                top: box.top, bottom: box.bottom, right: box.right, height: box.height,
+                labelCenter: label.top + label.height / 2, labelRight: label.right,
+                valueCenter: value.top + value.height / 2, valueLeft: value.left,
+                contentBottom: Math.max(...descendants.map((rect) => rect.bottom)),
+                contentRight: Math.max(...descendants.map((rect) => rect.right)),
+            };
+        }))()`);
+    assert.ok(rows.length > 0, 'the selected control has property rows');
+    for (const [index, row] of rows.entries()) {
+        assert.equal(row.display, 'flex', `row ${index} lays its label and value out side by side`);
+        assert.ok(row.height >= 26, `row ${index} keeps the 26 px minimum`);
+        assert.ok(row.valueLeft >= row.labelRight, `row ${index} keeps the value after the label`);
+        assert.ok(Math.abs(row.labelCenter - row.valueCenter) <= 1,
+            `row ${index} centres the label and value in the same row`);
+        assert.ok(row.contentBottom <= row.bottom + 1,
+            `row ${index} contains its content vertically: ${JSON.stringify(row)}`);
+        assert.ok(row.contentRight <= row.right + 1,
+            `row ${index} contains its content horizontally: ${JSON.stringify(row)}`);
+        if (index > 0) assert.ok(row.top >= rows[index - 1].bottom - 1,
+            `row ${index} does not overlap the previous row`);
+    }
+});
+
 test('the two layer buttons are disabled', async (t) => {
     const tool = await startPlain();
     t.after(() => tool.close());
