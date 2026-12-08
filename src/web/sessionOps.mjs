@@ -909,10 +909,14 @@ function buildReparentFoldRecord(ctx, op, value, alreadyInNewFrame, sourceParent
         .map((prop) => prop.line));
     const openedText = ctx.opened().model.lines[line - 1];
     const pattern = positionLinePattern(op.name);
-    const expect = openedText.replace(pattern, `$1${positionText(rebased)}$2`);
-    if (expect === openedText) {
+    // A no-op rebase (the file's Position already stands in the new parent's frame) leaves
+    // the rewritten line equal to `openedText` - that is legal, not a missing Position
+    // line. Refuse only when the pattern does not match the line at all (absent or not of
+    // the shape the rewrite can hold).
+    if (!pattern.test(openedText)) {
         return { ok: false, why: `the control ${op.name} has no Position line` };
     }
+    const expect = openedText.replace(pattern, `$1${positionText(rebased)}$2`);
 
     let moved;
     if (alreadyInNewFrame) {

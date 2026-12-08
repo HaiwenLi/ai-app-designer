@@ -226,6 +226,43 @@ test('a semicolon-less Position still folds when the line stands (legal control)
     assert.equal(drag.ok, true, `the fold works today with the semicolon: ${drag.why}`);
 });
 
+// A no-op rebase: the rebase the reparent computes equals the Position the file already
+// holds, so the folded record's `expect` equals `openedText` - legal, not a missing line.
+
+const SAME_FRAME_APP = APP_LINES
+    .replace('        Panel\n        Btn', '        Panel\n        OtherPanel\n        Btn')
+    .replace('            app.Btn = uibutton(app.Panel);',
+        '            app.OtherPanel = uipanel(app.UIFigure);\n'
+        + '            app.OtherPanel.Position = [40 40 500 300];\n'
+        + '\n'
+        + '            app.Btn = uibutton(app.Panel);');
+
+test('a same-parent no-op rebase accepts a folded Position edit', async () => {
+    const session = openedSession();
+    assert.equal(session.reparentControl('Btn', 'Panel').ok, true);
+    const drag = session.applyEdit(
+        { kind: 'setPosition', control: 'Btn', value: [30, 30, 80, 22] });
+    assert.equal(drag.ok, true, drag.why);
+    assert.deepEqual([...session.pending.keys()], ['reparent:Btn', 'Btn:Position']);
+    const plan = await session.planSave(session.opened.sha256);
+    assert.equal(plan.ok, true, plan.problems.join('; '));
+    assert.match(Buffer.from(plan.bytes).toString('utf8'),
+        /app\.Btn\.Position = \[30 30 80 22\]/);
+});
+
+test('a different-parent no-op rebase accepts a folded Position edit', async () => {
+    const session = openedSession(SAME_FRAME_APP);
+    assert.equal(session.reparentControl('Btn', 'OtherPanel').ok, true);
+    const drag = session.applyEdit(
+        { kind: 'setPosition', control: 'Btn', value: [30, 30, 80, 22] });
+    assert.equal(drag.ok, true, drag.why);
+    const plan = await session.planSave(session.opened.sha256);
+    assert.equal(plan.ok, true, plan.problems.join('; '));
+    const text = Buffer.from(plan.bytes).toString('utf8');
+    assert.match(text, /app\.Btn = uibutton\(app\.OtherPanel\)/);
+    assert.match(text, /app\.Btn\.Position = \[30 30 80 22\]/);
+});
+
 // ===========================================================================
 // 25 - bindReload: the poll stands behind a busy ask or a live dialog, and after every
 // await of an old file's stat/read BOTH the success and the failure no-op once the opened
