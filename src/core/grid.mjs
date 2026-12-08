@@ -91,7 +91,9 @@ export function solveGrid(grid, measure) {
     const contentW = Math.max(0, width - edges[0] - edges[2]);
     const contentH = Math.max(0, height - edges[1] - edges[3]);
 
-    const spans = childSpansOf(grid?.children);
+    const spans = childSpansOf(grid?.children).filter((span) =>
+        (span.row === null || span.row[0] <= rows.length)
+        && (span.column === null || span.column[0] <= columns.length));
     // One measurement per child for the whole solve (M4b #15, design C4): a child spanning
     // several fit lines - or both axes - is measured once, and the memo answers what the
     // measurer answered, null and malformed values included, so the semantics stand.

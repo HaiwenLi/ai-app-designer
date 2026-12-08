@@ -286,7 +286,7 @@ export function makeAddControl(model, request) {
     // an internal factory parent refuses before the local check (the factory-DISPLAY
     // slice, ruling Q6, the add-child arm): a drop into a projected subtree plans nothing
     // and says the reserved identity's own sentence, never the local-container words
-    if (parentName !== '' && parentName !== '$root') {
+    if (parentName !== '' && parentName !== '$root' && Array.isArray(model?.controls)) {
         const parentControl = model.controls.find((entry) => entry.name === parentName);
         const internal = internalRefusalOf(parentName, parentControl);
         if (internal !== '') return refuse(internal);
@@ -758,26 +758,42 @@ function propertiesBlocks(lines) {
         const role = blockMarkerOf(lines[i]);
         commentDepth = blockStep(commentDepth, lines[i]);
         if (role !== 'none' || commentDepth > 0) continue;
-        const word = firstWordOf(lines[i]);
-        if (word === '') continue;
-        if (word === 'end') {
-            const top = stack.pop();
-            if (top !== undefined && top.kind === 'properties') {
-                top.endLine = i + 1;
-                blocks.push(top);
+        const code = codePartOf(lines[i]).trim();
+        if (code === '') continue;
+        const toks = tokensOf(code);
+        let paren = 0;
+        let sawKeyword = false;
+        for (let t = 0; t < toks.length; t += 1) {
+            const tok = toks[t];
+            if (tok === '(' || tok === '[' || tok === '{') paren += 1;
+            else if (tok === ')' || tok === ']' || tok === '}') paren = Math.max(0, paren - 1);
+            else if (paren === 0) {
+                const prev = t > 0 ? toks[t - 1] : '';
+                if (tok === 'end' && prev !== '.' && prev !== '@') {
+                    sawKeyword = true;
+                    const top = stack.pop();
+                    if (top !== undefined && top.kind === 'properties') {
+                        top.endLine = i + 1;
+                        blocks.push(top);
+                    }
+                } else if (isBlockOpener(tok) && prev !== '.' && prev !== '@') {
+                    const isSection = tok === 'properties' || tok === 'methods'
+                        || tok === 'events' || tok === 'enumeration';
+                    if (!isSection || (t === 0 && stack.length === 1)) {
+                        sawKeyword = true;
+                        stack.push(tok === 'properties'
+                            ? { kind: 'properties', header: code, firstLine: i + 1, decls: [] }
+                            : { kind: tok });
+                    }
+                }
             }
-            continue;
         }
-        if (isBlockOpener(word)) {
-            stack.push(word === 'properties'
-                ? { kind: 'properties', header: codePartOf(lines[i]).trim(), firstLine: i + 1, decls: [] }
-                : { kind: word });
-            continue;
-        }
-        const top = stack[stack.length - 1];
-        if (top !== undefined && top.kind === 'properties') {
-            const decl = declarationOf(lines[i], i + 1);
-            if (decl !== null) top.decls.push(decl);
+        if (!sawKeyword) {
+            const top = stack[stack.length - 1];
+            if (top !== undefined && top.kind === 'properties') {
+                const decl = declarationOf(lines[i], i + 1);
+                if (decl !== null) top.decls.push(decl);
+            }
         }
     }
     return blocks;
@@ -902,10 +918,11 @@ function createComponentsSpan(lines) {
             if (tok === '(' || tok === '[' || tok === '{') paren += 1;
             else if (tok === ')' || tok === ']' || tok === '}') paren = Math.max(0, paren - 1);
             else if (paren === 0) {
-                if (tok === 'end' && (t === 0 || toks[t - 1] !== '.')) {
+                const prev = t > 0 ? toks[t - 1] : '';
+                if (tok === 'end' && prev !== '.' && prev !== '@') {
                     depth -= 1;
                     if (depth === 0) return { start: start + 1, end: i + 1 };
-                } else if (isBlockOpener(tok) && (t === 0 || toks[t - 1] !== '.')
+                } else if (isBlockOpener(tok) && prev !== '.' && prev !== '@'
                         && tok !== 'properties' && tok !== 'methods'
                         && tok !== 'events' && tok !== 'enumeration') {
                     depth += 1;
@@ -918,8 +935,12 @@ function createComponentsSpan(lines) {
 
 // The line `app.<Name>.Visible = 'on'` inside the span, or 0 when the span shows no figure.
 function showFigureLine(lines, first, last, figureName) {
-    for (let n = first; n <= last; n += 1) {
-        const show = SHOW_FIGURE.exec(lines[n - 1]);
+    let commentDepth = 0;
+    for (let n = 1; n <= last; n += 1) {
+        const role = blockMarkerOf(lines[n - 1]);
+        commentDepth = blockStep(commentDepth, lines[n - 1]);
+        if (n < first || role !== 'none' || commentDepth > 0) continue;
+        const show = SHOW_FIGURE.exec(codePartOf(lines[n - 1]));
         if (show !== null && show[1] === figureName) return n;
     }
     return 0;
@@ -937,8 +958,12 @@ function pickComponentsAnchor(lines, span) {
     let figureName = '';
     let figureLine = -1;
     let lastCreation = null;
-    for (let n = first; n <= last; n += 1) {
-        const hit = creation.exec(lines[n - 1]);
+    let commentDepth = 0;
+    for (let n = 1; n <= last; n += 1) {
+        const role = blockMarkerOf(lines[n - 1]);
+        commentDepth = blockStep(commentDepth, lines[n - 1]);
+        if (n < first || role !== 'none' || commentDepth > 0) continue;
+        const hit = creation.exec(codePartOf(lines[n - 1]));
         if (hit === null) continue;
         if (hit[2] === 'uifigure') {
             if (figureLine < 0) {

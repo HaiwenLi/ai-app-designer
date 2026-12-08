@@ -308,7 +308,7 @@ export function isSizeListProp(propName, valueText) {
 // it. The op anchors on the creation line and rewrites it with the indent, the head, the
 // other arguments and the terminator kept; only the one value's bytes change.
 function spliceCreationPair(model, control, propName, valueText) {
-    const argIndex = control.args.findIndex((arg) => arg.paired && arg.name === propName &&
+    const argIndex = control.args.findLastIndex((arg) => arg.paired && arg.name === propName &&
         (arg.isLiteral === true || isSizeListProp(propName, arg.valueText)));
     if (argIndex < 0) return null;
     const expect = model.lines[control.createLine - 1];

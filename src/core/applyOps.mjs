@@ -7,7 +7,7 @@ import {
 import { positionText } from './makeOp.mjs';
 import { isAnonymousName, internalRefusalOf, isFactoryInternalName } from './anonymousControls.mjs';
 import { spansInLines, solelyBoundMethods, blockGroupInLines } from './opsSpans.mjs';
-import { codeOutsideStrings, replaceInCode, isBlankLine, isCommentLine } from './matlabLex.mjs';
+import { blockMarkerOf, blockStep, codeOutsideStrings, codePartOf, replaceInCode, isBlankLine, isCommentLine } from './matlabLex.mjs';
 
 // ===========================================================================
 // TEXT with every character a regular expression reads specially escaped - the copy of
@@ -593,6 +593,12 @@ export function applyOps(model, ops) {
                             + 'so the whole operation is skipped');
                     break;
                 }
+                if (control.type === 'unknown' || control.factory !== undefined) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the control ${op.name} is created by a call the tool does not own, `
+                            + 'so it cannot be reparented');
+                    break;
+                }
                 const found = spansInLines(lines, op.name);
                 if (found.createLineCount !== 1 || found.blockStart === 0) {
                     noteSkip(skipped, applied, i + 1,
@@ -1072,10 +1078,30 @@ function factoryInternalTargetOf(op) {
 function descendantCycleInLines(lines, name, parent) {
     if (parent === '' || parent === '$root') return false;
     const parentOf = new Map();
-    const creation = /^\s*app\.([A-Za-z]\w*)\s*=\s*[A-Za-z]\w*\s*\(\s*app\.([A-Za-z]\w*)/;
+    const creation = /^\s*app\.([A-Za-z]\w*)\s*=\s*ui[A-Za-z]\w*\s*\(\s*app\.([A-Za-z]\w*)/;
+    let commentDepth = 0;
+    let inCreate = false;
+    let fnDepth = 0;
     for (const line of lines) {
-        const hit = creation.exec(line);
+        const role = blockMarkerOf(line);
+        commentDepth = blockStep(commentDepth, line);
+        if (role !== 'none' || commentDepth > 0) continue;
+        const code = codePartOf(line);
+        if (!inCreate) {
+            if (/^\s*function\s+createComponents\s*\(/.test(code)) {
+                inCreate = true;
+                fnDepth = 1;
+            }
+            continue;
+        }
+        const hit = creation.exec(code);
         if (hit !== null && !parentOf.has(hit[1])) parentOf.set(hit[1], hit[2]);
+        if (/^\s*end\b/.test(code)) {
+            fnDepth -= 1;
+            if (fnDepth <= 0) break;
+        } else if (/^\s*(?:if|for|parfor|while|switch|try|spmd)\b/.test(code) && !/\bend\b/.test(code)) {
+            fnDepth += 1;
+        }
     }
     let row = parent;
     const seen = new Set();

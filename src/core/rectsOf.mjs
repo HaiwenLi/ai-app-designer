@@ -517,7 +517,7 @@ export function sizeList(model, control, name) {
     if (best === null) return null;
     if (best.valueText !== undefined) {
         const text = best.valueText.trim();
-        if (text.startsWith('{')) return cellSizes(text);
+        if (text.startsWith('{')) return isSingleOuterCell(text) ? cellSizes(text) : [null];
         // the ruled literal replication reads here too, so a direct creation pair and an
         // unowned assignment of repmat answer the same list the equivalent cell would
         const replicated = sizeListLiteral(text);
@@ -586,6 +586,34 @@ export function assignedValueText(text, controlName, name) {
 // the start of a string - ruling 5's alignment, which makes {a', 'b'} two parts (a' the
 // transpose, 'b' the string) where the old local scan read any quote as a string opener and
 // answered one.
+function isSingleOuterCell(trimmed) {
+    if (typeof trimmed !== 'string' || trimmed.length < 2
+            || trimmed[0] !== '{' || trimmed[trimmed.length - 1] !== '}') {
+        return false;
+    }
+    let depth = 0;
+    let inString = false;
+    let close = -1;
+    for (let k = 0; k < trimmed.length; ) {
+        const [next, inStringNow, quoted] = stringStep(trimmed, k, inString);
+        if (quoted) {
+            k = next;
+            inString = inStringNow;
+            continue;
+        }
+        if (trimmed[k] === '{') depth += 1;
+        else if (trimmed[k] === '}') {
+            depth -= 1;
+            if (depth === 0) {
+                close = k;
+                break;
+            }
+        }
+        k += 1;
+    }
+    return close === trimmed.length - 1;
+}
+
 function cellSizes(text) {
     const inner = text.slice(1, text.lastIndexOf('}'));
     const parts = splitTopLevel(inner);
@@ -706,7 +734,7 @@ function replicatedSizes(trimmed) {
         : null;
     if (count === null || !Number.isInteger(count) || count < 1) return null;
     const cell = parts[0].trim();
-    if (cell === '' || cell[0] !== '{') return null;
+    if (!isSingleOuterCell(cell)) return null;
     const sizes = cellSizes(cell);
     if (sizes.length !== 1) return null;
     const size = sizes[0];

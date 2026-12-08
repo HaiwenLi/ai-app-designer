@@ -392,10 +392,11 @@ function createComponentsSpan(lines) {
             if (tok === '(' || tok === '[' || tok === '{') paren += 1;
             else if (tok === ')' || tok === ']' || tok === '}') paren = Math.max(0, paren - 1);
             else if (paren === 0) {
-                if (tok === 'end' && (t === 0 || toks[t - 1] !== '.')) {
+                const prev = t > 0 ? toks[t - 1] : '';
+                if (tok === 'end' && prev !== '.' && prev !== '@') {
                     depth -= 1;
                     if (depth === 0) return { start: start + 1, end: i + 1 };
-                } else if (isBlockOpener(tok) && (t === 0 || toks[t - 1] !== '.')
+                } else if (isBlockOpener(tok) && prev !== '.' && prev !== '@'
                         && tok !== 'properties' && tok !== 'methods'
                         && tok !== 'events' && tok !== 'enumeration') {
                     depth += 1;
@@ -414,7 +415,7 @@ function ownedStatementOf(statement, name) {
     const n = escapeRegExpText(name);
     if (new RegExp(`^app\\.${n}[ \\t]*=[ \\t]*[^=]`).test(statement)) return true;
     if (new RegExp(`^app\\.${n}[ \\t]*\\.`).test(statement)) return true;
-    return new RegExp(`^[A-Za-z]\\w*\\([ \\t]*app\\.${n}[ \\t]*[,)]`).test(statement);
+    return new RegExp(`^(?:title|xlabel|ylabel|zlabel)[ \\t]*\\([ \\t]*app\\.${n}[ \\t]*[,)]`).test(statement);
 }
 
 // ===========================================================================

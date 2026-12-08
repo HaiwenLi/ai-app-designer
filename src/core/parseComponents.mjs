@@ -348,10 +348,12 @@ export function parseComponents(src) {
         // a derived creation argument (the factory-DISPLAY slice, ruling Q3) carries the
         // placement at the call line: it fills the cell only where no real property stands,
         // so a real later assignment keeps winning exactly as the effective-assignment rule goes
+        const hasPropRow = !Number.isNaN(row);
+        const hasPropCol = !Number.isNaN(column);
         for (const arg of Array.isArray(control.args) ? control.args : []) {
             if (arg.paired !== true || arg.derived !== true || !arg.isLiteral) continue;
-            if (arg.name === 'Layout.Row' && Number.isNaN(row)) row = gridNumber(arg);
-            else if (arg.name === 'Layout.Column' && Number.isNaN(column)) column = gridNumber(arg);
+            if (arg.name === 'Layout.Row' && !hasPropRow) row = gridNumber(arg);
+            else if (arg.name === 'Layout.Column' && !hasPropCol) column = gridNumber(arg);
         }
         control.row = row;
         control.column = column;

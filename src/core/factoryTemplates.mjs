@@ -25,7 +25,7 @@
 // helpers, so no import cycle can form.
 import { literalInfo } from './literalInfo.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
-import { lastSignificant, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
+import { lastSignificant, splitStatements, splitTopLevel, stringStep, withoutSemicolon } from './matlabLex.mjs';
 
 /**
  * TEMPLATES = factoryTemplatesOf(STMTS, METHODINFO) answers the map from a supported method's
@@ -122,7 +122,10 @@ export function instantiateFactory(template, actualArgs, context) {
                 const text = values[pair.index];
                 if (text === null) return null;
                 const literal = literalValueOf(pair.name, text);
-                if (literal === null) return null;
+                if (literal === null) {
+                    if (!isAffecting(pair.name)) continue;
+                    return null;
+                }
                 record = {
                     name: pair.name,
                     valueText: text,
@@ -134,13 +137,21 @@ export function instantiateFactory(template, actualArgs, context) {
                 // `RowHeight = {h}` form, answered as the cell the call actually passes
                 const members = [];
                 const texts = [];
+                let nonLiteral = false;
                 for (const member of pair.members) {
                     const text = member.kind === 'input' ? values[member.index] : member.text;
                     if (text === null) return null;
                     const trimmed = text.trim();
-                    if (!literalInfo(trimmed).isLiteral) return null;
+                    if (!literalInfo(trimmed).isLiteral) {
+                        nonLiteral = true;
+                        break;
+                    }
                     members.push(literalInfo(trimmed).value);
                     texts.push(trimmed);
+                }
+                if (nonLiteral) {
+                    if (!isAffecting(pair.name)) continue;
+                    return null;
                 }
                 if (members.length === 0) return null;
                 record = {
@@ -201,13 +212,16 @@ function templateOf(stmts, info) {
     let outputCreated = false;
 
     for (const stmt of stmts) {
-        if (stmt.firstLine <= fn.firstLine || stmt.lastLine >= bodyEnd) continue;
+        if (stmt.firstLine <= fn.firstLine) continue;
+        if (stmt.lastLine === bodyEnd && stmt.code.trim() !== 'end') return null;
+        if (stmt.lastLine >= bodyEnd) continue;
         if (stmt.depthBefore !== bodyDepth) continue;
         if (stmt.opens > 0) {
             // the ONE supported block: a simple nargin default with a single assignment
             if (!defaultBlockOf(stmts, stmt, bodyDepth, inputs, template.defaults)) return null;
             continue;
         }
+        if (splitStatements(stmt.raw).length > 1) return null;
         const [lhs, rhs, has] = splitAssignmentOf(stmt.raw);
         if (!has) return null;               // an unassigned statement is never supported
         const bare = /^([A-Za-z][A-Za-z0-9_]*)$/.exec(lhs.trim());
@@ -292,7 +306,7 @@ function creationOf(rhs, line, local, output, vars) {
     const call = /^([A-Za-z][A-Za-z0-9_]*)\s*\(/.exec(rhs.trim());
     if (call === null || !call[1].startsWith('ui') || call[1] === 'uifigure') return null;
     const type = call[1];
-    const parts = callArgumentsOf(rhs);
+    const parts = callArgumentsOf(rhs, true);
     if (parts.length === 0) return null;
     const held = vars.get(local);
     if (held !== undefined && (held.input !== undefined || held.local !== undefined)) {
@@ -430,10 +444,35 @@ function withoutSemicolonLocal(text) {
 function cellCountOf(text) {
     const trimmed = text.trim();
     if (trimmed === '' || trimmed[0] !== '{' || trimmed[trimmed.length - 1] !== '}') return null;
+    let depth = 0;
+    let inString = false;
+    let close = -1;
+    for (let k = 0; k < trimmed.length; ) {
+        const [next, inStringNow, quoted] = stringStep(trimmed, k, inString);
+        if (quoted) {
+            k = next;
+            inString = inStringNow;
+            continue;
+        }
+        if (trimmed[k] === '{') depth += 1;
+        else if (trimmed[k] === '}') {
+            depth -= 1;
+            if (depth === 0) {
+                close = k;
+                break;
+            }
+        }
+        k += 1;
+    }
+    if (close !== trimmed.length - 1) return null;
+    const parts = splitTopLevel(trimmed.slice(1, -1));
     let count = 0;
-    for (const part of splitTopLevel(trimmed.slice(1, -1))) {
-        const member = part.trim();
-        if (member === '') continue;
+    for (let i = 0; i < parts.length; i += 1) {
+        const member = parts[i].trim();
+        if (member === '') {
+            if (i < parts.length - 1) return null;
+            continue;
+        }
         if (!literalInfo(member).isLiteral) return null;
         count += 1;
     }
@@ -478,13 +517,13 @@ function sizeSpecOf(text) {
 // The arguments of the call that TEXT holds, split at the commas that are not inside
 // brackets and not inside a string. A pure copy of the classifier's own argument split:
 // parseComponents keeps its reader private, and this module must never import it.
-function callArgumentsOf(text) {
+function callArgumentsOf(text, strict = false) {
     const open = text.indexOf('(');
     if (open < 0) return [];
     const n = text.length;
     let depth = 0;
     let inString = false;
-    let close = n - 1;
+    let close = -1;
     let k = open;
     while (k < n) {
         const [next, inStringNow, quoted] = stringStep(text, k, inString);
@@ -506,6 +545,7 @@ function callArgumentsOf(text) {
         k += 1;
     }
     if (close <= open) return [];
+    if (strict && withoutSemicolon(text.slice(close + 1).trim()) !== '') return [];
     return splitTopLevel(text.slice(open + 1, close));
 }
 
