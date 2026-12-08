@@ -296,6 +296,7 @@ export async function startServer({
         if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'dialog') return routeDialog(req, res, seg);
         if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'new') return routeNew(req, res, seg);
         if (isApi && req.method === 'POST' && seg.length === 2 && seg[1] === 'import') return routeImport(req, res, seg);
+        if (isApi) return notFound(res);
         return routeStatic(req, res, seg);
     }
 
@@ -459,11 +460,14 @@ export async function startServer({
         try {
             src = readAppSource(new Uint8Array(content), resolved);
         } catch (err) {
-            if (err.code === 'SourceNotUtf8') return sendJson(res, 415, { code: 'NotUtf8' });
-            return sendJson(res, 400, {
-                code: 'SourceHasSyntaxError',
-                line: Number.isInteger(err.line) ? err.line : undefined,
-            });
+            if (err?.code === 'SourceNotUtf8') return sendJson(res, 415, { code: 'NotUtf8' });
+            if (err?.code === 'SourceHasSyntaxError') {
+                return sendJson(res, 400, {
+                    code: 'SourceHasSyntaxError',
+                    line: Number.isInteger(err.line) ? err.line : undefined,
+                });
+            }
+            throw err;
         }
         // The base name must be the bytes' class name; the extension is checked without its
         // case, the way readOpened spells it, so a dialog answer of .M is not refused.
@@ -665,9 +669,15 @@ export async function startServer({
         });
         if (stateFile !== null) {
             try {
-                await fs.unlink(stateFile);
+                const raw = await fs.readFile(stateFile, 'utf8');
+                const current = JSON.parse(raw);
+                if (current && typeof current === 'object' && current.token === token) {
+                    await fs.unlink(stateFile);
+                }
             } catch (err) {
-                if (err === null || typeof err !== 'object' || err.code !== 'ENOENT') throw err;
+                if (err !== null && typeof err === 'object' && err.code !== 'ENOENT' && !(err instanceof SyntaxError)) {
+                    throw err;
+                }
             }
         }
     }
@@ -697,6 +707,7 @@ export async function refreshEntry(entry, opened, fingerprintFn = fingerprint) {
 // name; the decision lives in this helper so a future planner change cannot turn the
 // import's one write into a path traversal. Exported for its test alone.
 export function importTarget(mockPath, className) {
+    if (typeof className !== 'string' || className === '' || /[\\/]/.test(className)) return null;
     const target = path.join(path.dirname(mockPath), `${className}.m`);
     if (path.dirname(target) !== path.dirname(mockPath)) return null;
     return target;
@@ -800,7 +811,9 @@ function isBase64Text(text) {
 // mock is ever evaluated. A uitab without a name cannot be navigated to, so it names no state;
 // the names are left to measureMock's duplicate refusal.
 function statesOfMock(mockBytes) {
-    const text = Buffer.from(mockBytes).toString('utf8');
+    const text = Buffer.from(mockBytes).toString('utf8')
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
     const states = [];
     for (const tag of text.match(/<[^>]*>/g) ?? []) {
         if (!/\bdata-m-type\s*=\s*(?:"uitab"|'uitab')/.test(tag)) continue;

@@ -5,6 +5,7 @@
 # a window: a test never starts it; the server starts it through Windows PowerShell, found from
 # %SystemRoot%, with the console window hidden.
 param([string]$Mode = 'open')
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 

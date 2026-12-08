@@ -202,10 +202,14 @@ export async function measureMock(mockPath, states, options = {}) {
     }
     const width = options.width ?? 1320;
     const height = options.height ?? 1000;
+    let mockStat;
     try {
-        await fs.stat(mockPath);
+        mockStat = await fs.stat(mockPath);
     } catch {
         throw new Error(`measureMock: the mock file does not exist: ${mockPath}`);
+    }
+    if (!mockStat.isFile()) {
+        throw new Error(`measureMock: the mock path is not a file: ${mockPath}`);
     }
 
     let folder = null;
@@ -405,7 +409,9 @@ export async function measureMock(mockPath, states, options = {}) {
                     + 'viewport, so every rect would be silently narrowed; hide the mock\'s scrollbars '
                     + 'or enlarge the viewport');
             }
-            tables[state] = read.entries;
+            Object.defineProperty(tables, state, {
+                value: read.entries, enumerable: true, writable: true, configurable: true,
+            });
         }
         return { states: tables };
     } finally {
@@ -502,7 +508,8 @@ function killTree(pid, child = null) {
         return Promise.resolve();
     }
     const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
-    const taskkill = systemRoot ? path.join(systemRoot, 'System32', 'taskkill.exe') : 'taskkill.exe';
+    if (!systemRoot) return Promise.resolve();
+    const taskkill = path.join(systemRoot, 'System32', 'taskkill.exe');
     return new Promise((resolve) => {
         const killer = spawn(taskkill, ['/PID', String(pid), '/T', '/F'], {
             windowsHide: true,

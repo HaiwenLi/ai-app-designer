@@ -150,31 +150,35 @@ export async function saveAppFile(src, newBytes, options = {}) {
                 + 'so nothing was replaced');
         }
 
+        // Compute the new hash before creating any backup so a fingerprint error never
+        // leaves an orphaned backup behind.
+        const sha256 = await fingerprint(newBytes);
+
         // --- 4: the backup, next to the file ------------------------------------
         const stamp = stampOf(now());
-        let backupPath = path.join(folder, `${base}.${stamp}.ai-app-designer.bak`);
-        let suffix = 1;
-        while (!(await nameIsFree(io, backupPath))) {
-            suffix += 1;
-            if (suffix > 1000) {
+        let backupPath = '';
+        for (let suffix = 1; suffix <= 1000; suffix += 1) {
+            const candidate = suffix === 1
+                ? path.join(folder, `${base}.${stamp}.ai-app-designer.bak`)
+                : path.join(folder, `${base}.${stamp}-${suffix}.ai-app-designer.bak`);
+            try {
+                await io.copyFile(src.path, candidate, fs.constants.COPYFILE_EXCL);
+                backupPath = candidate;
+                break;
+            } catch (err) {
+                if (err?.code === 'EEXIST') continue;
                 return failed(result, 'backup',
-                    `no free backup name was found beside "${src.path}" for the stamp ${stamp}; `
-                    + 'nothing was replaced');
+                    `the backup "${candidate}" could not be written: ${messageOf(err)}; nothing was replaced`);
             }
-            backupPath = path.join(folder, `${base}.${stamp}-${suffix}.ai-app-designer.bak`);
         }
-        try {
-            await io.copyFile(src.path, backupPath);
-        } catch (err) {
+        if (backupPath === '') {
             return failed(result, 'backup',
-                `the backup "${backupPath}" could not be written: ${messageOf(err)}; nothing was replaced`);
+                `no free backup name was found beside "${src.path}" for the stamp ${stamp}; `
+                + 'nothing was replaced');
         }
         result.backupPath = backupPath;
 
         // --- 5: the verified file replaces the original, never deleted first ----
-        // The hash of the bytes that will be in the file is taken before the rename, so a
-        // throw here cannot leave a finished save and a rejected call.
-        const sha256 = await fingerprint(newBytes);
         // The destination is read once more, immediately before the rename (Cursor S4): an
         // external edit that landed after step 1's compare would otherwise be overwritten,
         // its bytes in neither the live file nor the backup. On a mismatch the backup just

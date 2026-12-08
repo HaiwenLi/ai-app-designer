@@ -127,7 +127,10 @@ export function defaultOpenBrowser(url) {
     // cmd.exe comes from the environment the machine itself names: ComSpec first, then the
     // SystemRoot fallback - never a bare name resolved from whatever is on PATH.
     const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
-    const cmdExe = process.env.ComSpec || (systemRoot ? path.join(systemRoot, 'System32', 'cmd.exe') : 'cmd.exe');
+    const cmdExe = process.env.ComSpec || process.env.COMSPEC || (systemRoot ? path.join(systemRoot, 'System32', 'cmd.exe') : '');
+    if (!cmdExe) {
+        throw new Error('ComSpec and SystemRoot are not set; cmd.exe cannot be located');
+    }
     const child = spawn(cmdExe, ['/d', '/c', 'start', '', escapeForCmd(url)], {
         detached: true,
         windowsHide: true,

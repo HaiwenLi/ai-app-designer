@@ -29,8 +29,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$Log = [IO.Path]::GetFullPath($Log)
-$Command = [IO.Path]::GetFullPath($Command)
+$Log = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Log)
+$Command = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Command)
 $dir = Split-Path -Parent $Log
 New-Item -ItemType Directory -Force $dir | Out-Null
 $tag = [guid]::NewGuid().ToString('N')
@@ -165,12 +165,12 @@ try {
     New-Item -ItemType File -Path $stop -Force | Out-Null
     Wait-Job $job -Timeout 30 | Out-Null
     Write-Host ("poller job state at the end: " + $job.State)
-    Receive-Job $job
+    Receive-Job $job -ErrorAction Continue
     Remove-Job $job -Force -ErrorAction SilentlyContinue
     Remove-Item $stop, $ready -ErrorAction SilentlyContinue
 }
 
-$lines = @(Get-Content -LiteralPath $Log -Encoding UTF8 | Where-Object { $_ -and $_ -notmatch 'POLL_STOP' })
+$lines = if (Test-Path -LiteralPath $Log) { @(Get-Content -LiteralPath $Log -Encoding UTF8 | Where-Object { $_ -and $_ -notmatch 'POLL_STOP' }) } else { @() }
 $distinct = @($lines | ForEach-Object { ($_ -split ',', 3)[1] } | Select-Object -Unique)
 Write-Host ("focus log {0}: {1} line(s), {2} distinct foreground window(s), command took {3:N1} s, rc={4}" -f `
     $Log, $lines.Count, $distinct.Count, ((Get-Date) - $t0).TotalSeconds, $rc)
