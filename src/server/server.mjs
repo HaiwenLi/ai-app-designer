@@ -816,14 +816,25 @@ function isBase64Text(text) {
 // the names are left to measureMock's duplicate refusal.
 function statesOfMock(mockBytes) {
     const text = Buffer.from(mockBytes).toString('utf8')
-        .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-        .replace(/<!--[\s\S]*?-->/g, '');
+        .replace(/<!--[\s\S]*?-->|<(script|style)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>/gi, '');
     const states = [];
     for (const tag of text.match(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g) ?? []) {
-        if (!/(?:^|\s)data-m-type\s*=\s*(?:"uitab"|'uitab')/.test(tag)) continue;
-        const name = /(?:^|\s)data-m-name\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
-        const value = name === null ? '' : (name[1] ?? name[2]);
-        if (value !== '') states.push(value);
+        if (tag.startsWith('</') || tag.startsWith('<!')) continue;
+        const inner = tag.slice(1, tag.endsWith('/>') ? -2 : -1);
+        const spaceAt = inner.search(/\s/);
+        if (spaceAt < 0) continue;
+        const attrPart = inner.slice(spaceAt);
+        let typeVal = '';
+        let nameVal = '';
+        const attrRe = /\s+([A-Za-z_:][\w:.-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+        let m;
+        while ((m = attrRe.exec(attrPart)) !== null) {
+            const attrName = m[1].toLowerCase();
+            const attrValue = m[2] ?? m[3] ?? m[4] ?? '';
+            if (attrName === 'data-m-type') typeVal = attrValue;
+            else if (attrName === 'data-m-name') nameVal = attrValue;
+        }
+        if (typeVal === 'uitab' && nameVal !== '') states.push(nameVal);
     }
     if (states.length === 0) states.push('');
     return states;

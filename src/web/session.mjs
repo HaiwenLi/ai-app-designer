@@ -694,7 +694,8 @@ export function createSession({ measure = null } = {}) {
                 return { skipped: [] };
             }
             const oldValues = new Map(recordValues);
-            const ops = [...pending.values()];
+            const entries = [...pending.entries()];
+            const ops = entries.map(([, op]) => op);
             const bytes = bytesOf(file.bytes);
             const name = typeof file.name === 'string' ? file.name : opened.name;
             const source = readAppSource(bytes, name);
@@ -703,14 +704,13 @@ export function createSession({ measure = null } = {}) {
             const skipped = [];
             pending.clear();
             recordValues.clear();
-            for (let index = 0; index < ops.length; index += 1) {
-                const op = ops[index];
+            for (let index = 0; index < entries.length; index += 1) {
+                const [key, op] = entries[index];
                 if (report.applied[index] !== true) {
                     const entry = report.skipped.find((row) => row.opIndex === index + 1);
                     skipped.push(skippedReloadMessage(op, entry?.reason ?? ''));
                     continue;
                 }
-                const key = pendingKeyOf(op);
                 pending.set(key, op);
                 if (oldValues.has(key)) recordValues.set(key, oldValues.get(key));
             }

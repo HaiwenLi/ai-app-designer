@@ -668,21 +668,18 @@ function countBlockKeywords(code, depthBefore = 0) {
 
 // ===========================================================================
 // True when the block opener at INDEX counts from this statement. A class-section keyword -
-// properties, methods, events, enumeration - counts only in statement-keyword position: the
-// statement's first word. A following parenthesized group is an attribute clause when the
-// statement stands at the class-body depth (depthBefore 1) - `properties (Constant)`,
-// `methods (Static)` - and a call's argument list at any deeper depth, such as the
-// properties(app) a body statement calls. Every other opener counts wherever isBlockOpener
-// puts it.
+// properties, methods, events, enumeration - counts only in statement-keyword position at
+// class-body depth (depthBefore === 1, never as a variable assignment like `methods = 1;`
+// or a call like `properties(app)` inside a function body). Every other opener counts
+// wherever isBlockOpener puts it.
 function sectionKeywordHere(tokens, index, depthBefore = 1) {
     const tok = tokens[index];
     if (tok !== 'properties' && tok !== 'methods' && tok !== 'events'
             && tok !== 'enumeration') {
         return true;
     }
-    if (index !== 0) return false;
-    if (tokens[index + 1] !== '(') return true;
-    return depthBefore === 1;
+    if (index !== 0 || depthBefore !== 1) return false;
+    return tokens[index + 1] !== '=';
 }
 
 // ===========================================================================
@@ -933,7 +930,7 @@ function classifyStatement(stmt, topLevel, locals, methodNames, factoryTemplates
             ? /^([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(lhs)
             : null;
         if (target !== null || localTarget !== null) {
-            const args = callArguments(rhs);
+            const args = callArguments(rhs, { allowTrailingStatements: true });
             // the one parent reader (ruling Q3): app property, or the tracked local's latest
             // control - shared by the assigned, factory and anonymous arms
             const parentName = args.length > 0 ? creationParentOf(args[0], locals) : '';
@@ -1072,7 +1069,7 @@ function classifyStatement(stmt, topLevel, locals, methodNames, factoryTemplates
     rec.name = name;
     rec.valueText = withoutSemicolon(rhs);
 
-    if (singleStmt && /^createCallbackFcn\s*\(/.test(rhs)) {
+    if (singleStmt && /^createCallbackFcn\s*\(/.test(rhs) && callArguments(rhs).length > 0) {
         rec.kind = 'callback';
         const method = /@([A-Za-z][A-Za-z0-9_]*)/.exec(rhs);
         if (method !== null) rec.method = method[1];
@@ -1309,13 +1306,13 @@ function splitAssignment(text) {
 //
 // The text is a call, for example 'uilabel(app.Tab1)'. The arguments are split at the commas
 // that are not inside brackets and not inside a string.
-function callArguments(text) {
+function callArguments(text, { allowTrailingStatements = false } = {}) {
     const open = text.indexOf('(');
     if (open < 0) return [];
     const n = text.length;
     let depth = 0;
     let inString = false;
-    let close = n - 1;
+    let close = -1;
     let k = open;
     while (k < n) {
         const [next, inStringNow, quoted] = stringStep(text, k, inString);
@@ -1337,6 +1334,10 @@ function callArguments(text) {
         k += 1;
     }
     if (close <= open) return [];
+    const tail = text.slice(close + 1).trim();
+    if (tail !== '' && tail !== ';') {
+        if (!allowTrailingStatements || !tail.startsWith(';')) return [];
+    }
     return splitTopLevel(text.slice(open + 1, close));
 }
 

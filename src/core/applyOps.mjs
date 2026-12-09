@@ -5,6 +5,7 @@ import {
     reparentParentProblem, rebasedPosition,
 } from './place.mjs';
 import { positionText } from './makeOp.mjs';
+import { MATLAB_KEYWORDS } from './callbackMethodName.mjs';
 import { isAnonymousName, internalRefusalOf, isFactoryInternalName } from './anonymousControls.mjs';
 import { spansInLines, solelyBoundMethods, blockGroupInLines, createComponentsSpan } from './opsSpans.mjs';
 import { blockMarkerOf, blockStep, codeOutsideStrings, codePartOf, replaceInCode, isBlankLine, isCommentLine } from './matlabLex.mjs';
@@ -452,6 +453,11 @@ export function applyOps(model, ops) {
                         || typeof op.to !== 'string' || op.to === '') {
                     noteSkip(skipped, applied, i + 1,
                         'the operation does not carry the fields makeRenameControl makes');
+                    break;
+                }
+                if (!/^[A-Za-z]\w*$/.test(op.to) || MATLAB_KEYWORDS.has(op.to)) {
+                    noteSkip(skipped, applied, i + 1,
+                        `the target name ${op.to} is not a legal MATLAB identifier, so the whole operation is skipped`);
                     break;
                 }
                 // an anonymous control skips before the local check (Task C, ruling Q5):
@@ -935,7 +941,7 @@ function shiftMethods(methods, p, count) {
 function closeRequestAnchor(lines, closeLine) {
     for (let n = closeLine - 1; n >= 1; n -= 1) {
         const trimmed = lines[n - 1].trim();
-        if (trimmed === '' || isCommentLine(trimmed)) continue;
+        if (trimmed === '' || (isCommentLine(trimmed) && blockMarkerOf(lines[n - 1]) === 'none')) continue;
         return n;
     }
     return -1;
@@ -1084,7 +1090,9 @@ function descendantCycleInLines(lines, name, parent) {
     const span = createComponentsSpan(lines);
     if (span === null) return false;
     const parentOf = new Map();
-    const creation = /^\s*app\.([A-Za-z]\w*)\s*=\s*ui[A-Za-z]\w*\s*\(\s*app\.([A-Za-z]\w*)/;
+    const locals = new Map();
+    const localCount = new Map();
+    const creation = /^\s*(app\.)?([A-Za-z]\w*)\s*=\s*ui[A-Za-z]\w*\s*\(\s*(app\.)?([A-Za-z]\w*)/;
     let commentDepth = 0;
     for (let n = 1; n <= span.end - 1; n += 1) {
         const line = lines[n - 1];
@@ -1092,7 +1100,22 @@ function descendantCycleInLines(lines, name, parent) {
         commentDepth = blockStep(commentDepth, line);
         if (n <= span.start || role !== 'none' || commentDepth > 0) continue;
         const hit = creation.exec(codePartOf(line));
-        if (hit !== null && !parentOf.has(hit[1])) parentOf.set(hit[1], hit[2]);
+        if (hit === null) continue;
+        const isAppTarget = hit[1] === 'app.';
+        const targetRaw = hit[2];
+        const isAppParent = hit[3] === 'app.';
+        const parentRaw = hit[4];
+        const resolvedParent = isAppParent ? parentRaw : (locals.get(parentRaw) ?? '');
+        if (resolvedParent === '') continue;
+        if (isAppTarget) {
+            if (!parentOf.has(targetRaw)) parentOf.set(targetRaw, resolvedParent);
+        } else if (targetRaw !== 'root') {
+            const count = (localCount.get(targetRaw) ?? 0) + 1;
+            localCount.set(targetRaw, count);
+            const synthetic = count === 1 ? `$${targetRaw}` : `$${targetRaw}$${count}`;
+            locals.set(targetRaw, synthetic);
+            parentOf.set(synthetic, resolvedParent);
+        }
     }
     let row = parent;
     const seen = new Set();

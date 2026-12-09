@@ -173,6 +173,7 @@ export function browserUrlIsLegal(url) {
     if (typeof url !== 'string') return false;
     const hit = browserUrlPattern.exec(url);
     if (hit === null) return false;
+    if ((url.match(/%/g)?.length ?? 0) > 1) return false;
     const port = Number(hit[1]);
     return Number.isInteger(port) && port >= 1 && port <= 65535;
 }

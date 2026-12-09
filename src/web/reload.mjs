@@ -75,8 +75,15 @@ export function bindReload({
         render();
     }
 
-    async function askPending(file) {
+    function stillSameOpen(openedId, openedSha) {
+        return session.opened !== null
+            && session.opened.id === openedId
+            && session.opened.sha256 === openedSha;
+    }
+
+    async function askPending(file, openedId, openedSha) {
         const choice = await confirmReload(root);
+        if (!stillSameOpen(openedId, openedSha)) return;
         await finishChoice(choice, file);
     }
 
@@ -86,19 +93,20 @@ export function bindReload({
         if (dismissedHash === stat.sha256) return;
 
         const openedId = session.opened.id;
+        const openedSha = session.opened.sha256;
         busy = true;
         try {
             const file = await readOpenFile();
-            if (file === null || session.opened === null || session.opened.id !== openedId) return;
+            if (file === null || !stillSameOpen(openedId, openedSha)) return;
             if (session.pending.size === 0) {
                 await loadFromDisk(file);
                 return;
             }
-            await askPending(file);
+            await askPending(file, openedId, openedSha);
         } catch (err) {
             // R13: the old file's failure must not sit over a newly opened file either -
             // the stale guard covers the late rejection as well as the late success.
-            if (session.opened === null || session.opened.id !== openedId) return;
+            if (!stillSameOpen(openedId, openedSha)) return;
             setReloadDiagnostics([describe(err)]);
             setStatus(describe(err));
             render();
@@ -115,14 +123,15 @@ export function bindReload({
             return;
         }
         const openedId = session.opened.id;
+        const openedSha = session.opened.sha256;
         statInFlight = true;
         try {
             const stat = await client.stat(openedId);
-            if (session.opened === null || session.opened.id !== openedId) return;
+            if (!stillSameOpen(openedId, openedSha)) return;
             await onHashChanged(stat);
         } catch (err) {
             // R13: a stat thrown for the old file's id says nothing about the file open now.
-            if (session.opened === null || session.opened.id !== openedId) return;
+            if (!stillSameOpen(openedId, openedSha)) return;
             setReloadDiagnostics([describe(err)]);
             setStatus(describe(err));
             render();
@@ -134,20 +143,21 @@ export function bindReload({
     async function askReload() {
         if (busy || isDialogLive() || session.opened === null) return;
         const openedId = session.opened.id;
+        const openedSha = session.opened.sha256;
         busy = true;
         try {
             const file = await readOpenFile();
-            if (file === null || session.opened === null || session.opened.id !== openedId) return;
+            if (file === null || !stillSameOpen(openedId, openedSha)) return;
             if (session.pending.size === 0) {
                 await loadFromDisk(file);
                 setStatus('已重新加载');
                 render();
                 return;
             }
-            await askPending(file);
+            await askPending(file, openedId, openedSha);
         } catch (err) {
             // R13: the stale guard covers the late failure of the old file's read too.
-            if (session.opened === null || session.opened.id !== openedId) return;
+            if (!stillSameOpen(openedId, openedSha)) return;
             setReloadDiagnostics([describe(err)]);
             setStatus(describe(err));
             render();

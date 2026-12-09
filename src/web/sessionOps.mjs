@@ -613,6 +613,11 @@ export function applyDeleteControl(ctx, edit) {
     const [op, reason] = makeDeleteControl(ctx.opened().model, names);
     if (op === null) return { ok: false, why: reason, change: null };
 
+    for (const member of op.names) {
+        const why = structuralHoldWhy(ctx, member);
+        if (why !== '') return { ok: false, why, change: null };
+    }
+
     const deletedSet = new Set(op.names);
     for (const record of ctx.pending.values()) {
         if (record !== null && typeof record === 'object'

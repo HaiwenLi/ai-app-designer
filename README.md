@@ -35,8 +35,9 @@ builds (their synthetic $ names, their grids' sizes, and their literal property 
 a control - a click on the palette arms a placeable kind, a click or a drop on the
 canvas places it, and the draft is one pending operation that every later edit folds into, until
 the first save inserts its declaration and its creation block through the one save path -
-starting a blank app with a figure only, which the empty state's 新建空白应用 writes and opens,
-and the golden-image look.
+starting a blank app with a figure only (from the empty state's 新建空白应用 or the toolbar's 新建),
+importing annotated HTML mocks via headless Edge (导入 mock), anonymous controls and supported
+factory-helper subtrees, and the golden-image look.
 
 Not delivered: running the app, or showing what MATLAB really draws, for the canvas is the
 tool's own drawing of the file; callback bodies, or any code; `.mlapp` files, menus, toolbars,

@@ -11,6 +11,7 @@ import { drawableAreaOf, drawableOriginOf } from './drawable.mjs';
 import { codePartOf, commentStart, isCommentLine, blockMarkerOf, blockStep, splitCode } from './matlabLex.mjs';
 import { isBlockOpener, tokensOf } from './matlabTokens.mjs';
 import { isAnonymousName, internalRefusalOf } from './anonymousControls.mjs';
+import { MATLAB_KEYWORDS } from './callbackMethodName.mjs';
 
 // A parent whose drawable area is under this many pixels in a direction refuses the drop
 // (the shelved design's rule of 7.2: too small to hold a 20 px control).
@@ -493,7 +494,7 @@ export function addControlLines(op, styleOf) {
     const declarations = op.components.map((comp) => declarationLine(comp, style));
 
     const block = [''];
-    const outerParent = op.parent === '' ? (style.figureName ?? '') : op.parent;
+    const outerParent = op.parent === '' || op.parent === '$root' ? (style.figureName ?? '') : op.parent;
     op.components.forEach((comp, index) => {
         const row = placeableOf(comp.type, comp.variant);
         const base = row === null ? comp.type : row.base;
@@ -519,7 +520,7 @@ export function addControlLines(op, styleOf) {
  * apply, so a name the agent introduced in the meantime skips the whole operation.
  */
 export function addControlNameTaken(lines, methods, name) {
-    if (!/^[A-Za-z]\w*$/.test(name)) return true;
+    if (!/^[A-Za-z]\w*$/.test(name) || MATLAB_KEYWORDS.has(name)) return true;
     for (const line of lines) {
         for (const hit of line.matchAll(APP_NAME)) {
             if (hit[1] === name) return true;
@@ -1010,7 +1011,7 @@ function pickComponentsAnchor(lines, span) {
         if (!split.continued) paren = 0;
     }
 
-    const chosenCreation = lastCreation ?? fallbackCreation;
+    const chosenCreation = lastCreation ?? (figureLine < 0 ? fallbackCreation : null);
     if (chosenCreation !== null) {
         lastCreation = chosenCreation;
         // the lines that follow: only the component's own assignments, walking past any

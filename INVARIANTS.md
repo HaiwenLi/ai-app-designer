@@ -59,12 +59,13 @@ included, and the file assigns that control no `Layout.Row` line and no
 back onto the control.
 
 - Sites: `parseComponents` (src/core/parseComponents.mjs); the normalizers that rely on
-  it: `endDrag` and `pixelAbove` (src/web/gestures.mjs), `parentUnderPointer`
-  (src/core/place.mjs), `rebasedPosition`'s isRoot (src/core/place.mjs), the reorder and
-  reparent cases of `applyOps` (src/core/applyOps.mjs), and `autoCellsOf`
-  (src/web/sessionLayout.mjs).
+  it: `endDrag` and `pixelAbove` (src/web/gestures.mjs), `parentUnderPointer`,
+  `addControlLines`, and `rebasedPosition`'s isRoot (src/core/place.mjs), the reorder and
+  reparent cases of `applyOps` (src/core/applyOps.mjs), `intendedModel`
+  (src/core/validateSave.mjs), and `autoCellsOf` (src/web/sessionLayout.mjs).
 - Pins: tests/core/parentVocabulary.test.mjs, tests/core/geminiRound5.test.mjs
-  (replay root normalization and autoPlaced reparent projection).
+  (replay root normalization and autoPlaced reparent projection),
+  tests/core/geminiConvergence.test.mjs (`addControlLines` `$root` normalization).
 
 ## 4. The planning-model rule
 
@@ -134,8 +135,8 @@ The sha check, the replace and the entry update are one per-path critical sectio
 loser of an overlapping save answers FileChanged; the GET route refreshes an entry
 outside the section (pre-existing, backstopped by the disk compare inside every save).
 
-- Sites: `routeFileSave` and `routeFileGet` (src/server/server.mjs), `saveAppFile`
-  (src/server/save.mjs).
+- Sites: `register`, `refreshEntry`, `routeFileSave`, and `routeFileGet`
+  (src/server/server.mjs), `saveAppFile` (src/server/save.mjs).
 - Pins: tests/server/saveRace.test.mjs, tests/server/saveConcurrency.test.mjs,
   tests/server/saveAppFile.test.mjs, tests/e2e/geminiRound5.test.mjs
   (save/open generation cannot clear another file's journal).
@@ -146,7 +147,7 @@ The launcher hands the token in the fragment once; the page stores the pair in
 sessionStorage and strips the fragment after the first load; the harness takes the pair
 from its own launch record, never from the page's hash.
 
-- Sites: the boot (src/web/app.mjs), `launch.mjs`, `tests/helpers/tool.mjs`, the reopen
+- Sites: the boot (src/web/app.mjs), `src/launch.mjs`, `tests/helpers/tool.mjs`, the reopen
   sites (tests/e2e/open, blank, look, speed, journal .test.mjs).
 - Pins: the launcher-fragment pin in tests/e2e/open.test.mjs,
   tests/server/launch.test.mjs.

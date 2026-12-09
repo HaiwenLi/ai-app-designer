@@ -830,12 +830,17 @@ function journalOfOpen(file) {
 // next open of the same bytes - until the model changes again, when the mirror rule of the
 // sync takes over.
 async function offerJournal(file, records) {
+    const openedId = file.id;
+    const openedSha = file.sha256;
     const key = journalKey(file.path, file.sha256);
     let choice = 'keep';
     try {
         choice = await confirmJournal(document.body);
     } finally {
         journalOfferLive = false;
+    }
+    if (session.opened === null || session.opened.id !== openedId || session.opened.sha256 !== openedSha) {
+        return;
     }
     if (choice === 'replay') session.applyEdits(records);
     else if (choice === 'discard') clearJournal(journalStorage, key);
