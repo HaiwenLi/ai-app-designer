@@ -366,7 +366,7 @@ function intendedModel(model, pending, applyReport) {
                 for (const control of expected.controls) {
                     if (control.name !== op.name) continue;
                     control.parent = parentName;
-                    if (position !== null) {
+                    if (position !== null && control.autoPlaced !== true) {
                         const idx = findLastProp(control.props, 'Position');
                         // positionText, the way the applyOps arm writes the line: the compact
                         // spelling of a dirty binary fraction is what the new text carries,

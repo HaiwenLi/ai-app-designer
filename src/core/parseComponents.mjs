@@ -823,6 +823,7 @@ function classifyStatement(stmt, topLevel, locals, methodNames, factoryTemplates
 
     const code = stmt.code;
     const raw = stmt.raw;
+    const singleStmt = splitStatements(raw).length <= 1;
 
     // --- an axes label ----------------------------------------------------------
     // The block rule (the gemini round-2 core family, ruling C3) gates the label match:
@@ -830,7 +831,7 @@ function classifyStatement(stmt, topLevel, locals, methodNames, factoryTemplates
     // statement of the block - only a top-level label is an axesLabel. The reader's
     // block contract wins over the label match.
     const label = /^\s*(title|xlabel|ylabel|zlabel)\s*\(/.exec(code);
-    if (label !== null && topLevel) {
+    if (label !== null && topLevel && singleStmt) {
         const args = callArguments(raw);
         if (args.length >= 2) {
             const parent = /^\s*app\.([A-Za-z][A-Za-z0-9_]*)\s*$/.exec(args[0]);
@@ -1071,7 +1072,7 @@ function classifyStatement(stmt, topLevel, locals, methodNames, factoryTemplates
     rec.name = name;
     rec.valueText = withoutSemicolon(rhs);
 
-    if (/^createCallbackFcn\s*\(/.test(rhs)) {
+    if (singleStmt && /^createCallbackFcn\s*\(/.test(rhs)) {
         rec.kind = 'callback';
         const method = /@([A-Za-z][A-Za-z0-9_]*)/.exec(rhs);
         if (method !== null) rec.method = method[1];

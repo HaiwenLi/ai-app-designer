@@ -6,7 +6,7 @@ import {
 } from './place.mjs';
 import { positionText } from './makeOp.mjs';
 import { isAnonymousName, internalRefusalOf, isFactoryInternalName } from './anonymousControls.mjs';
-import { spansInLines, solelyBoundMethods, blockGroupInLines } from './opsSpans.mjs';
+import { spansInLines, solelyBoundMethods, blockGroupInLines, createComponentsSpan } from './opsSpans.mjs';
 import { blockMarkerOf, blockStep, codeOutsideStrings, codePartOf, replaceInCode, isBlankLine, isCommentLine } from './matlabLex.mjs';
 
 // ===========================================================================
@@ -414,7 +414,7 @@ export function applyOps(model, ops) {
                     // the comment lines above the function line belong to the method, and the
                     // blank line before them goes with the unit, the way the blocks do
                     let start = record.startLine;
-                    while (start - 2 >= 0 && isCommentLine(lines[start - 2])) start -= 1;
+                    while (start - 2 >= 0 && isCommentLine(lines[start - 2]) && blockMarkerOf(lines[start - 2]) === 'none') start -= 1;
                     if (start - 2 >= 0 && isBlankLine(lines[start - 2])) start -= 1;
                     spans.push({ start, end: record.endLine });
                 }
@@ -511,8 +511,11 @@ export function applyOps(model, ops) {
                 const declarationPattern = new RegExp(
                     `^([ \\t]*)${escapeRegExpText(op.from)}(?![A-Za-z0-9_])`);
                 let outside = 0;
+                let commentDepth = 0;
                 for (let n = 1; n <= lines.length && outside === 0; n += 1) {
-                    if (owned.has(n)) continue;
+                    const role = blockMarkerOf(lines[n - 1]);
+                    commentDepth = blockStep(commentDepth, lines[n - 1]);
+                    if (role !== 'none' || commentDepth > 0 || owned.has(n)) continue;
                     if (probe.test(codeOutsideStrings(lines[n - 1]))) outside = n;
                 }
                 if (outside !== 0) {
@@ -647,7 +650,7 @@ export function applyOps(model, ops) {
                         // would send the user hunting a line that is not the problem. The
                         // no-';' arm captures the trailing spaces byte for byte, so the
                         // rewrite keeps the line's own tail.
-                        + '\\[[^\\]]*\\]([ \\t]*;.*|[ \\t]*)$');
+                        + '\\[[^\\]]*\\]([ \\t]*(?:;.*|%.*)?)$');
                 let positionLine = 0;
                 for (let n = found.blockStart; n <= found.blockEnd; n += 1) {
                     if (positionPattern.test(lines[n - 1])) positionLine = n;
@@ -673,7 +676,8 @@ export function applyOps(model, ops) {
 
                 // the creation line's parent argument, the first app.<...> of the call: the op
                 // names the figure with '', whose NAME the creation line carries
-                const newArg = op.parent === '' ? (figure === undefined ? '' : figure.name)
+                const newArg = op.parent === '' || op.parent === '$root'
+                    ? (figure === undefined ? '' : figure.name)
                     : op.parent;
                 const oldArg = control.parent === '' || control.parent === '$root'
                     ? (figure === undefined ? '' : figure.name)
@@ -1077,31 +1081,18 @@ function factoryInternalTargetOf(op) {
 // figure, which is no one's descendant.
 function descendantCycleInLines(lines, name, parent) {
     if (parent === '' || parent === '$root') return false;
+    const span = createComponentsSpan(lines);
+    if (span === null) return false;
     const parentOf = new Map();
     const creation = /^\s*app\.([A-Za-z]\w*)\s*=\s*ui[A-Za-z]\w*\s*\(\s*app\.([A-Za-z]\w*)/;
     let commentDepth = 0;
-    let inCreate = false;
-    let fnDepth = 0;
-    for (const line of lines) {
+    for (let n = 1; n <= span.end - 1; n += 1) {
+        const line = lines[n - 1];
         const role = blockMarkerOf(line);
         commentDepth = blockStep(commentDepth, line);
-        if (role !== 'none' || commentDepth > 0) continue;
-        const code = codePartOf(line);
-        if (!inCreate) {
-            if (/^\s*function\s+createComponents\s*\(/.test(code)) {
-                inCreate = true;
-                fnDepth = 1;
-            }
-            continue;
-        }
-        const hit = creation.exec(code);
+        if (n <= span.start || role !== 'none' || commentDepth > 0) continue;
+        const hit = creation.exec(codePartOf(line));
         if (hit !== null && !parentOf.has(hit[1])) parentOf.set(hit[1], hit[2]);
-        if (/^\s*end\b/.test(code)) {
-            fnDepth -= 1;
-            if (fnDepth <= 0) break;
-        } else if (/^\s*(?:if|for|parfor|while|switch|try|spmd)\b/.test(code) && !/\bend\b/.test(code)) {
-            fnDepth += 1;
-        }
     }
     let row = parent;
     const seen = new Set();

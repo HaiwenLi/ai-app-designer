@@ -306,6 +306,9 @@ export function planFromRects(tables, className = 'ImportedApp') {
     const used = new Set(['UIFigure']);
     for (const node of nodes) {
         if (node.name !== '') {
+            if (!/^[A-Za-z]\w*$/.test(node.name) || MATLAB_KEYWORDS.has(node.name)) {
+                throw badTables(`the pinned name ${node.name} is not a valid MATLAB identifier`);
+            }
             if (used.has(node.name)) {
                 throw badTables(`the name ${node.name} is pinned twice in the mock`);
             }

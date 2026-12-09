@@ -8,7 +8,7 @@ import { controlSpans, solelyBoundMethods, blockGroup } from './opsSpans.mjs';
 import { fileTokenOf } from './parseComponents.mjs';
 import { isAnonymousName, internalRefusalOf } from './anonymousControls.mjs';
 import { sizeListLiteral } from './rectsOf.mjs';
-import { commentStart, codeOutsideStrings, isTransposeAt, isCommentLine, splitCode, splitStatements } from './matlabLex.mjs';
+import { blockMarkerOf, blockStep, commentStart, codeOutsideStrings, isTransposeAt, isCommentLine, splitCode, splitStatements } from './matlabLex.mjs';
 
 // True when NAME is a local container's synthetic name - '$' plus the file's variable, counted
 // on a rebind ('$gMain', '$gMain$2'). The parse never answers '$root', so a plain '$' prefix is
@@ -638,9 +638,10 @@ function makeAddCallback(model, control, propName) {
         return [op, reason];
     }
 
-    const line = control.props.length === 0
+    let line = control.props.length === 0
         ? control.createLine
         : Math.max(...control.props.map((prop) => prop.line));
+    while (line < model.lines.length && splitCode(model.lines[line - 1]).continued) line += 1;
     const expect = model.lines[line - 1];
     const text = `${control.indent}app.${control.name}.${propName} = createCallbackFcn(app, @${methodName}, true);`;
 
@@ -778,7 +779,7 @@ export function makeDeleteControl(model, names) {
             return [op, reason];
         }
         let start = record.startLine;
-        while (start - 2 >= 0 && isCommentLine(model.lines[start - 2])) start -= 1;
+        while (start - 2 >= 0 && isCommentLine(model.lines[start - 2]) && blockMarkerOf(model.lines[start - 2]) === 'none') start -= 1;
         for (let n = start; n <= record.endLine; n += 1) exclusions.add(n);
     }
     for (const methodName of sole) {
@@ -909,8 +910,11 @@ export function makeRenameControl(model, from, to) {
         `(?<![A-Za-z0-9_])app\\.${escapeRegExpText(from)}(?![A-Za-z0-9_])`);
     // The probe sees the code head only, outside quoted strings (INVARIANTS 6): an
     // app.<from> inside a string is data, not a reference.
+    let commentDepth = 0;
     for (let n = 1; n <= model.lines.length; n += 1) {
-        if (owned.has(n)) continue;
+        const role = blockMarkerOf(model.lines[n - 1]);
+        commentDepth = blockStep(commentDepth, model.lines[n - 1]);
+        if (role !== 'none' || commentDepth > 0 || owned.has(n)) continue;
         if (probe.test(codeOutsideStrings(model.lines[n - 1]))) {
             reason = `an app.${from} reference sits at line ${n}, outside the regions the `
                 + 'rename owns, so the whole rename is refused and nothing is rewritten';

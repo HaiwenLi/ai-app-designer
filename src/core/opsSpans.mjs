@@ -99,7 +99,7 @@ export function blockGroupInLines(lines, controls, name) {
     let last = 0;
     for (const member of members) {
         const found = spansInLines(lines, member);
-        if (found.createLineCount !== 1 || found.blockStart === 0) return empty;
+        if (found.createLineCount !== 1 || found.blockStart === 0 || found.neighborLine > 0) return empty;
         blocks.push([found.blockStart, found.blockEnd]);
         if (first === 0 || found.blockStart < first) first = found.blockStart;
         if (found.blockEnd > last) last = found.blockEnd;
@@ -248,7 +248,7 @@ export function spansInLines(lines, name) {
     // sharing its line with the control - the line is a neighbor's to judge, the honesty the
     // structural consumers refuse on.
     let start = answer.createLine;
-    while (start - 2 >= 0 && isCommentLine(lines[start - 2])) start -= 1;
+    while (start - 2 >= 0 && isCommentLine(lines[start - 2]) && blockMarkerOf(lines[start - 2]) === 'none') start -= 1;
     answer.blockStart = start;
     answer.blankBefore = start - 2 >= 0 && isBlankLine(lines[start - 2]);
     const lastLineOf = (statement) => statement.startLine
@@ -360,7 +360,7 @@ function lineRange(from, to) {
 // %{ %} block comment are no code at all: the comment depth is the shared stepper's
 // (matlabLex blockStep), the scanLine pattern the reader itself uses. Null when the file has
 // no such method or its block never ends.
-function createComponentsSpan(lines) {
+export function createComponentsSpan(lines) {
     // the start scan rides the shared block-comment stepper from the very first line, so a
     // fake `function createComponents` inside a %{ %} block comment is never chosen
     let start = -1;

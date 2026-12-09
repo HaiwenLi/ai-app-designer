@@ -8,7 +8,7 @@ import { rectsOf, positionOf } from './rectsOf.mjs';
 import { controlRects } from './controlRects.mjs';
 import { propertyTable } from './propertyTable.mjs';
 import { drawableAreaOf, drawableOriginOf } from './drawable.mjs';
-import { codePartOf, isCommentLine, blockMarkerOf, blockStep, splitCode } from './matlabLex.mjs';
+import { codePartOf, commentStart, isCommentLine, blockMarkerOf, blockStep, splitCode } from './matlabLex.mjs';
 import { isBlockOpener, tokensOf } from './matlabTokens.mjs';
 import { isAnonymousName, internalRefusalOf } from './anonymousControls.mjs';
 
@@ -754,14 +754,18 @@ function propertiesBlocks(lines) {
     const blocks = [];
     const stack = [];
     let commentDepth = 0;
+    let paren = 0;
     for (let i = 0; i < lines.length; i += 1) {
         const role = blockMarkerOf(lines[i]);
         commentDepth = blockStep(commentDepth, lines[i]);
         if (role !== 'none' || commentDepth > 0) continue;
-        const code = codePartOf(lines[i]).trim();
-        if (code === '') continue;
-        const toks = tokensOf(code);
-        let paren = 0;
+        const split = splitCode(lines[i]);
+        const header = codePartOf(lines[i]).trim();
+        if (header === '' && !split.continued) {
+            paren = 0;
+            continue;
+        }
+        const toks = tokensOf(split.code);
         let sawKeyword = false;
         for (let t = 0; t < toks.length; t += 1) {
             const tok = toks[t];
@@ -782,13 +786,14 @@ function propertiesBlocks(lines) {
                     if (!isSection || (t === 0 && stack.length === 1)) {
                         sawKeyword = true;
                         stack.push(tok === 'properties'
-                            ? { kind: 'properties', header: code, firstLine: i + 1, decls: [] }
+                            ? { kind: 'properties', header, firstLine: i + 1, decls: [] }
                             : { kind: tok });
                     }
                 }
             }
         }
-        if (!sawKeyword) {
+        if (!split.continued) paren = 0;
+        if (!sawKeyword && header !== '') {
             const top = stack[stack.length - 1];
             if (top !== undefined && top.kind === 'properties') {
                 const decl = declarationOf(lines[i], i + 1);
@@ -804,7 +809,7 @@ function declarationOf(line, lineNo) {
     const code = codePartOf(line);
     const trimmed = code.trim();
     if (trimmed === '' || isCommentLine(trimmed)) return null;
-    const hit = /^([A-Za-z]\w*)(?:\s*;\s*|(\s+(.*))?)$/.exec(trimmed);
+    const hit = /^([A-Za-z]\w*)(?=$|[\s;=(.{])/.exec(trimmed);
     if (hit === null) return null;
 
     let cls = '';
@@ -815,7 +820,7 @@ function declarationOf(line, lineNo) {
         clsIndex = code.indexOf(cls);
     }
     let commentCls = '';
-    const hash = line.indexOf('%');
+    const hash = commentStart(line, 0);
     if (hash >= 0) {
         const inComment = /matlab\.[A-Za-z][A-Za-z0-9.]*/.exec(line.slice(hash));
         if (inComment !== null) commentCls = inComment[0];
@@ -951,6 +956,12 @@ function showFigureLine(lines, first, last, figureName) {
 // file creates last, the figure not counted, never after the line that shows the figure; on a
 // figure-only text, before the lines that show it. Also answers the figure's name and the
 // creation lines' indent.
+function statementEndLine(lines, startLine, maxLine) {
+    let end = startLine;
+    while (end < maxLine && splitCode(lines[end - 1]).continued) end += 1;
+    return end;
+}
+
 function pickComponentsAnchor(lines, span) {
     const first = span.start + 1;
     const last = span.end - 1;
@@ -958,32 +969,58 @@ function pickComponentsAnchor(lines, span) {
     let figureName = '';
     let figureLine = -1;
     let lastCreation = null;
+    let fallbackCreation = null;
     let commentDepth = 0;
+    let blockDepth = 0;
+    let paren = 0;
     for (let n = 1; n <= last; n += 1) {
         const role = blockMarkerOf(lines[n - 1]);
         commentDepth = blockStep(commentDepth, lines[n - 1]);
         if (n < first || role !== 'none' || commentDepth > 0) continue;
+        const split = splitCode(lines[n - 1]);
         const hit = creation.exec(codePartOf(lines[n - 1]));
-        if (hit === null) continue;
-        if (hit[2] === 'uifigure') {
-            if (figureLine < 0) {
-                figureName = hit[1];
-                figureLine = n;
+        if (hit !== null) {
+            if (hit[2] === 'uifigure') {
+                if (figureLine < 0) {
+                    figureName = hit[1];
+                    figureLine = n;
+                }
+            } else if (blockDepth === 0) {
+                lastCreation = { name: hit[1], line: n };
+            } else {
+                fallbackCreation = { name: hit[1], line: n };
             }
-        } else {
-            lastCreation = { name: hit[1], line: n };
         }
+        const toks = tokensOf(split.code);
+        for (let t = 0; t < toks.length; t += 1) {
+            const tok = toks[t];
+            if (tok === '(' || tok === '[' || tok === '{') paren += 1;
+            else if (tok === ')' || tok === ']' || tok === '}') paren = Math.max(0, paren - 1);
+            else if (paren === 0) {
+                const prev = t > 0 ? toks[t - 1] : '';
+                if (tok === 'end' && prev !== '.' && prev !== '@') {
+                    blockDepth = Math.max(0, blockDepth - 1);
+                } else if (isBlockOpener(tok) && prev !== '.' && prev !== '@'
+                        && tok !== 'properties' && tok !== 'methods'
+                        && tok !== 'events' && tok !== 'enumeration') {
+                    blockDepth += 1;
+                }
+            }
+        }
+        if (!split.continued) paren = 0;
     }
 
-    if (lastCreation !== null) {
-        // the lines that follow: only the component's own assignments, so the next
-        // component's comment or creation line, a line that assigns a property of the
-        // figure, an unowned statement, or the end of the method all end the block
-        let anchor = lastCreation.line;
-        for (let n = lastCreation.line + 1; n <= last; n += 1) {
+    const chosenCreation = lastCreation ?? fallbackCreation;
+    if (chosenCreation !== null) {
+        lastCreation = chosenCreation;
+        // the lines that follow: only the component's own assignments, walking past any
+        // trailing '...' continuation lines so an insertion never splits a statement
+        let anchor = statementEndLine(lines, lastCreation.line, last);
+        for (let n = anchor + 1; n <= last; n += 1) {
             const own = OWN_ASSIGNMENT.exec(lines[n - 1]);
             if (own === null || own[1] !== lastCreation.name) break;
-            anchor = n;
+            anchor = statementEndLine(lines, n, last);
+            n = anchor;
         }
         // never after the line that shows the figure: a text whose last component's block
         // sits below the lines that show the figure anchors above them, banner included
@@ -992,7 +1029,7 @@ function pickComponentsAnchor(lines, span) {
             anchor = showLine - 1;
             while (anchor > first) {
                 const trimmed = lines[anchor - 1].trim();
-                if (trimmed !== '' && !isCommentLine(trimmed)) break;
+                if (trimmed !== '' && (!isCommentLine(trimmed) || blockMarkerOf(lines[anchor - 1]) !== 'none')) break;
                 anchor -= 1;
             }
         }
@@ -1008,22 +1045,23 @@ function pickComponentsAnchor(lines, span) {
     if (showLine > 0) {
         // the first code line above the lines that show the figure decides: the comment of
         // the showing lines and the blank before it are skipped, never landed in
-        let anchor = figureLine;
+        let anchor = statementEndLine(lines, figureLine, showLine - 1);
         for (let n = showLine - 1; n >= first; n -= 1) {
             const trimmed = lines[n - 1].trim();
-            if (trimmed === '' || isCommentLine(trimmed)) continue;
+            if (trimmed === '' || (isCommentLine(trimmed) && blockMarkerOf(lines[n - 1]) === 'none')) continue;
             const hit = OWN_ASSIGNMENT.exec(lines[n - 1]);
-            if (hit !== null && hit[1] === figureName) anchor = n;
+            if (hit !== null && hit[1] === figureName) anchor = statementEndLine(lines, n, showLine - 1);
             break;
         }
         return { anchor, figureName, indent: /^[\t ]*/.exec(lines[figureLine - 1])[0] };
     }
     // no line that shows the figure: the figure's block runs to its last assignment
-    let anchor = figureLine;
-    for (let n = figureLine + 1; n <= last; n += 1) {
+    let anchor = statementEndLine(lines, figureLine, last);
+    for (let n = anchor + 1; n <= last; n += 1) {
         const hit = OWN_ASSIGNMENT.exec(lines[n - 1]);
         if (hit === null || hit[1] !== figureName) break;
-        anchor = n;
+        anchor = statementEndLine(lines, n, last);
+        n = anchor;
     }
     return { anchor, figureName, indent: /^[\t ]*/.exec(lines[figureLine - 1])[0] };
 }

@@ -119,7 +119,8 @@ export function literalInfo(valueText) {
 // into single ones. The answer keeps this module's [ok, value, next] shape.
 function readString(text, start) {
     const { value, next, closed } = readStringLiteral(text, start, text[start]);
-    return [closed, value, next];
+    if (!closed || /[\r\n]/.test(value)) return [false, '', next];
+    return [true, value, next];
 }
 
 /**
