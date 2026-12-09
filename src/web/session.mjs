@@ -581,7 +581,8 @@ export function createSession({ measure = null } = {}) {
                     return { ok: false, why: answer.why };
                 }
                 applied += 1;
-                if (edit.kind === 'renameControl' || edit.kind === 'deleteControl'
+                if (edit.kind === 'structural'
+                        || edit.kind === 'renameControl' || edit.kind === 'deleteControl'
                         || edit.kind === 'reparentControl' || edit.kind === 'reorderControl') {
                     changes.length = 0;
                 } else if (answer.change !== null) {

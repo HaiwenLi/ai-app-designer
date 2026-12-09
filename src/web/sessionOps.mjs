@@ -154,7 +154,8 @@ export function applyOne(ctx, edit) {
         after = op.method;
     }
 
-    const ops = [...ctx.pending.values(), op];
+    const ops = [...ctx.pending.entries()].filter(([k]) => k !== key).map(([, r]) => r);
+    ops.push(op);
     const [model, report] = applyOps(ctx.opened().model, ops);
     if (report.applied[ops.length - 1] !== true) {
         const skipped = report.skipped.find((entry) => entry.opIndex === ops.length);
@@ -468,7 +469,13 @@ function renamePendingMap(ctx, from, to, op) {
     // spans are found on, and the migrated records carry the new name already
     const insert = () => {
         if (!inserted) {
-            map.set(nextKey, op);
+            let key = nextKey;
+            let suffix = 2;
+            while (map.has(key)) {
+                key = `${nextKey}#${suffix}`;
+                suffix += 1;
+            }
+            map.set(key, op);
             inserted = true;
         }
     };
@@ -492,7 +499,7 @@ function renamePendingMap(ctx, from, to, op) {
         });
         if (ctx.recordValues.has(key)) valueMoves.push([key, movedKey]);
     }
-    if (!inserted) map.set(nextKey, op);
+    insert();
     return { map, valueMoves };
 }
 
@@ -605,6 +612,15 @@ export function applyDeleteControl(ctx, edit) {
 
     const [op, reason] = makeDeleteControl(ctx.opened().model, names);
     if (op === null) return { ok: false, why: reason, change: null };
+
+    const deletedSet = new Set(op.names);
+    for (const record of ctx.pending.values()) {
+        if (record !== null && typeof record === 'object'
+                && record.kind === 'reparentControl'
+                && typeof record.parent === 'string' && deletedSet.has(record.parent)) {
+            return { ok: false, why: PENDING_REPARENT_WHY, change: null };
+        }
+    }
 
     const ops = [...ctx.pending.values(), op];
     const [, report] = applyOps(ctx.opened().model, ops);
@@ -816,6 +832,9 @@ function foldReparentIntoDraft(ctx, draft, parent, name = draft.components[0]?.n
             change: null,
         };
     }
+    if (parent !== '' && pendingDeleteHolds(ctx, parent)) {
+        return { ok: false, why: PENDING_DELETE_WHY, change: null };
+    }
     if (parent !== '' && !ctx.opened().model.controls.some((entry) => entry.name === parent)) {
         return {
             ok: false,
@@ -840,11 +859,9 @@ function foldReparentIntoDraft(ctx, draft, parent, name = draft.components[0]?.n
         }
     }
     const ownParent = draft.parent === '$root' ? '' : draft.parent;
-    const oldModel = ownParent !== '' && !ctx.opened().model.controls.some((entry) => entry.name === ownParent)
-        ? ctx.current()
-        : ctx.opened().model;
-    const [oldX, oldY] = originOfParent(oldModel, ownParent);
-    const [newX, newY] = originOfParent(ctx.opened().model, parent);
+    const liveModel = ctx.current() ?? ctx.opened().model;
+    const [oldX, oldY] = originOfParent(liveModel, ownParent);
+    const [newX, newY] = originOfParent(liveModel, parent);
     ctx.pending.set(pendingKeyOf(draft), {
         ...draft,
         parent,

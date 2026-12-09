@@ -787,7 +787,7 @@ function showImportReport(report) {
     releaseImportDialog = claimDialog(layer);
     importFocusable = [ok];
     ok.focus();
-    document.addEventListener('keydown', importReportKeys);
+    document.addEventListener('keydown', importReportKeys, true);
 }
 
 // The report's focusables for the shared Tab trap, set while the report stands.
@@ -798,7 +798,7 @@ let importFocusable = [];
 function importReportKeys(event) {
     if (event.key === 'Escape') {
         event.preventDefault();
-        event.stopPropagation();
+        event.stopImmediatePropagation();
         closeImportReport();
         return;
     }
@@ -806,7 +806,7 @@ function importReportKeys(event) {
 }
 
 function closeImportReport() {
-    document.removeEventListener('keydown', importReportKeys);
+    document.removeEventListener('keydown', importReportKeys, true);
     importFocusable = [];
     if (releaseImportDialog !== null) releaseImportDialog();
     releaseImportDialog = null;
@@ -858,17 +858,27 @@ async function saveFile() {
             return;
         }
 
+        const openedId = session.opened.id;
+        const openedSha = session.opened.sha256;
+        const savedJournalKey = journalStorage !== null ? journalKeyOfOpened() : null;
+        const stillSameOpen = () => session.opened !== null
+            && session.opened.id === openedId
+            && session.opened.sha256 === openedSha;
+
         let stat;
         try {
-            stat = await client.stat(session.opened.id);
+            stat = await client.stat(openedId);
         } catch (err) {
+            if (!stillSameOpen()) return;
             saveDiagnostics = [describe(err, true)];
             status = saveDiagnostics[0];
             render();
             return;
         }
+        if (!stillSameOpen()) return;
 
         const plan = await session.planSave(stat.sha256);
+        if (!stillSameOpen()) return;
         if (!plan.ok) {
             saveDiagnostics = plan.problems.slice();
             status = saveDiagnostics[0] ?? '不能保存';
@@ -884,17 +894,18 @@ async function saveFile() {
         }
 
         if (!await confirmSave(document.body, plan)) {
+            if (!stillSameOpen()) return;
             status = '已取消保存';
             render();
             return;
         }
+        if (!stillSameOpen()) return;
 
-        const id = session.opened.id;
-        const expected = session.opened.sha256;
         let answer;
         try {
-            answer = await client.save(id, plan.bytes, expected);
+            answer = await client.save(openedId, plan.bytes, openedSha);
         } catch (err) {
+            if (!stillSameOpen()) return;
             saveDiagnostics = [describe(err, true)];
             status = saveDiagnostics[0];
             render();
@@ -903,10 +914,10 @@ async function saveFile() {
 
         // The file is written; the journal of the bytes as they were opened goes with it
         // (design 9.10) - before markSaved, whose opened names the new bytes from then on.
-        if (journalStorage !== null) {
-            const savedKey = journalKeyOfOpened();
-            if (savedKey !== null) clearJournal(journalStorage, savedKey);
+        if (journalStorage !== null && savedJournalKey !== null) {
+            clearJournal(journalStorage, savedJournalKey);
         }
+        if (!stillSameOpen()) return;
 
         // The page re-reads it. A re-read that fails is said, not thrown:
         // the save did happen, and an unanswered promise would never be heard.

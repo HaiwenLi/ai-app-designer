@@ -63,7 +63,8 @@ back onto the control.
   (src/core/place.mjs), `rebasedPosition`'s isRoot (src/core/place.mjs), the reorder and
   reparent cases of `applyOps` (src/core/applyOps.mjs), and `autoCellsOf`
   (src/web/sessionLayout.mjs).
-- Pin: tests/core/parentVocabulary.test.mjs.
+- Pins: tests/core/parentVocabulary.test.mjs, tests/core/geminiRound5.test.mjs
+  (replay root normalization and autoPlaced reparent projection).
 
 ## 4. The planning-model rule
 
@@ -73,7 +74,8 @@ which plans on the renames-only replay (the new name on the opened file's line n
 
 - Sites: `modelForPlanning` (src/web/sessionOps.mjs), `current()` (src/web/session.mjs),
   `applyOne`, `applyRenameControl`, `valueBefore` (src/web/sessionOps.mjs).
-- Pins: tests/web/planningCoordinates.test.mjs, tests/web/sessionRenameEdit.test.mjs.
+- Pins: tests/web/planningCoordinates.test.mjs, tests/web/sessionRenameEdit.test.mjs,
+  tests/web/geminiRound5.test.mjs (same-key replacement and rename-cycle ordering).
 - Re-read 2026-12-01 for local containers. The five sites are unchanged. A synthetic
   name cannot be renamed, so the renames-only replay never has to plan one. A
   `setProperty` on a synthetic name is planned on opened.model, and `current()` replays
@@ -123,7 +125,8 @@ clears the history (Revert is the undo).
   src/web/sessionOps.mjs), the structural clears: `applyRenameControl`,
   `applyDeleteControl`, `applyReparentControl`, `applyReorderControl`, `cancelDraftOf`,
   `foldReparentIntoDraft` (src/web/sessionOps.mjs).
-- Pins: tests/web/session.test.mjs, tests/web/structural.test.mjs.
+- Pins: tests/web/session.test.mjs, tests/web/structural.test.mjs,
+  tests/web/geminiRound5.test.mjs (journal structural records clear history).
 
 ## 8. The save serialization rule
 
@@ -134,7 +137,8 @@ outside the section (pre-existing, backstopped by the disk compare inside every 
 - Sites: `routeFileSave` and `routeFileGet` (src/server/server.mjs), `saveAppFile`
   (src/server/save.mjs).
 - Pins: tests/server/saveRace.test.mjs, tests/server/saveConcurrency.test.mjs,
-  tests/server/saveAppFile.test.mjs.
+  tests/server/saveAppFile.test.mjs, tests/e2e/geminiRound5.test.mjs
+  (save/open generation cannot clear another file's journal).
 
 ## 9. The boot-token rule
 

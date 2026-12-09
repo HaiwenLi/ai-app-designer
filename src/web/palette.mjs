@@ -108,8 +108,8 @@ export function bindPalette(palette, { canvas, place, zoom }) {
             const scale = zoom();
             showPlaceOutline(canvas, {
                 type: armed.type,
-                x: moveEvent.clientX - box.left,
-                y: moveEvent.clientY - box.top,
+                x: moveEvent.clientX - box.left + canvas.scrollLeft,
+                y: moveEvent.clientY - box.top + canvas.scrollTop,
                 zoom: typeof scale === 'number' && scale > 0 ? scale : 1,
             });
         };

@@ -262,7 +262,8 @@ export function bindInspector(root, session) {
     // it off the body (the coordinator's correction: an anonymous listener would survive).
     const onFieldBlur = (event) => {
         const target = event.target;
-        if (target instanceof HTMLInputElement && target.dataset.inspField !== undefined) {
+        if (target instanceof HTMLInputElement && target.dataset.inspField !== undefined
+                && !target.classList.contains('err')) {
             setTimeout(draw, 0);
         }
     };

@@ -4,6 +4,8 @@
 // SHOWN_CAP groups and counts the rest in a 还有 N 条 row; the caption keeps the raw count, and
 // presentDiagnostics is the one place that shapes the raw list for the page.
 
+import { dialogLive } from './dialogs.mjs';
+
 const UNOWNED_REASON_ZH = new Map([
     ['the value is not a literal', '值不是字面量'],
     ['the statement is not a control, a property or a callback', '不是控件、属性或回调'],
@@ -198,7 +200,7 @@ export function bindDiagnostics(root, session, extra = {}) {
     }
 
     function onKey(event) {
-        if (stopped || !open) return;
+        if (stopped || !open || dialogLive(document)) return;
         const key = typeof event.key === 'string' ? event.key : '';
         if (key === 'Escape') {
             open = false;
