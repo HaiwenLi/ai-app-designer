@@ -5,7 +5,8 @@ import path from 'node:path';
 
 /**
  * EXE = findEdge(ENV = process.env) answers the full path of Edge's msedge.exe: the one under the
- * folder EDGE_PATH names when that variable is set (EDGE_PATH may also name msedge.exe itself),
+ * folder EDGE_PATH names when that variable is set (EDGE_PATH may also name the executable
+ * itself: `.exe`, `.cmd`, `.bat` or `.com` on Windows, or an executable file on POSIX),
  * otherwise the one under the first of
  *
  *     %ProgramFiles(x86)%\Microsoft\Edge\Application
@@ -25,7 +26,7 @@ import path from 'node:path';
 export function findEdge(env = process.env) {
     const named = env.EDGE_PATH;
     if (typeof named === 'string' && named !== '') {
-        const executable = /\.exe$/i.test(named) ? named : path.join(named, 'msedge.exe');
+        const executable = isExecutable(named) ? named : path.join(named, 'msedge.exe');
         return isFile(executable) ? executable : notFound();
     }
     for (const variable of ['ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA']) {
@@ -36,6 +37,19 @@ export function findEdge(env = process.env) {
         }
     }
     return notFound();
+}
+
+// True when CANDIDATE is a file the current platform can execute directly. A plain file is
+// not enough: Windows recognizes these wrappers, while POSIX requires the execute bit.
+function isExecutable(candidate) {
+    if (!isFile(candidate)) return false;
+    if (process.platform === 'win32') return /\.(?:exe|cmd|bat|com)$/i.test(candidate);
+    try {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 // True when CANDIDATE is a file that exists and is readable as such.

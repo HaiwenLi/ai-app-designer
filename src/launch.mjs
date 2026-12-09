@@ -167,10 +167,14 @@ export function escapeForCmd(arg) {
 // Refused: a foreign host or scheme, more than the single '/' path, a naked '%' (cmd
 // expands %VAR% before escapeForCmd runs, so %COMSPEC% in a fragment is an injection
 // attempt, not text), and a partial percent triplet like %2 or %zz.
-const browserUrlPattern = /^http:\/\/127\.0\.0\.1:\d+\/(?:#(?:[A-Za-z0-9=&._~+*-]|%[0-9A-Fa-f]{2})*)?$/;
+const browserUrlPattern = /^http:\/\/127\.0\.0\.1:(\d+)\/(?:#(?:[A-Za-z0-9=&._~+*-]|%[0-9A-Fa-f]{2})*)?$/;
 
 export function browserUrlIsLegal(url) {
-    return typeof url === 'string' && browserUrlPattern.test(url);
+    if (typeof url !== 'string') return false;
+    const hit = browserUrlPattern.exec(url);
+    if (hit === null) return false;
+    const port = Number(hit[1]);
+    return Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
 // ===========================================================================

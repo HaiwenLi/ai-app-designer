@@ -608,7 +608,9 @@ export async function startServer({
     await new Promise((resolve, reject) => {
         const onError = (err) => {
             server.off('listening', onListening);
-            reject(err);
+            reject(Object.assign(
+                new Error(`the port ${port} cannot be bound: ${messageOf(err)}`, { cause: err }),
+                { code: 'StartFailed' }));
         };
         const onListening = () => {
             server.off('error', onError);
@@ -659,27 +661,29 @@ export async function startServer({
         }
     }
 
-    let closed = false;
-    async function close() {
-        if (closed) return;
-        closed = true;
-        await new Promise((resolve) => {
-            server.close(() => resolve());
-            server.closeAllConnections?.();
-        });
-        if (stateFile !== null) {
-            try {
-                const raw = await fs.readFile(stateFile, 'utf8');
-                const current = JSON.parse(raw);
-                if (current && typeof current === 'object' && current.token === token) {
-                    await fs.unlink(stateFile);
-                }
-            } catch (err) {
-                if (err !== null && typeof err === 'object' && err.code !== 'ENOENT' && !(err instanceof SyntaxError)) {
-                    throw err;
+    let closePromise = null;
+    function close() {
+        if (closePromise !== null) return closePromise;
+        closePromise = (async () => {
+            await new Promise((resolve) => {
+                server.close(() => resolve());
+                server.closeAllConnections?.();
+            });
+            if (stateFile !== null) {
+                try {
+                    const raw = await fs.readFile(stateFile, 'utf8');
+                    const current = JSON.parse(raw);
+                    if (current && typeof current === 'object' && current.token === token) {
+                        await fs.unlink(stateFile);
+                    }
+                } catch (err) {
+                    if (err !== null && typeof err === 'object' && err.code !== 'ENOENT' && !(err instanceof SyntaxError)) {
+                        throw err;
+                    }
                 }
             }
-        }
+        })();
+        return closePromise;
     }
 
     return { port: actualPort, token, origin, close };
@@ -812,12 +816,12 @@ function isBase64Text(text) {
 // the names are left to measureMock's duplicate refusal.
 function statesOfMock(mockBytes) {
     const text = Buffer.from(mockBytes).toString('utf8')
-        .replace(/<!--[\s\S]*?-->/g, '')
-        .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+        .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+        .replace(/<!--[\s\S]*?-->/g, '');
     const states = [];
-    for (const tag of text.match(/<[^>]*>/g) ?? []) {
-        if (!/\bdata-m-type\s*=\s*(?:"uitab"|'uitab')/.test(tag)) continue;
-        const name = /\bdata-m-name\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
+    for (const tag of text.match(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g) ?? []) {
+        if (!/(?:^|\s)data-m-type\s*=\s*(?:"uitab"|'uitab')/.test(tag)) continue;
+        const name = /(?:^|\s)data-m-name\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(tag);
         const value = name === null ? '' : (name[1] ?? name[2]);
         if (value !== '') states.push(value);
     }

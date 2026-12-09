@@ -75,7 +75,7 @@ public static class H2mForeground {
     try {
         while ($true) {
             $h = [H2mForeground]::GetForegroundWindow()
-            if ($h -ne $prev) {
+            if ($first -or ($h -ne $prev)) {
                 $sb = [Text.StringBuilder]::new(1024)
                 [void][H2mForeground]::GetWindowTextW($h, $sb, 1024)
                 $procId = [uint32]0
@@ -137,10 +137,14 @@ try {
     $positional = @()
     $tokens = @($CmdArgs)
     for ($i = 0; $i -lt $tokens.Count; $i++) {
-        $isSwitch = $tokens[$i].StartsWith('-') -and ($tokens[$i] -notmatch '^-[\d.]')
-        if ($isSwitch) {
-            $key = $tokens[$i].TrimStart('-')
-            if ($i + 1 -lt $tokens.Count -and -not ($tokens[$i + 1].StartsWith('-') -and ($tokens[$i + 1] -notmatch '^-[\d.]'))) {
+        if (($tokens[$i] -notmatch '^-[\d.]') -and ($tokens[$i] -match '^-([A-Za-z_][\w-]*)(?::(.*))?$')) {
+            $key = $Matches[1]
+            if ($null -ne $Matches[2]) {
+                $rawVal = $Matches[2]
+                if ($rawVal -ieq '$true' -or $rawVal -ieq 'true') { $named[$key] = $true }
+                elseif ($rawVal -ieq '$false' -or $rawVal -ieq 'false') { $named[$key] = $false }
+                else { $named[$key] = $rawVal }
+            } elseif ($i + 1 -lt $tokens.Count -and ($tokens[$i + 1] -notmatch '^-[A-Za-z_][\w-]*(?::.*)?$')) {
                 $named[$key] = $tokens[$i + 1]
                 $i++
             } else {
@@ -167,7 +171,7 @@ try {
     Write-Host ("poller job state at the end: " + $job.State)
     Receive-Job $job -ErrorAction Continue
     Remove-Job $job -Force -ErrorAction SilentlyContinue
-    Remove-Item $stop, $ready -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $stop, $ready -ErrorAction SilentlyContinue
 }
 
 $lines = if (Test-Path -LiteralPath $Log) { @(Get-Content -LiteralPath $Log -Encoding UTF8 | Where-Object { $_ -and $_ -notmatch 'POLL_STOP' }) } else { @() }
